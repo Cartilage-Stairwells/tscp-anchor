@@ -1,0 +1,79 @@
+{
+  "fixture_id": "real_build_butterfly_avx512_independent_oracle",
+  "description": "Real build of butterfly_avx512.rs checked against an independent oracle in a separate harness file (oracle_harness.rs). Harness includes the kernel only to call its AVX-512 pass.",
+  "expected_result": "ACCEPT",
+  "artifact_type": "EXECUTION_TRACE_RECEIPT",
+  "schema_version": "2.0",
+  "claim_scope": {
+    "claimed_scope": "avx512_radix2_butterfly_pass (8-lane Montgomery kernel) equivalence to an independent plain-modular reference on n=16..65536 incl. scalar tail (n=48) and edge values",
+    "verified_scope": "avx512_butterfly_pass output equals independent reference for 128 cases (8 sizes x 8 seeds x normal/edge); no claim beyond these sizes or the pass function",
+    "scope_valid": true
+  },
+  "execution": {
+    "invoked": true,
+    "backend_selected": "avx512",
+    "fallback_used": false,
+    "fallback_symbol": null
+  },
+  "fallback_policy": {
+    "forbidden": true
+  },
+  "hardware": {
+    "cpu_feature_required": "avx512f+avx512dq",
+    "cpu_feature_verified": true,
+    "cpu_model": "x86_64 host (see provenance)",
+    "feature_probe_method": "is_x86_feature_detected!('avx512f') checked by harness before the kernel call",
+    "feature_probe_hash": null
+  },
+  "test": {
+    "name": "oracle_harness main (independent oracle)",
+    "test_file": "oracle_harness.rs",
+    "test_result": "PASS",
+    "cases_run": 128,
+    "cases_passed": 128,
+    "oracle": "independent plain-modular reference in oracle_harness.rs",
+    "oracle_independence": "Reference derives P, R mod P and R^-1 from first principles and uses u128 modular arithmetic. It contains no identifiers or constants from the kernel's helpers (checked structurally).",
+    "oracle_file": "tests/custody/oracles/oracle_harness.rs"
+  },
+  "observation": {
+    "method": "harness_isolation + disassembly (objdump) + runtime_feature_probe",
+    "observer": "oracle_harness binary: independent reference computes expected values; objdump on the same binary",
+    "observation_hash": "1c926e72e301e1168e0aa87b868d15f81fe3884c5b41962e7e4290f08f5a8024",
+    "independence_note": "Reference is in a separate file and computes its own expected values. The kernel is included only to call one function. Mutation check: a planted bug in a scratch copy of the kernel produced 6 mismatches and exit 1."
+  },
+  "domain": {
+    "input_type": "u64 Montgomery, P=0x78000001, R=2^64",
+    "output_type": "same",
+    "representation": "xR mod P",
+    "domain_verified": true
+  },
+  "authority": {
+    "granted": false,
+    "jurisdiction_crossed": false
+  },
+  "provenance": {
+    "commit_sha": "3b1cc39c7f86fe3ea4f67688f5f0075bd413b15b",
+    "timestamp": "2026-12-12T15:09:02Z",
+    "ci_run_id": null,
+    "environment": "sandbox, x86_64 with avx512f/dq/bw/vl"
+  },
+  "lifecycle": {
+    "status": "GENERATED",
+    "generated_at": "2026-12-12T15:07:16Z",
+    "audited_at": null,
+    "superseded_at": null,
+    "revoked_at": null,
+    "supersedes": null
+  },
+  "build_identity": {
+    "source_commit": "3b1cc39c7f86fe3ea4f67688f5f0075bd413b15b",
+    "compiler": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "cpu_features": "avx512f+avx512dq",
+    "cargo_features": "none (rustc direct, no Cargo manifest in repo)",
+    "dependency_lock": "not applicable: repo has no Cargo.toml or Cargo.lock; std only",
+    "flags": "rustc --edition 2021 -O -C target-feature=+avx512f,+avx512dq",
+    "artifact_hash": "50816d058bf1e8372621fbe811b3215f3f7f856963a98a125f96e7f8e495ace6"
+  },
+  "observed_artifact_hash": "50816d058bf1e8372621fbe811b3215f3f7f856963a98a125f96e7f8e495ace6"
+}

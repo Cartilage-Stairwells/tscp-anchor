@@ -19,6 +19,7 @@ that created Issue #27.
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -200,6 +201,34 @@ def check_invariant_6_claim_scope(receipt):
     return True, None
 
 
+# Identifiers and constants of the target implementation. An oracle that names
+# any of these is not independent of the code under test.
+TARGET_HELPERS = [
+    "scalar_mont_mul", "scalar_add_mod", "scalar_sub_mod", "to_mont", "from_mont",
+    "scalar_radix2_butterfly", "avx512_radix2_butterfly", "avx512_butterfly_pass",
+    "mont_reduce_step32", "mont_reduce_64", "mont_mul_8", "P_INV_NEG32", "R_MOD_P",
+]
+TARGET_LITERALS = ["0x77FF_FFFF", "0x77FFFFFF", "0x45DD_DDE3", "0x45DDDDE3"]
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def check_oracle_independence(oracle_file):
+    """Scan the oracle source for target helpers. Relative paths resolve from the repo root."""
+    p = Path(oracle_file)
+    if not p.is_absolute():
+        p = REPO_ROOT / p
+    if not p.is_file():
+        return False, f"oracle_file not found: {oracle_file}"
+    src = p.read_text()
+    code = re.sub(r"/\*.*?\*/", "", src, flags=re.S)  # block comments
+    code = re.sub(r"//[^\n]*", "", code)              # line comments
+    hits = [h for h in TARGET_HELPERS if re.search(rf"\b{h}\b", code)]
+    hits += [lit for lit in TARGET_LITERALS if lit.lower() in code.lower()]
+    if hits:
+        return False, f"oracle reuses target helpers/constants: {hits}"
+    return True, None
+
+
 def check_invariant_7_observation(receipt):
     """Invariant 7: Observation Independence — Observer ⊥ Target"""
     observation = receipt.get("observation", {})
@@ -210,9 +239,6 @@ def check_invariant_7_observation(receipt):
     # Check for self-observation
     if method == "self_reported" or "self" in method.lower():
         return False, "Observer ⊥ Target violated — observer IS the target (self-reported)"
-    
-    if "same module" in independence_note or "same file" in independence_note:
-        return False, "Observer ⊥ Target violated — observer shares code with target"
     
     if "the code under test" in observer.lower():
         return False, "Observer ⊥ Target violated — observer is the code under test"
@@ -236,7 +262,17 @@ def check_invariant_7_observation(receipt):
     method_lower = method.lower()
     if not any(r in method_lower for r in required):
         return False, f"Observation method '{method}' does not meet required minimum (disassembly + feature probe + harness isolation)"
-    
+
+    # Structural independence: decided from the oracle source file, never from
+    # wording in the receipt. No declared oracle means independence is not
+    # demonstrated, so the receipt fails closed.
+    oracle_file = (receipt.get("test") or {}).get("oracle_file") or observation.get("oracle_file")
+    if not oracle_file:
+        return False, "Observer ⊥ Target not demonstrated — no oracle_file recorded; independence cannot be checked"
+    ok, reason = check_oracle_independence(oracle_file)
+    if not ok:
+        return False, f"Observer ⊥ Target violated — {reason}"
+
     return True, None
 
 
@@ -337,8 +373,16 @@ def run_test_suite():
         accepted, violations = verify_receipt(receipt)
         actual = "ACCEPT" if accepted else "REJECT"
         
-        # Check if result matches expectation
-        match = (actual == expected)
+        # Check result AND, for REJECT fixtures, that the declared invariant fired.
+        # A fixture rejected for the wrong reason must not count as a match.
+        fired = {n for n, _, _ in violations}
+        if expected_inv == "multiple":
+            inv_ok = len(fired) >= 2
+        elif isinstance(expected_inv, int):
+            inv_ok = expected_inv in fired
+        else:
+            inv_ok = True
+        match = (actual == expected) and inv_ok
         
         results.append({
             "fixture": fixture_id,

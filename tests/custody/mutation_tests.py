@@ -2,7 +2,7 @@
 """
 mutation_tests.py — Mutation testing for custody receipt invariants
 
-Takes the valid_avx512_receipt.json (positive control) and perturbs exactly
+Takes the real_butterfly_avx512_receipt_v2.json (positive control) and perturbs exactly
 one field at a time. Each perturbation should trigger exactly the expected
 invariant, proving that:
 
@@ -41,7 +41,7 @@ NC = "\033[0m"
 
 def load_valid_receipt():
     """Load the positive control receipt."""
-    fixture_path = Path(__file__).parent / "valid_avx512_receipt.json"
+    fixture_path = Path(__file__).parent / "real_butterfly_avx512_receipt_v2.json"
     with open(fixture_path) as f:
         return json.load(f)
 
@@ -194,7 +194,7 @@ def run_mutation_tests():
     print(f"{BOLD}{'='*72}{NC}")
     print(f"{BOLD}Mutation Test Suite — Custody Receipt Invariants{NC}")
     print(f"{BOLD}{'='*72}{NC}")
-    print(f"Base: valid_avx512_receipt.json (confirmed ACCEPT)")
+    print(f"Base: real_butterfly_avx512_receipt_v2.json (confirmed ACCEPT)")
     print(f"Mutations: {len(MUTATIONS)}")
     print(f"{'='*72}")
     print()

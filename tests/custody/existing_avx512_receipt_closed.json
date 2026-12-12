@@ -3,9 +3,10 @@
   "description": "The AVX-512 refinement receipt from commit 9473af6, fully aligned to the custody schema. Build artifact identity filled from sandbox compilation (rustc 1.97.1, matching the CI toolchain). Observation independence filled by relabeling existing evidence. All nine invariants should pass — this is the Issue #27 closure fixture.",
   "source": "avx512-butterfly/docs/AVX512_REFINEMENT_RECEIPT.md (commit 9473af6) + sandbox build at 9473af6",
   "source_commit": "9473af6812f4b62e1526746fa1a0976f2df55d99",
-  "expected_result": "ACCEPT",
+  "expected_result": "REJECT",
+  "expectation_note": "Flipped from ACCEPT. Observation independence cites src/ and tests/ files that are not in this repo and no oracle_file is declared; the note says independence was filled by relabeling existing evidence. Not demonstrated under Invariant 7.",
   "expected_reason": "All nine invariants pass. The existing AVX-512 execution evidence, combined with sandbox-derived build identity, satisfies the custody framework.",
-  "invariant_violated": null,
+  "invariant_violated": 7,
 
   "artifact_type": "EXECUTION_TRACE_RECEIPT",
   "schema_version": "2.0_closed",

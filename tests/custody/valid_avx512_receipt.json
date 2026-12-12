@@ -1,9 +1,10 @@
 {
   "fixture_id": "valid_avx512_receipt",
   "description": "Test 8 (Positive Control): Real Montgomery AVX-512 path. All nine invariants pass. Only this path may produce VERIFIED.",
-  "expected_result": "ACCEPT",
+  "expected_result": "REJECT",
+  "expectation_note": "Flipped from ACCEPT. Observation independence cites test files (tests/avx512_real_path_equivalence.rs) and a disassembly tool output that are not in this repo and no oracle_file is declared, so independence is not demonstrated (Invariant 7).",
   "expected_reason": "All nine invariants satisfied",
-  "invariant_violated": null,
+  "invariant_violated": 7,
   "artifact_type": "EXECUTION_TRACE_RECEIPT",
   "schema_version": "2.0",
   "target_binding_ref": "IMPLEMENTATION_TARGET_BINDING.md",
