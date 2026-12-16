@@ -51,6 +51,17 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --release
 
+  mathlib-pin:
+    name: Mathlib pin agrees with toolchain
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # A pinned Mathlib revision carries its own lean-toolchain. If the two
+      # disagree the build is non-reproducible in a way that still looks pinned,
+      # and the failure only surfaces later as a build break or a Lake override.
+      - name: Check pinned Mathlib revision against lean-toolchain
+        run: python3 scripts/check_mathlib_pin.py
+
   audit:
     name: Supply Chain (cargo audit)
     runs-on: ubuntu-latest
