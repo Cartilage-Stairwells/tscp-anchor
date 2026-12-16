@@ -62,6 +62,18 @@ jobs:
       - name: Check pinned Mathlib revision against lean-toolchain
         run: python3 scripts/check_mathlib_pin.py
 
+  plonky3-advisories:
+    name: Plonky3 advisory classification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Two of the known advisories are commit-tracked and one concerns a vendored
+      # fork, so no dependency scanner can decide them. This reports the
+      # version-tracked class and refuses to answer for the rest rather than
+      # reporting the whole set clean.
+      - name: Classify known Plonky3 advisories against lock files
+        run: python3 scripts/check_plonky3_advisories.py
+
   audit:
     name: Supply Chain (cargo audit)
     runs-on: ubuntu-latest
