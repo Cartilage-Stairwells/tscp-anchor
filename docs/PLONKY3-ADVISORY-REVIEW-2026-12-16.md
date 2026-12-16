@@ -80,3 +80,30 @@ of them: `p3-symmetric` arrives only as a transitive dependency of `p3-baby-bear
 the crates in question take field arithmetic from Plonky3 and hash with `sha2`. See
 `avx512-butterfly/docs/SUPPLY-CHAIN-REACHABILITY-2026-12-16.md` and
 `agent-handoff/DECISIONS-2026-12-16.md` (`D-2026-12-16-01`).
+
+---
+
+## Correction and automated check (appended 2026-12-16T23:5xZ)
+
+This page reviewed the advisories by hand and missed a match. `scripts/check_plonky3_advisories.py`
+now performs the classification on every lock file and runs in CI.
+
+**What the check found:** `crates/oracle-layer/Cargo.lock` carries `p3-symmetric 0.4.3`,
+which is inside GHSA-3g92-f9ch-qjcm's affected range (<= 0.5.2). The hand review above
+examined the avx512-butterfly locks and the evidence manifest, not oracle-layer.
+
+**One statement above is too broad and is narrowed here.** `crates/oracle-layer/src/fri_protocol.rs`
+names `DuplexChallenger` over `Poseidon2BabyBear`, so "no challenger or sponge is
+reachable" does not hold for this repository. What holds is narrower: the advisory names
+`PaddingFreeSponge` for variable-length inputs, and that type appears zero times in
+oracle-layer. The verdict is therefore `not_reachable` on that specific ground, and it
+asserts nothing about whether `DuplexChallenger` has an analogous length ambiguity. That
+is an open question, not an answered one, and it is not covered by this advisory.
+
+For GHSA-vj64-rjf3-w3v7 the clearance above is a **version** argument (0.4.3 is the
+fixed 0.4.x release; 0.6.x is above the affected 0.5.x range), not a reachability
+argument, because oracle-layer does name the challenger type.
+
+The two FRI advisories and the vendored fork remain UNSCANNABLE by construction: they
+carry no version range, and the fork is not a dependency. The script prints them as
+UNSCANNABLE rather than folding them into a pass.
