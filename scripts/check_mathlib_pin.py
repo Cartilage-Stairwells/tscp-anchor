@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import urllib.request
@@ -37,9 +38,14 @@ def read_text(path: str) -> str:
 def fetch_toolchain(rev: str, timeout: float = 30.0) -> str | None:
     """Return Mathlib's lean-toolchain at `rev`, or None if it cannot be read."""
     url = f"https://api.github.com/repos/{MATHLIB}/contents/lean-toolchain?ref={rev}"
-    req = urllib.request.Request(
-        url, headers={"Accept": "application/vnd.github.raw", "User-Agent": "mathlib-pin-gate"}
-    )
+    headers = {"Accept": "application/vnd.github.raw", "User-Agent": "mathlib-pin-gate"}
+    # Unauthenticated API calls are capped at 60/hour per IP; a CI runner pool
+    # shares addresses and trips that cap, which read as INCOMPLETE and failed
+    # the gate without anything being wrong with the pin.
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read().decode("utf-8").strip()
