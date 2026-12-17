@@ -2,11 +2,11 @@
 # See: schemas/exceptions.json for the exception registry.
 #
 # 2026-12-17: the ignore list is empty. Both previously accepted exceptions are
-# RESOLVED:
-#   EX-0002 crossbeam-epoch 0.9.18 -> 0.9.21 (RUSTSEC-2026-0204 no longer applies)
-#   EX-0003 wasmtime 29.0.1 -> 36.0.24 (all listed RustSec advisories cleared)
-# An ignore entry must correspond to an ACTIVE exception; a RESOLVED one may not
-# remain here.
+# RESOLVED, so no ignore entry remains:
+#   crossbeam-epoch 0.9.18 -> 0.9.21 (RUSTSEC-2026-0204 no longer applies)
+#   wasmtime 29.0.1 -> 36.0.24 (all listed RustSec advisories cleared)
+# An ignore entry must correspond to an ACTIVE exception; a resolved one may not
+# remain here. This file therefore names no exception identifier.
 
 [advisories]
 ignore = []
