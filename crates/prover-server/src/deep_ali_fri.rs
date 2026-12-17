@@ -114,7 +114,7 @@ pub(crate) fn primitive_root(n: usize) -> BabyBear {
 /// the negation of element i — exactly the (x, -x) pairing that
 /// `fri_fold_step` and `verify_fri_query_round` require, and exactly
 /// the order `Radix2Interpolator::fft` produces evaluations in.
-fn two_adic_domain(n: usize) -> Vec<BabyBear> {
+pub(crate) fn two_adic_domain(n: usize) -> Vec<BabyBear> {
     let omega = primitive_root(n);
     (0..n as u64).map(|i| omega.exp_u64(i)).collect()
 }
@@ -620,7 +620,7 @@ impl core::fmt::Debug for DeepAliFriBoundOutput {
     }
 }
 
-fn check_trace_height(height: usize) -> Result<(), BoundError> {
+pub(crate) fn check_trace_height(height: usize) -> Result<(), BoundError> {
     if height < 2
         || !height.is_power_of_two()
         || height.trailing_zeros() > MAX_TWO_ADICITY
@@ -630,7 +630,7 @@ fn check_trace_height(height: usize) -> Result<(), BoundError> {
     Ok(())
 }
 
-fn check_points_out_of_domain(points: &[BabyBear], trace_height: usize) -> Result<(), BoundError> {
+pub(crate) fn check_points_out_of_domain(points: &[BabyBear], trace_height: usize) -> Result<(), BoundError> {
     for (index, &z) in points.iter().enumerate() {
         if trace_domain_contains(z, trace_height) {
             return Err(BoundError::PointInTraceDomain { index });

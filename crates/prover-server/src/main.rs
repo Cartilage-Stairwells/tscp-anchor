@@ -1,5 +1,6 @@
 pub mod deep_ali;
 pub mod deep_ali_fri;
+pub mod deep_ali_identity;
 pub mod deep_ali_trace;
 pub mod deep_ali_wire;
 pub mod edia;
