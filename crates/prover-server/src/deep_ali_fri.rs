@@ -553,6 +553,19 @@ impl core::fmt::Display for BoundError {
 
 impl core::error::Error for BoundError {}
 
+/// The canonical two-adic domain of size `n`, or `None` if `n` is not a
+/// power of two in `2 ..= 2^27`.
+///
+/// Exposed so a wire decoder can *derive* the domain rather than accept a
+/// claimed one: a proof arriving over the network carries its domain size,
+/// not its domain.
+pub fn canonical_two_adic_domain(n: usize) -> Option<Vec<BabyBear>> {
+    if n < 2 || !n.is_power_of_two() || n.trailing_zeros() > MAX_TWO_ADICITY {
+        return None;
+    }
+    Some(two_adic_domain(n))
+}
+
 /// The largest two-adic subgroup order this field admits: `p - 1 = 2^27 * 15`.
 pub const MAX_TWO_ADICITY: u32 = 27;
 

@@ -1,5 +1,6 @@
 pub mod deep_ali;
 pub mod deep_ali_fri;
+pub mod deep_ali_wire;
 pub mod edia;
 pub mod owsl_bridge;
 use axum::{
@@ -23,6 +24,7 @@ use p3_field::PrimeCharacteristicRing;
 use p3_field::PrimeField64;
 use serde::{Deserialize, Serialize};
 use tscp_protocol::proof_envelope::ProofEnvelope;
+use deep_ali_wire::{VerifyVerdict, WireBoundProof};
 
 type F = BabyBear;
 
@@ -92,6 +94,7 @@ async fn main() {
     };
     let app = Router::new()
         .route("/prove/sumcheck", post(prove_handler))
+        .route("/verify/deep-ali", post(verify_deep_ali_handler))
         .with_state(state);
     let addr = SocketAddr::from(([127, 0, 0, 1], 3030));
     let listener = tokio::net::TcpListener::bind(addr)
@@ -99,6 +102,45 @@ async fn main() {
         .expect("Failed to bind");
     println!("TSCP Prover Server listening on {}", addr);
     axum::serve(listener, app).await.expect("Server failed");
+}
+
+/// `POST /verify/deep-ali` — verify a bound DEEP-ALI to FRI proof.
+///
+/// The route exists because the DEEP point membership obligation and the
+/// transcript binding are only meaningful if a *verifier* can be reached that
+/// enforces them; before this route the only verifier in the binary was the
+/// self-check inside `prove_handler`.
+///
+/// Status codes separate two different facts: `400` means the payload was
+/// malformed and nothing was verified, `422` means it was well formed and the
+/// proof was rejected. A caller must not conflate them, and neither does this
+/// handler.
+///
+/// Not gated on OWSL: that gate exists to stop the prover producing proofs
+/// over corrupted telemetry. Verification consumes no telemetry and must
+/// remain available precisely when the prover is halted, otherwise a halt
+/// would also blind the check on work already produced.
+async fn verify_deep_ali_handler(Json(req): Json<WireBoundProof>) -> impl IntoResponse {
+    let (out, num_queries) = match req.decode() {
+        Ok(v) => v,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
+        }
+    };
+    let mut challenger =
+        oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
+    match deep_ali_fri::deep_ali_fri_verify_bound(&out, &mut challenger, num_queries) {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(VerifyVerdict::Ok { num_queries }),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(VerifyVerdict::from_bound(e)),
+        )
+            .into_response(),
+    }
 }
 
 fn prover_round(oracle: &impl MleOracle<F>, prefix: &[F]) -> [F; 2] {
