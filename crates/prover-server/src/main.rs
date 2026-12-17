@@ -1,6 +1,7 @@
 pub mod deep_ali;
 pub mod deep_ali_fri;
 pub mod deep_ali_identity;
+pub mod deep_ali_identity_wire;
 pub mod deep_ali_trace;
 pub mod deep_ali_wire;
 pub mod edia;
@@ -97,6 +98,7 @@ async fn main() {
     let app = Router::new()
         .route("/prove/sumcheck", post(prove_handler))
         .route("/verify/deep-ali", post(verify_deep_ali_handler))
+        .route("/verify/deep-ali/full", post(verify_deep_ali_full_handler))
         .with_state(state);
     let addr = SocketAddr::from(([127, 0, 0, 1], 3030));
     let listener = tokio::net::TcpListener::bind(addr)
@@ -140,6 +142,34 @@ async fn verify_deep_ali_handler(Json(req): Json<WireBoundProof>) -> impl IntoRe
         Err(e) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(VerifyVerdict::from_bound(e)),
+        )
+            .into_response(),
+    }
+}
+
+/// `POST /verify/deep-ali/full` — the fully bound path: DEEP membership, the
+/// trace commitment, authenticated trace openings, and the DEEP-ALI identity,
+/// all under one Fiat-Shamir stream.
+///
+/// The status-code contract is the same as the bound route and for the same
+/// reason: `400` is a malformed payload (nothing verified), `422` is a
+/// well-formed payload whose proof was rejected.
+async fn verify_deep_ali_full_handler(
+    Json(req): Json<deep_ali_identity_wire::WireIdentityProof>,
+) -> impl IntoResponse {
+    let (out, num_queries) = match req.decode() {
+        Ok(v) => v,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
+        }
+    };
+    let mut challenger =
+        oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
+    match deep_ali_identity::verify_identity_bound(&out, &mut challenger, num_queries) {
+        Ok(()) => (StatusCode::OK, Json(VerifyVerdict::Ok { num_queries })).into_response(),
+        Err(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(VerifyVerdict::from_identity(e)),
         )
             .into_response(),
     }

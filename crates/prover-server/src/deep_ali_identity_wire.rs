@@ -1,0 +1,298 @@
+//! Wire format for the fully bound path (membership + trace commitment +
+//! checked DEEP-ALI identity), exposed at `POST /verify/deep-ali/full`.
+//!
+//! The quotient proof is carried by the existing `WireBoundProof` codec, so the
+//! invariants already established there — canonical residues, derived domain,
+//! transported query count — apply unchanged. This module adds only what the
+//! identity check needs: the trace commitment, the query metadata the weights
+//! are sampled from, the transported DEEP evaluations, and one authenticated
+//! trace opening per sampled index.
+
+use serde::{Deserialize, Serialize};
+
+use crate::deep_ali_identity::{
+    IdentityBoundOutput, IdentityQuery, TraceCommitment, TraceRowOpening,
+};
+use crate::deep_ali_wire::{WireBoundProof, WireError, WireOpening};
+use batch_merkle::BatchMerkle;
+use p3_baby_bear::BabyBear;
+use p3_field::{PrimeCharacteristicRing, PrimeField32, PrimeField64};
+
+/// One trace opening, in canonical residues.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WireTraceOpening {
+    pub index: u64,
+    /// The opened row, one canonical residue per column.
+    pub row: Vec<u32>,
+    /// MMCS sibling digests, root-most last, as the scheme emits them.
+    pub proof_digests: Vec<[u32; 8]>,
+}
+
+/// The full payload.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WireIdentityProof {
+    /// Quotient proof, domain, points and heights (existing codec).
+    pub base: WireBoundProof,
+    pub trace_width: u64,
+    /// Merkle cap digests of the trace commitment.
+    pub trace_commitment: Vec<[u32; 8]>,
+    /// Column index per query, in query order.
+    pub columns: Vec<u32>,
+    /// `t_i(z_i)`, one per query, in query order.
+    pub deep_evals: Vec<u32>,
+    pub openings: Vec<WireTraceOpening>,
+}
+
+fn canonical(value: BabyBear, field: &'static str, index: usize) -> Result<u32, WireError> {
+    let v = value.as_canonical_u32();
+    if v >= (BabyBear::ORDER_U64 as u32) {
+        return Err(WireError::NonCanonical {
+            field,
+            index,
+            value: v,
+        });
+    }
+    Ok(v)
+}
+
+impl WireIdentityProof {
+    pub fn encode(out: &IdentityBoundOutput) -> Result<Self, WireError> {
+        let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
+        let base = WireBoundProof::encode_parts(
+            &out.proof,
+            &out.domain,
+            out.quotient_len,
+            out.domain_size,
+            out.trace_height,
+            &deep_points,
+        )?;
+
+        let mut trace_commitment = Vec::with_capacity(out.trace_commitment.roots().len());
+        for (i, digest) in out.trace_commitment.roots().iter().enumerate() {
+            let mut cells = [0u32; 8];
+            for (k, cell) in cells.iter_mut().enumerate() {
+                *cell = canonical(digest[k], "trace_commitment", i * 8 + k)?;
+            }
+            trace_commitment.push(cells);
+        }
+
+        let mut columns = Vec::with_capacity(out.queries.len());
+        let mut deep_evals = Vec::with_capacity(out.deep_evals.len());
+        for (i, q) in out.queries.iter().enumerate() {
+            columns.push(q.column as u32);
+            deep_evals.push(canonical(out.deep_evals[i], "deep_evals", i)?);
+        }
+
+        let mut openings = Vec::with_capacity(out.openings.len());
+        for (i, opening) in out.openings.iter().enumerate() {
+            let mut row = Vec::with_capacity(opening.row.len());
+            for (k, v) in opening.row.iter().enumerate() {
+                row.push(canonical(*v, "opening_row", i * opening.row.len() + k)?);
+            }
+            let mut proof_digests = Vec::with_capacity(opening.proof.len());
+            for d in &opening.proof {
+                let mut cells = [0u32; 8];
+                for (k, cell) in cells.iter_mut().enumerate() {
+                    *cell = canonical(d[k], "opening_proof_digests", 0)?;
+                }
+                proof_digests.push(cells);
+            }
+            openings.push(WireTraceOpening {
+                index: opening.index as u64,
+                row,
+                proof_digests,
+            });
+        }
+
+        Ok(Self {
+            base,
+            trace_width: out.trace_width as u64,
+            trace_commitment,
+            columns,
+            deep_evals,
+            openings,
+        })
+    }
+
+    pub fn decode(&self) -> Result<(IdentityBoundOutput, usize), WireError> {
+        let (base, num_queries) = self.base.decode()?;
+
+        let order = BabyBear::ORDER_U64 as u32;
+        let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
+        for digest in &self.trace_commitment {
+            let mut cells = [BabyBear::ZERO; 8];
+            for (k, cell) in cells.iter_mut().enumerate() {
+                if digest[k] >= order {
+                    return Err(WireError::NonCanonical {
+                        field: "trace_commitment",
+                        index: k,
+                        value: digest[k],
+                    });
+                }
+                *cell = BabyBear::from_u32(digest[k]);
+            }
+            roots.push(cells);
+        }
+        let trace_commitment: TraceCommitment = roots.into();
+
+        if self.columns.len() != base.deep_points.len() || self.deep_evals.len() != self.columns.len()
+        {
+            return Err(WireError::QueryCountMismatch {
+                declared: self.columns.len(),
+                transported: self.deep_evals.len(),
+            });
+        }
+        let mut queries = Vec::with_capacity(self.columns.len());
+        for (i, &column) in self.columns.iter().enumerate() {
+            queries.push(IdentityQuery {
+                point: base.deep_points[i],
+                column: column as usize,
+            });
+        }
+
+        let mut deep_evals = Vec::with_capacity(self.deep_evals.len());
+        for (i, &v) in self.deep_evals.iter().enumerate() {
+            if v >= order {
+                return Err(WireError::NonCanonical {
+                    field: "deep_evals",
+                    index: i,
+                    value: v,
+                });
+            }
+            deep_evals.push(BabyBear::from_u32(v));
+        }
+
+        let mut openings = Vec::with_capacity(self.openings.len());
+        for (i, w) in self.openings.iter().enumerate() {
+            let mut row = Vec::with_capacity(w.row.len());
+            for &v in &w.row {
+                if v >= order {
+                    return Err(WireError::NonCanonical {
+                        field: "opening_row",
+                        index: i,
+                        value: v,
+                    });
+                }
+                row.push(BabyBear::from_u32(v));
+            }
+            let mut proof_digests = Vec::with_capacity(w.proof_digests.len());
+            for d in &w.proof_digests {
+                let mut cells = [BabyBear::ZERO; 8];
+                for (k, cell) in cells.iter_mut().enumerate() {
+                    if d[k] >= order {
+                        return Err(WireError::NonCanonical {
+                            field: "opening_proof_digests",
+                            index: i,
+                            value: d[k],
+                        });
+                    }
+                    *cell = BabyBear::from_u32(d[k]);
+                }
+                proof_digests.push(cells);
+            }
+            openings.push(TraceRowOpening {
+                index: w.index as usize,
+                row,
+                proof: proof_digests,
+            });
+        }
+
+        Ok((
+            IdentityBoundOutput {
+                proof: base.proof,
+                domain: base.domain,
+                quotient_len: base.quotient_len,
+                domain_size: base.domain_size,
+                trace_height: base.trace_height,
+                trace_width: self.trace_width as usize,
+                trace_commitment,
+                queries,
+                deep_evals,
+                openings,
+            },
+            num_queries,
+        ))
+    }
+}
+
+/// Unused import guard: keeps `WireOpening` referenced for symmetry with the
+/// base codec's types if the shape changes.
+#[allow(dead_code)]
+type _WireOpeningAlias = WireOpening;
+
+/// Unused import guard for the MMCS type used to name the commitment.
+#[allow(dead_code)]
+fn _mmcs_name(_: &BatchMerkle) {}
+
+#[cfg(test)]
+mod identity_wire_tests {
+    use super::*;
+    use crate::deep_ali_identity::{prove_identity_bound, verify_identity_bound, IdentityQuery};
+    use crate::deep_ali_wire::VerifyVerdict;
+    use oracle_layer::fri_protocol::Challenger;
+    use p3_baby_bear::default_babybear_poseidon2_16;
+    use p3_matrix::dense::RowMajorMatrix;
+
+    fn challenger() -> Challenger {
+        Challenger::new(default_babybear_poseidon2_16())
+    }
+
+    fn honest() -> IdentityBoundOutput {
+        let mut state = 0xC0FFEEu64;
+        let mut values = Vec::new();
+        for _ in 0..16 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            values.push(BabyBear::from_u64((state >> 33) % 2013265921));
+        }
+        let trace = RowMajorMatrix::new(values, 2);
+        let queries = vec![
+            IdentityQuery { point: BabyBear::from_u64(31), column: 0 },
+            IdentityQuery { point: BabyBear::from_u64(38), column: 1 },
+        ];
+        let mut ch = challenger();
+        prove_identity_bound(&trace, &queries, &mut ch, 4).expect("produce")
+    }
+
+    #[test]
+    fn round_trip_preserves_the_verdict() {
+        let out = honest();
+        let wire = WireIdentityProof::encode(&out).expect("encode");
+        let json = serde_json::to_string(&wire).expect("json");
+        let back: WireIdentityProof = serde_json::from_str(&json).expect("from json");
+        let (decoded, num_queries) = back.decode().expect("decode");
+        assert_eq!(num_queries, 4);
+        let mut ch = challenger();
+        assert_eq!(verify_identity_bound(&decoded, &mut ch, num_queries), Ok(()));
+    }
+
+    #[test]
+    fn tampering_survives_the_round_trip_as_a_rejection() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.deep_evals[0] = (wire.deep_evals[0] + 1) % 2013265921;
+        let (decoded, num_queries) = wire.decode().expect("decode");
+        let mut ch = challenger();
+        assert!(verify_identity_bound(&decoded, &mut ch, num_queries).is_err());
+    }
+
+    #[test]
+    fn a_non_canonical_residue_is_a_wire_error() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.deep_evals[0] = 2013265921; // exactly the modulus: not a residue
+        assert!(matches!(wire.decode(), Err(WireError::NonCanonical { .. })));
+    }
+
+    #[test]
+    fn the_verdict_layers_stay_separate() {
+        use crate::deep_ali_identity::IdentityError;
+        let wire = VerifyVerdict::from_identity(IdentityError::TraceWidth(0));
+        assert!(matches!(wire, VerifyVerdict::Wire { .. }));
+        let rejected = VerifyVerdict::from_identity(IdentityError::Bound(
+            crate::deep_ali_fri::BoundError::FriRejected,
+        ));
+        assert!(matches!(rejected, VerifyVerdict::Rejected { .. }));
+    }
+}

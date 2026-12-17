@@ -151,8 +151,32 @@ pub struct WireBoundProof {
 impl WireBoundProof {
     /// Encode a bound output for transport.
     pub fn encode(out: &DeepAliFriBoundOutput) -> Result<Self, WireError> {
-        let mut roots = Vec::with_capacity(out.proof.commitment.roots.len());
-        for (i, cap) in out.proof.commitment.roots.iter().enumerate() {
+        Self::encode_parts(
+            &out.proof,
+            &out.domain,
+            out.quotient_len,
+            out.domain_size,
+            out.trace_height,
+            &out.deep_points,
+        )
+    }
+
+    /// The same encoder over borrowed parts, so a caller that already holds the
+    /// pieces (the fully bound path) need not clone a `FriProof`, which carries
+    /// no `Clone` in the shared crate.
+    pub fn encode_parts(
+        proof: &oracle_layer::fri_query::FriProof,
+        domain: &[BabyBear],
+        quotient_len: usize,
+        domain_size: usize,
+        trace_height: usize,
+        deep_points: &[BabyBear],
+    ) -> Result<Self, WireError> {
+        // The domain is not transported: the decoder derives it from
+        // `quotient_len` and checks it is the canonical two-adic domain.
+        let _ = domain;
+        let mut roots = Vec::with_capacity(proof.commitment.roots.len());
+        for (i, cap) in proof.commitment.roots.iter().enumerate() {
             let mut digests = Vec::with_capacity(cap.num_roots());
             for (j, digest) in cap.roots().iter().enumerate() {
                 let mut cells = [0u32; DIGEST_ELEMS];
@@ -164,8 +188,8 @@ impl WireBoundProof {
             roots.push(digests);
         }
 
-        let mut query_proofs = Vec::with_capacity(out.proof.query_proofs.len());
-        for round in &out.proof.query_proofs {
+        let mut query_proofs = Vec::with_capacity(proof.query_proofs.len());
+        for round in &proof.query_proofs {
             let mut rounds = Vec::with_capacity(round.len());
             for r in round {
                 rounds.push(WireRound {
@@ -177,22 +201,22 @@ impl WireBoundProof {
             query_proofs.push(rounds);
         }
 
-        let mut deep_points = Vec::with_capacity(out.deep_points.len());
-        for (i, z) in out.deep_points.iter().enumerate() {
-            deep_points.push(to_canonical(*z, "deep_points", i)?);
+        let mut wire_points = Vec::with_capacity(deep_points.len());
+        for (i, z) in deep_points.iter().enumerate() {
+            wire_points.push(to_canonical(*z, "deep_points", i)?);
         }
 
         Ok(WireBoundProof {
-            quotient_len: out.quotient_len as u64,
-            domain_size: out.domain_size as u64,
-            trace_height: out.trace_height as u64,
-            deep_points,
-            num_queries: out.proof.query_indices.len() as u64,
+            quotient_len: quotient_len as u64,
+            domain_size: domain_size as u64,
+            trace_height: trace_height as u64,
+            deep_points: wire_points,
+            num_queries: proof.query_indices.len() as u64,
             proof: WireFriProof {
                 roots,
-                final_value: to_canonical(out.proof.commitment.final_value, "final_value", 0)?,
+                final_value: to_canonical(proof.commitment.final_value, "final_value", 0)?,
                 query_proofs,
-                query_indices: out.proof.query_indices.iter().map(|&q| q as u64).collect(),
+                query_indices: proof.query_indices.iter().map(|&q| q as u64).collect(),
             },
         })
     }
@@ -341,6 +365,24 @@ impl VerifyVerdict {
 
     pub fn from_bound(e: BoundError) -> Self {
         VerifyVerdict::Rejected { error: e.to_string() }
+    }
+
+    /// The fully bound path rejects in two layers too: a transport-level
+    /// refusal (`WireError`) and a verification refusal (`IdentityError`).
+    /// Only the second is a rejection of the proof.
+    pub fn from_identity(e: crate::deep_ali_identity::IdentityError) -> Self {
+        use crate::deep_ali_identity::IdentityError;
+        match e {
+            IdentityError::Bound(_) => VerifyVerdict::Rejected { error: e.to_string() },
+            IdentityError::DomainTraceMismatch { .. }
+            | IdentityError::TraceWidth(_)
+            | IdentityError::QueryAbsent
+            | IdentityError::ColumnOutOfBounds { .. }
+            | IdentityError::DeepEvalCount { .. }
+            | IdentityError::OpeningCount { .. }
+            | IdentityError::OpeningShape { .. } => VerifyVerdict::Wire { error: e.to_string() },
+            _ => VerifyVerdict::Rejected { error: e.to_string() },
+        }
     }
 }
 
