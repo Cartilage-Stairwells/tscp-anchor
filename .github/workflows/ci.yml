@@ -54,6 +54,8 @@ jobs:
   mathlib-pin:
     name: Mathlib pin agrees with toolchain
     runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       # A pinned Mathlib revision carries its own lean-toolchain. If the two
