@@ -105,6 +105,11 @@ impl core::fmt::Debug for IdentityBoundOutput {
 pub enum IdentityError {
     Bound(BoundError),
     TraceWidth(usize),
+    /// `quotient_len` is the quotient's degree bound. Zero means a constant
+    /// quotient, which collapses to the same `expected_size` as the honest
+    /// minimum (H=2, `quotient_len = 1`) and is therefore not distinguishable
+    /// by the shape checks. Refused explicitly rather than arithmetically.
+    QuotientLen(usize),
     ColumnOutOfBounds {
         query: usize,
         column: usize,
@@ -163,6 +168,9 @@ impl core::fmt::Display for IdentityError {
         match self {
             IdentityError::Bound(e) => write!(f, "bound-path refusal: {e:?}"),
             IdentityError::TraceWidth(w) => write!(f, "trace width {w} is unusable"),
+            IdentityError::QuotientLen(n) => {
+                write!(f, "quotient_len {n} is not an admissible quotient degree bound")
+            }
             IdentityError::ColumnOutOfBounds { query, column, width } => {
                 write!(f, "query {query} names column {column}, trace has {width}")
             }
@@ -370,6 +378,11 @@ pub fn verify_identity_bound(
     if out.trace_width == 0 {
         return Err(IdentityError::TraceWidth(0));
     }
+    // Shape metadata is not bound into the transcript, so it must not be
+    // malleable into an impossible value that the arithmetic below tolerates.
+    if out.quotient_len == 0 {
+        return Err(IdentityError::QuotientLen(0));
+    }
     if out.queries.is_empty() {
         return Err(IdentityError::QueryAbsent);
     }
@@ -556,6 +569,31 @@ mod identity_tests {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
         prove_identity_bound(&t, &queries(), &mut ch, 4).expect("honest production")
+    }
+
+
+    /// DEFECT PIN (2026-12-18): an honest H=2 proof whose `quotient_len` is
+    /// mutated to 0 verifies. `expected_size = quotient_len.next_power_of_two().max(2)`
+    /// collapses to 2 at the minimum height, which equals `domain_size` and
+    /// `trace_height`, so every shape check passes and the impossible shape is
+    /// indistinguishable from the honest `quotient_len = 1`.
+    ///
+    /// Pinned as a REGRESSION test: the guard (`IdentityError::QuotientLen`)
+    /// rejects the mutated shape.
+    #[test]
+    fn defect_quotient_len_zero_is_accepted_at_minimum_height() {
+        let t = trace(2, 2, 0xBEEF);
+        let mut out = prove_identity_bound(&t, &queries(), &mut challenger(), 4)
+            .expect("honest H=2 production");
+        assert_eq!(out.trace_height, 2);
+        assert_eq!(out.quotient_len, 1, "honest quotient_len at H=2");
+
+        out.quotient_len = 0;
+        assert_eq!(
+            verify_identity_bound(&out, &mut challenger(), 4),
+            Err(IdentityError::QuotientLen(0)),
+            "quotient_len = 0 must be refused at H=2"
+        );
     }
 
     #[test]
