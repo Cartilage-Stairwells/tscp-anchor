@@ -141,7 +141,6 @@ async fn verify_deep_ali_handler(
     State(state): State<AppState>,
     Json(req): Json<WireBoundProof>,
 ) -> impl IntoResponse {
-    let num_queries = state.deep_ali_fri_queries.get();
     let (out, num_queries) = match req.decode(state.deep_ali_fri_queries) {
         Ok(v) => v,
         Err(e) => {
@@ -703,6 +702,55 @@ mod tests {
         assert_eq!(reduced_response.status(), StatusCode::BAD_REQUEST);
 
         let exact_response = verify_deep_ali_handler(State(state), Json(valid_wire))
+            .await.into_response();
+        assert_eq!(exact_response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn full_identity_http_route_rejects_zero_and_reduced_query_counts() {
+        use crate::deep_ali_identity::{prove_identity_bound, IdentityQuery};
+        use crate::deep_ali_identity_wire::WireIdentityProof;
+        use p3_baby_bear::default_babybear_poseidon2_16;
+        use p3_matrix::dense::RowMajorMatrix;
+
+        let trace = RowMajorMatrix::new(
+            (1u64..=16).map(BabyBear::from_u64).collect(),
+            2,
+        );
+        let queries = vec![
+            IdentityQuery { point: BabyBear::from_u64(31), column: 0 },
+            IdentityQuery { point: BabyBear::from_u64(38), column: 1 },
+        ];
+        let mut prover_challenger = oracle_layer::fri_protocol::Challenger::new(
+            default_babybear_poseidon2_16(),
+        );
+        let out = prove_identity_bound(&trace, &queries, &mut prover_challenger, 4)
+            .expect("honest identity proof");
+        let valid_wire = WireIdentityProof::encode(&out).expect("encode");
+
+        let state = AppState {
+            proving_permits: Arc::new(Semaphore::new(1)),
+            edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
+            owsl_status_path: None,
+            deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+        };
+
+        let mut zero = valid_wire.clone();
+        zero.base.num_queries = 0;
+        zero.base.proof.query_proofs.clear();
+        zero.base.proof.query_indices.clear();
+        zero.openings.clear();
+        let zero_response = verify_deep_ali_full_handler(State(state.clone()), Json(zero))
+            .await.into_response();
+        assert_eq!(zero_response.status(), StatusCode::BAD_REQUEST);
+
+        let mut reduced = valid_wire.clone();
+        reduced.base.num_queries = 3;
+        let reduced_response = verify_deep_ali_full_handler(State(state.clone()), Json(reduced))
+            .await.into_response();
+        assert_eq!(reduced_response.status(), StatusCode::BAD_REQUEST);
+
+        let exact_response = verify_deep_ali_full_handler(State(state), Json(valid_wire))
             .await.into_response();
         assert_eq!(exact_response.status(), StatusCode::OK);
     }
