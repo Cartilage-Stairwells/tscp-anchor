@@ -194,8 +194,8 @@ A single, fully specified transcript is still required. The current code uses se
 5. Sample each alpha_j from F* only after the y_j values are fixed in the transcript; reject zero coefficients.
 6. Prover forms Q and commits its N evaluations as the initial quotient-FRI root; absorb that root.
 7. For each fold round, sample beta only after both current roots (trace and quotient) have been absorbed. Fold every trace column and Q with that beta; commit the next trace matrix and quotient vector under their respective roots; absorb both roots before sampling the next beta.
-8. Absorb both two-leaf terminal roots and the terminal-opening statements for each chain.
-9. Sample pair indices only after all roots and terminal-layer commitments are bound.
+8. Prover supplies both terminal openings (indices 0 and 1) for each chain; verify them against the final trace and quotient roots. The terminal values are already bound by those roots; the opening paths themselves need not be transcript-absorbed.
+9. After both terminal roots are absorbed and their openings are validated, sample exactly the verifier-owned number of pair indices independently with replacement from [0,N/2), using unbiased rejection sampling.
 
 The quotient degree proof plus random identity checks is what must force each y_j to equal the evaluation of the committed low-degree trace polynomial at z_j; a transported y_j is not trusted merely because it was absorbed. The soundness proof must explicitly analyze the possibility of incorrect y_j values and cancellations in the alpha-weighted combined identity.
 
