@@ -400,6 +400,7 @@ impl VerifyVerdict {
             IdentityError::DomainTraceMismatch { .. }
             | IdentityError::TraceWidth(_)
             | IdentityError::QueryAbsent
+            | IdentityError::FriQueryCountMismatch { .. }
             | IdentityError::ColumnOutOfBounds { .. }
             | IdentityError::DeepEvalCount { .. }
             | IdentityError::OpeningCount { .. }
