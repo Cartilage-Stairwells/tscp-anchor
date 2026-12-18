@@ -385,23 +385,30 @@ mod wire_mutation_tests {
     use super::*;
     use crate::deep_ali_identity::{prove_identity_bound, verify_identity_bound};
     use core::num::NonZeroUsize;
+    use oracle_layer::fri_protocol::Challenger;
     use p3_baby_bear::default_babybear_poseidon2_16;
     use p3_field::PrimeCharacteristicRing;
     use p3_matrix::dense::RowMajorMatrix;
-    use oracle_layer::fri_protocol::Challenger;
 
     struct Lcg(u64);
     impl Lcg {
         fn next(&mut self) -> u64 {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             self.0
         }
-        fn at(&mut self, bound: usize) -> usize { (self.next() >> 33) as usize % bound.max(1) }
+        fn at(&mut self, bound: usize) -> usize {
+            (self.next() >> 33) as usize % bound.max(1)
+        }
     }
 
     fn honest_wire() -> WireIdentityProof {
         let mut r = Lcg(0x0DA1);
-        let vals: Vec<BabyBear> = (0..16).map(|_| BabyBear::from_u64(r.next() % 997)).collect();
+        let vals: Vec<BabyBear> = (0..16)
+            .map(|_| BabyBear::from_u64(r.next() % 997))
+            .collect();
         let trace = RowMajorMatrix::new(vals, 2);
         // The points are no longer prover-supplied: the prover names columns and
         // the challenger stream derives each point out of domain. The seed must
@@ -427,61 +434,99 @@ mod wire_mutation_tests {
     /// Mutate exactly one field. Returns false if the selector did not apply.
     fn mutate_with(p: &mut WireIdentityProof, r: &mut Lcg, selector: usize) -> bool {
         match selector {
-            0 => { p.base.quotient_len = r.at(40) as u64; true }
-            1 => { p.base.domain_size = r.at(40) as u64; true }
-            2 => { p.base.trace_height = r.at(40) as u64; true }
-            3 => { p.base.num_queries = r.at(9) as u64; true }
+            0 => {
+                p.base.quotient_len = r.at(40) as u64;
+                true
+            }
+            1 => {
+                p.base.domain_size = r.at(40) as u64;
+                true
+            }
+            2 => {
+                p.base.trace_height = r.at(40) as u64;
+                true
+            }
+            3 => {
+                p.base.num_queries = r.at(9) as u64;
+                true
+            }
             4 => {
-                if p.base.deep_points.is_empty() { return false; }
+                if p.base.deep_points.is_empty() {
+                    return false;
+                }
                 let i = r.at(p.base.deep_points.len());
                 p.base.deep_points[i] = nasty(r);
                 true
             }
-            5 => { p.base.proof.final_value = nasty(r); true }
+            5 => {
+                p.base.proof.final_value = nasty(r);
+                true
+            }
             6 => {
-                if p.base.proof.query_indices.is_empty() { return false; }
+                if p.base.proof.query_indices.is_empty() {
+                    return false;
+                }
                 let i = r.at(p.base.proof.query_indices.len());
                 p.base.proof.query_indices[i] = r.at(64) as u64;
                 true
             }
             7 => {
-                if p.base.proof.query_proofs.is_empty() { return false; }
+                if p.base.proof.query_proofs.is_empty() {
+                    return false;
+                }
                 let q = r.at(p.base.proof.query_proofs.len());
-                if p.base.proof.query_proofs[q].is_empty() { return false; }
+                if p.base.proof.query_proofs[q].is_empty() {
+                    return false;
+                }
                 let rr = r.at(p.base.proof.query_proofs[q].len());
                 p.base.proof.query_proofs[q][rr].x.leaf_value = nasty(r);
                 true
             }
-            8 => { p.trace_width = r.at(4) as u64; true }
+            8 => {
+                p.trace_width = r.at(4) as u64;
+                true
+            }
             9 => {
-                if p.trace_commitment.is_empty() { return false; }
+                if p.trace_commitment.is_empty() {
+                    return false;
+                }
                 let i = r.at(p.trace_commitment.len());
                 let j = r.at(8);
                 p.trace_commitment[i][j] = nasty(r);
                 true
             }
             10 => {
-                if p.columns.is_empty() { return false; }
+                if p.columns.is_empty() {
+                    return false;
+                }
                 let i = r.at(p.columns.len());
                 p.columns[i] = nasty(r);
                 true
             }
             11 => {
-                if p.deep_evals.is_empty() { return false; }
+                if p.deep_evals.is_empty() {
+                    return false;
+                }
                 let i = r.at(p.deep_evals.len());
                 p.deep_evals[i] = nasty(r);
                 true
             }
             12 => {
-                if p.openings.is_empty() { return false; }
+                if p.openings.is_empty() {
+                    return false;
+                }
                 let i = r.at(p.openings.len());
-                if p.openings[i].row.is_empty() { return false; }
+                if p.openings[i].row.is_empty() {
+                    return false;
+                }
                 let j = r.at(p.openings[i].row.len());
                 p.openings[i].row[j] = nasty(r);
                 true
             }
             _ => {
-                if p.openings.is_empty() { return false; }
+                if p.openings.is_empty() {
+                    return false;
+                }
                 let i = r.at(p.openings.len());
                 p.openings[i].index = r.at(64) as u64;
                 true
@@ -497,7 +542,10 @@ mod wire_mutation_tests {
         // The unmutated seed must decode and verify, or the test is meaningless.
         let (out, nq) = seed.decode(rq).expect("honest seed decodes");
         let mut ch = Challenger::new(default_babybear_poseidon2_16());
-        assert!(verify_identity_bound(&out, &mut ch, nq).is_ok(), "honest seed verifies");
+        assert!(
+            verify_identity_bound(&out, &mut ch, nq).is_ok(),
+            "honest seed verifies"
+        );
 
         let mut r = Lcg(0xC0FF_EE00_1234_5678);
         let seed_domain = seed.base.domain_size as usize;
@@ -510,7 +558,9 @@ mod wire_mutation_tests {
             let mut p = seed.clone();
             let selector = r.at(14);
             // rewind so mutate draws the same selector it will use
-            if !mutate_with(&mut p, &mut r, selector) { continue; }
+            if !mutate_with(&mut p, &mut r, selector) {
+                continue;
+            }
             // A mutation that happens to write back the same value is not a
             // mutant; counting those as "accepted" would be a false positive.
             if serde_json::to_string(&p).expect("mutant serialises") == seed_json {
@@ -522,7 +572,16 @@ mod wire_mutation_tests {
                 Ok((mut out, nq)) => {
                     let mut ch = Challenger::new(default_babybear_poseidon2_16());
                     match verify_identity_bound(&out, &mut ch, nq) {
-                        Ok(()) => { accepted += 1; let bucket = (p.base.quotient_len as usize).next_power_of_two().max(2); if selector == 0 && bucket == seed_domain { benign_quotient_len += 1; } else { unexpected += 1; println!("UNEXPECTED ACCEPT selector {selector}"); } }
+                        Ok(()) => {
+                            accepted += 1;
+                            let bucket = (p.base.quotient_len as usize).next_power_of_two().max(2);
+                            if selector == 0 && bucket == seed_domain {
+                                benign_quotient_len += 1;
+                            } else {
+                                unexpected += 1;
+                                println!("UNEXPECTED ACCEPT selector {selector}");
+                            }
+                        }
                         Err(_) => verify_rejected += 1,
                     }
                     // Keep the type used so a future refactor cannot silently
@@ -536,7 +595,10 @@ mod wire_mutation_tests {
             "applied {applied}: wire refused {wire_refused}, verifier rejected {verify_rejected}, accepted {accepted}"
         );
         assert!(applied > 1_000, "mutation loop must actually run");
-        assert!(verify_rejected > 0, "some mutants must survive the wire layer");
+        assert!(
+            verify_rejected > 0,
+            "some mutants must survive the wire layer"
+        );
         // The one surviving class is `quotient_len` changed within the same
         // power-of-two bucket. That is benign and worth stating rather than
         // hiding: the verifier derives the evaluation domain from the bucket,
@@ -544,6 +606,9 @@ mod wire_mutation_tests {
         // FRI has established low degree over that domain. Anything else
         // surviving would be a real break.
         println!("accepted {accepted}: benign quotient_len-in-bucket {benign_quotient_len}, unexpected {unexpected}");
-        assert_eq!(unexpected, 0, "only quotient_len within its domain bucket may survive");
+        assert_eq!(
+            unexpected, 0,
+            "only quotient_len within its domain bucket may survive"
+        );
     }
 }

@@ -720,7 +720,10 @@ mod transcript_binding_tests {
 
     impl RecordingChallenger {
         fn new() -> Self {
-            Self { inner: Challenger::new(default_babybear_poseidon2_16()), samples: Vec::new() }
+            Self {
+                inner: Challenger::new(default_babybear_poseidon2_16()),
+                samples: Vec::new(),
+            }
         }
     }
 
@@ -775,7 +778,9 @@ mod transcript_binding_tests {
         let mut state = 0xC0FFEEu64;
         let evals: Vec<BabyBear> = (0..n)
             .map(|_| {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 BabyBear::from_u64((state >> 33) % 2013265921)
             })
             .collect();
@@ -804,7 +809,10 @@ mod transcript_binding_tests {
     fn each_beta_depends_on_exactly_the_root_prefix() {
         let (_, domain, proof) = honest_proof(8, 2);
         let rounds = domain.len().trailing_zeros() as usize;
-        assert!(rounds >= 2, "need at least two fold rounds for a meaningful ordering test");
+        assert!(
+            rounds >= 2,
+            "need at least two fold rounds for a meaningful ordering test"
+        );
 
         let baseline = betas_under(&domain, &proof, 2);
 
@@ -812,7 +820,11 @@ mod transcript_binding_tests {
             // FriProof is not Clone; the prover is deterministic, so a fresh proof
             // from the same inputs is byte-identical. Asserted, not assumed.
             let (_, domain_b, mut mutated) = honest_proof(8, 2);
-            assert_eq!(betas_under(&domain_b, &mutated, 2), baseline, "prover not deterministic");
+            assert_eq!(
+                betas_under(&domain_b, &mutated, 2),
+                baseline,
+                "prover not deterministic"
+            );
             mutated.commitment.roots[k] = bump_digest(&mutated.commitment.roots[k]);
             let got = betas_under(&domain, &mutated, 2);
 
@@ -844,10 +856,17 @@ mod transcript_binding_tests {
         let mut rec = RecordingChallenger::new();
         let _ = fri_verify(&domain, &proof, &mut rec, 2);
         let baseline = rec.samples.clone();
-        assert_eq!(baseline.len(), rounds + 2, "expected one sample per fold round plus per query");
+        assert_eq!(
+            baseline.len(),
+            rounds + 2,
+            "expected one sample per fold round plus per query"
+        );
 
         let (_, domain_b, mut mutated) = honest_proof(8, 2);
-        assert_eq!(betas_under(&domain_b, &mutated, 2), betas_under(&domain, &proof, 2));
+        assert_eq!(
+            betas_under(&domain_b, &mutated, 2),
+            betas_under(&domain, &proof, 2)
+        );
         mutated.commitment.roots[rounds] = bump_digest(&mutated.commitment.roots[rounds]);
         let mut rec2 = RecordingChallenger::new();
         let _ = fri_verify(&domain_b, &mutated, &mut rec2, 2);

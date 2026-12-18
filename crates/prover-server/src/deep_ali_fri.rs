@@ -587,6 +587,8 @@ pub const MAX_TWO_ADICITY: u32 = 27;
 /// This helper only validates geometry/capacity; it does not allocate the
 /// expanded domain or change the active prover/verifier path. For BabyBear,
 /// N=2H must fit the field's 2^27 two-adic subgroup, so H <= 2^26.
+#[allow(dead_code)] // geometry primitive; wired into the validator only when the
+                    // expanded-domain design is adopted, never silently active.
 pub(crate) fn two_x_lde_domain_size(trace_height: usize) -> Option<usize> {
     if trace_height < 2 || !trace_height.is_power_of_two() {
         return None;
@@ -1050,10 +1052,9 @@ mod terminal_degree_characterization {
         domain
             .iter()
             .map(|&x| {
-                coeffs
-                    .iter()
-                    .rev()
-                    .fold(BabyBear::from_u64(0), |acc, &c| acc * x + BabyBear::from_u64(c))
+                coeffs.iter().rev().fold(BabyBear::from_u64(0), |acc, &c| {
+                    acc * x + BabyBear::from_u64(c)
+                })
             })
             .collect()
     }
@@ -1103,10 +1104,7 @@ mod terminal_degree_characterization {
         deg_h_minus_1[7] = 1;
         let (terminal_7, _) = fold_to_terminal(&domain, &deg_h_minus_1);
 
-        for (label, terminal) in [
-            ("deg H-2 = 6", &terminal_6),
-            ("deg H-1 = 7", &terminal_7),
-        ] {
+        for (label, terminal) in [("deg H-2 = 6", &terminal_6), ("deg H-1 = 7", &terminal_7)] {
             assert_eq!(terminal.len(), 2);
             assert_eq!(
                 terminal[0], terminal[1],
@@ -1121,5 +1119,50 @@ mod terminal_degree_characterization {
         // terminal constant is not even the same value, but the *equality*
         // check the verifier performs accepts both.
         assert_eq!(terminal_6.len(), terminal_7.len());
+    }
+}
+
+/// Capacity boundary for the candidate `N = 2H` geometry, and the mismatch it
+/// exposes in the current height validator.
+#[cfg(test)]
+mod lde_capacity {
+    use super::{check_trace_height, two_x_lde_domain_size, MAX_TWO_ADICITY};
+
+    #[test]
+    fn two_x_lde_size_is_the_doubled_power_of_two() {
+        assert_eq!(two_x_lde_domain_size(2), Some(4));
+        assert_eq!(two_x_lde_domain_size(8), Some(16));
+        assert_eq!(two_x_lde_domain_size(1 << 10), Some(1 << 11));
+    }
+
+    #[test]
+    fn two_x_lde_size_refuses_non_powers_of_two_and_degenerate_heights() {
+        assert_eq!(two_x_lde_domain_size(0), None);
+        assert_eq!(two_x_lde_domain_size(1), None);
+        assert_eq!(two_x_lde_domain_size(3), None);
+        assert_eq!(two_x_lde_domain_size(48), None);
+    }
+
+    #[test]
+    fn two_x_lde_size_stops_at_the_two_adic_ceiling() {
+        // N = 2H must fit the 2^27 subgroup, so the largest admissible H is 2^26.
+        let max_height = 1usize << (MAX_TWO_ADICITY - 1);
+        assert_eq!(
+            two_x_lde_domain_size(max_height),
+            Some(1 << MAX_TWO_ADICITY)
+        );
+        assert_eq!(two_x_lde_domain_size(max_height * 2), None);
+    }
+
+    #[test]
+    fn height_validator_is_looser_than_the_two_x_geometry_allows() {
+        // Recorded, not endorsed: the active validator accepts H = 2^27 because
+        // the H-point domain alone fits, while a 2x LDE over that height would
+        // need a 2^28 domain that BabyBear does not have. Adopting the expanded
+        // domain therefore requires tightening the validator; until then the two
+        // checks disagree and the geometry helper is the stricter of the pair.
+        let boundary = 1usize << MAX_TWO_ADICITY;
+        assert!(check_trace_height(boundary).is_ok());
+        assert_eq!(two_x_lde_domain_size(boundary), None);
     }
 }
