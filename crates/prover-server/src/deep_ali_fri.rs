@@ -609,9 +609,7 @@ pub fn two_x_lde_domain_size(trace_height: usize) -> Option<usize> {
 ///
 /// This is prototype construction code only: callers must still commit the
 /// returned matrix and bind that commitment into the protocol transcript.
-pub fn build_two_x_trace_lde(
-    trace: &RowMajorMatrix<BabyBear>,
-) -> Option<RowMajorMatrix<BabyBear>> {
+pub fn build_two_x_trace_lde(trace: &RowMajorMatrix<BabyBear>) -> Option<RowMajorMatrix<BabyBear>> {
     let height = trace.height();
     let width = trace.width();
     let domain_size = two_x_lde_domain_size(height)?;
@@ -629,8 +627,7 @@ pub fn build_two_x_trace_lde(
 
         let mut coefficients = crate::deep_ali::interpolate_subgroup(&evaluations).ok()?;
         coefficients.resize(domain_size, BabyBear::ZERO);
-        let column_lde =
-            Radix2Interpolator::fft(&coefficients, primitive_root(domain_size));
+        let column_lde = Radix2Interpolator::fft(&coefficients, primitive_root(domain_size));
 
         for (row, value) in column_lde.into_iter().enumerate() {
             lde_values[row * width + column] = value;
@@ -1120,10 +1117,14 @@ mod two_x_lde_domain_tests {
     fn trace_matrix_lde_preserves_each_column_and_all_expanded_evaluations() {
         let trace = RowMajorMatrix::new(
             vec![
-                BabyBear::from_u32(3), BabyBear::from_u32(5),
-                BabyBear::from_u32(8), BabyBear::from_u32(9),
-                BabyBear::from_u32(13), BabyBear::from_u32(17),
-                BabyBear::from_u32(21), BabyBear::from_u32(25),
+                BabyBear::from_u32(3),
+                BabyBear::from_u32(5),
+                BabyBear::from_u32(8),
+                BabyBear::from_u32(9),
+                BabyBear::from_u32(13),
+                BabyBear::from_u32(17),
+                BabyBear::from_u32(21),
+                BabyBear::from_u32(25),
             ],
             2,
         );
@@ -1138,8 +1139,7 @@ mod two_x_lde_domain_tests {
             let mut coefficients =
                 crate::deep_ali::interpolate_subgroup(&evaluations).expect("interpolation");
             coefficients.resize(lde.height(), BabyBear::ZERO);
-            let expected =
-                Radix2Interpolator::fft(&coefficients, primitive_root(lde.height()));
+            let expected = Radix2Interpolator::fft(&coefficients, primitive_root(lde.height()));
 
             for row in 0..lde.height() {
                 assert_eq!(
