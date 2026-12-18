@@ -525,6 +525,14 @@ pub enum BoundError {
     DomainNotCanonical { index: usize },
     /// The quotient was empty: nothing to commit.
     QuotientAbsent,
+    /// The verifier-owned FRI query count is zero.
+    ZeroQueries,
+    /// The FRI query arrays do not both have the verifier-owned count.
+    QueryCountMismatch {
+        required: usize,
+        indices: usize,
+        proofs: usize,
+    },
     /// FRI rejected the proof.
     FriRejected,
 }
@@ -546,6 +554,11 @@ impl core::fmt::Display for BoundError {
                 write!(f, "domain element {index} is not the canonical two-adic value")
             }
             BoundError::QuotientAbsent => write!(f, "quotient absent: nothing to commit"),
+            BoundError::ZeroQueries => write!(f, "verifier FRI query count must be positive"),
+            BoundError::QueryCountMismatch { required, indices, proofs } => write!(
+                f,
+                "verifier requires {required} FRI queries, proof carries {indices} indices and {proofs} query proofs"
+            ),
             BoundError::FriRejected => write!(f, "FRI rejected the bound DEEP-ALI quotient proof"),
         }
     }
@@ -699,6 +712,18 @@ pub fn deep_ali_fri_verify_bound(
     fri_challenger: &mut Challenger,
     num_queries: usize,
 ) -> Result<(), BoundError> {
+    if num_queries == 0 {
+        return Err(BoundError::ZeroQueries);
+    }
+    if out.proof.query_indices.len() != num_queries
+        || out.proof.query_proofs.len() != num_queries
+    {
+        return Err(BoundError::QueryCountMismatch {
+            required: num_queries,
+            indices: out.proof.query_indices.len(),
+            proofs: out.proof.query_proofs.len(),
+        });
+    }
     check_trace_height(out.trace_height)?;
 
     let expected_size = out.quotient_len.next_power_of_two().max(2);
@@ -835,6 +860,50 @@ mod bound_tests {
     }
 
     // ── Verifier-side obligations, each failing for its own reason ───────
+
+    #[test]
+    fn verifier_rejects_zero_queries_before_transcript_work() {
+        let mut prover_ch = challenger();
+        let out = deep_ali_fri_prove_bound(
+            &quotient(),
+            &[point(OUT_OF_DOMAIN)],
+            8,
+            &mut prover_ch,
+            4,
+        ).expect("valid proof");
+        assert_eq!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 0),
+            Err(BoundError::ZeroQueries)
+        );
+    }
+
+    #[test]
+    fn verifier_requires_exact_query_index_and_proof_cardinality() {
+        let mut prover_ch = challenger();
+        let mut out = deep_ali_fri_prove_bound(
+            &quotient(),
+            &[point(OUT_OF_DOMAIN)],
+            8,
+            &mut prover_ch,
+            4,
+        ).expect("valid proof");
+
+        assert!(matches!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 3),
+            Err(BoundError::QueryCountMismatch { required: 3, .. })
+        ));
+        assert!(matches!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 5),
+            Err(BoundError::QueryCountMismatch { required: 5, .. })
+        ));
+        assert_eq!(deep_ali_fri_verify_bound(&out, &mut challenger(), 4), Ok(()));
+
+        out.proof.query_indices.pop();
+        assert!(matches!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 4),
+            Err(BoundError::QueryCountMismatch { indices: 3, .. })
+        ));
+    }
 
     #[test]
     fn verifier_enforces_the_membership_obligation_itself() {
