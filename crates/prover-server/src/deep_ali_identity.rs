@@ -105,7 +105,11 @@ impl core::fmt::Debug for IdentityBoundOutput {
 pub enum IdentityError {
     Bound(BoundError),
     TraceWidth(usize),
-    ColumnOutOfBounds { query: usize, column: usize, width: usize },
+    ColumnOutOfBounds {
+        query: usize,
+        column: usize,
+        width: usize,
+    },
     QueryAbsent,
     FriQueryCountMismatch {
         required: usize,
@@ -113,17 +117,39 @@ pub enum IdentityError {
         proofs: usize,
         openings: usize,
     },
-    DeepEvalCount { expected: usize, got: usize },
-    OpeningCount { expected: usize, got: usize },
-    OpeningIndexMismatch { position: usize, expected: usize, got: usize },
-    OpeningShape { position: usize, expected: usize, got: usize },
-    TraceOpeningRejected { position: usize },
+    DeepEvalCount {
+        expected: usize,
+        got: usize,
+    },
+    OpeningCount {
+        expected: usize,
+        got: usize,
+    },
+    OpeningIndexMismatch {
+        position: usize,
+        expected: usize,
+        got: usize,
+    },
+    OpeningShape {
+        position: usize,
+        expected: usize,
+        got: usize,
+    },
+    TraceOpeningRejected {
+        position: usize,
+    },
     /// The quotient domain and the trace domain must coincide for a domain
     /// point to be a trace row index; they do not here.
-    DomainTraceMismatch { domain_size: usize, trace_height: usize },
+    DomainTraceMismatch {
+        domain_size: usize,
+        trace_height: usize,
+    },
     /// The quotient, the trace and the transported DEEP values do not satisfy
     /// the DEEP-ALI identity at this query point.
-    IdentityMismatch { position: usize, point_index: usize },
+    IdentityMismatch {
+        position: usize,
+        point_index: usize,
+    },
 }
 
 impl From<BoundError> for IdentityError {
@@ -206,7 +232,9 @@ fn single_quotient(column: &[BabyBear], z: BabyBear) -> Vec<BabyBear> {
 }
 
 fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear> {
-    (0..trace.height()).map(|r| trace.get(r, column).unwrap()).collect()
+    (0..trace.height())
+        .map(|r| trace.get(r, column).unwrap())
+        .collect()
 }
 
 /// Produce a fully bound output: trace committed, weights and FRI challenges
@@ -374,7 +402,9 @@ pub fn verify_identity_bound(
     let canonical = two_adic_domain(out.domain_size);
     for (index, (claimed, expected)) in out.domain.iter().zip(canonical.iter()).enumerate() {
         if claimed != expected {
-            return Err(IdentityError::Bound(BoundError::DomainNotCanonical { index }));
+            return Err(IdentityError::Bound(BoundError::DomainNotCanonical {
+                index,
+            }));
         }
     }
     if out.domain_size != out.trace_height {
@@ -456,12 +486,13 @@ pub fn verify_identity_bound(
             let tx = opening.row[out.queries[i].column];
             sum += alphas[i] * (tx - out.deep_evals[i]) * prod_others;
         }
-        let round_zero = out.proof.query_proofs[position]
-            .first()
-            .ok_or(IdentityError::IdentityMismatch {
-                position,
-                point_index: opening.index,
-            })?;
+        let round_zero =
+            out.proof.query_proofs[position]
+                .first()
+                .ok_or(IdentityError::IdentityMismatch {
+                    position,
+                    point_index: opening.index,
+                })?;
         // Round 0's tree stores leaf `i` as the pair (eval i, eval i + n/2), so
         // the sampled index lands on the x or the -x side of its leaf.
         let half = out.domain_size / 2;
@@ -500,7 +531,9 @@ mod identity_tests {
         let mut state = seed;
         let mut values = Vec::with_capacity(height * width);
         for _ in 0..height * width {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             values.push(BabyBear::from_u64((state >> 33) % 2013265921));
         }
         RowMajorMatrix::new(values, width)
@@ -508,8 +541,14 @@ mod identity_tests {
 
     fn queries() -> Vec<IdentityQuery> {
         vec![
-            IdentityQuery { point: BabyBear::from_u64(OUT_OF_DOMAIN), column: 0 },
-            IdentityQuery { point: BabyBear::from_u64(OUT_OF_DOMAIN + 7), column: 1 },
+            IdentityQuery {
+                point: BabyBear::from_u64(OUT_OF_DOMAIN),
+                column: 0,
+            },
+            IdentityQuery {
+                point: BabyBear::from_u64(OUT_OF_DOMAIN + 7),
+                column: 1,
+            },
         ]
     }
 
@@ -613,7 +652,10 @@ mod identity_tests {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
         // 1 is a member of every two-adic subgroup, so it is in-domain.
-        let bad = vec![IdentityQuery { point: BabyBear::ONE, column: 0 }];
+        let bad = vec![IdentityQuery {
+            point: BabyBear::ONE,
+            column: 0,
+        }];
         assert!(matches!(
             prove_identity_bound(&t, &bad, &mut ch, 4),
             Err(IdentityError::Bound(BoundError::PointInTraceDomain { .. }))
@@ -624,7 +666,10 @@ mod identity_tests {
     fn column_out_of_bounds_is_refused() {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
-        let bad = vec![IdentityQuery { point: BabyBear::from_u64(OUT_OF_DOMAIN), column: 9 }];
+        let bad = vec![IdentityQuery {
+            point: BabyBear::from_u64(OUT_OF_DOMAIN),
+            column: 9,
+        }];
         assert!(matches!(
             prove_identity_bound(&t, &bad, &mut ch, 4),
             Err(IdentityError::ColumnOutOfBounds { .. })
