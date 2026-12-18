@@ -1024,7 +1024,6 @@ mod bound_tests {
     }
 }
 
-
 #[cfg(test)]
 mod two_x_lde_domain_tests {
     use super::*;
