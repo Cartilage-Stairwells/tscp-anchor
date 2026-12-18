@@ -587,7 +587,7 @@ pub const MAX_TWO_ADICITY: u32 = 27;
 /// This helper only validates geometry/capacity; it does not allocate the
 /// expanded domain or change the active prover/verifier path. For BabyBear,
 /// N=2H must fit the field's 2^27 two-adic subgroup, so H <= 2^26.
-pub(crate) fn two_x_lde_domain_size(trace_height: usize) -> Option<usize> {
+pub fn two_x_lde_domain_size(trace_height: usize) -> Option<usize> {
     if trace_height < 2 || !trace_height.is_power_of_two() {
         return None;
     }
@@ -1064,9 +1064,9 @@ mod two_x_lde_domain_tests {
                     "FRI pair {i} must be (x,-x) for H={h}"
                 );
             }
-            for i in 0..n {
+            for (i, &lde_point) in lde_domain.iter().enumerate() {
                 assert_eq!(
-                    trace_domain_contains(lde_domain[i], h),
+                    trace_domain_contains(lde_point, h),
                     i % 2 == 0,
                     "only even LDE positions belong to the original H subgroup (H={h}, i={i})"
                 );
