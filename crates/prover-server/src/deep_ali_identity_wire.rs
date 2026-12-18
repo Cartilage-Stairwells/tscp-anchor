@@ -114,8 +114,17 @@ impl WireIdentityProof {
         })
     }
 
-    pub fn decode(&self) -> Result<(IdentityBoundOutput, usize), WireError> {
-        let (base, num_queries) = self.base.decode()?;
+    pub fn decode(
+        &self,
+        required_queries: NonZeroUsize,
+    ) -> Result<(IdentityBoundOutput, usize), WireError> {
+        let (base, num_queries) = self.base.decode(required_queries)?;
+        if self.openings.len() != required_queries.get() {
+            return Err(WireError::QueryCountMismatch {
+                declared: required_queries.get(),
+                transported: self.openings.len(),
+            });
+        }
 
         let order = BabyBear::ORDER_U64 as u32;
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
@@ -232,6 +241,7 @@ mod identity_wire_tests {
     use oracle_layer::fri_protocol::Challenger;
     use p3_baby_bear::default_babybear_poseidon2_16;
     use p3_matrix::dense::RowMajorMatrix;
+use std::num::NonZeroUsize;
 
     fn challenger() -> Challenger {
         Challenger::new(default_babybear_poseidon2_16())
@@ -261,7 +271,7 @@ mod identity_wire_tests {
         let wire = WireIdentityProof::encode(&out).expect("encode");
         let json = serde_json::to_string(&wire).expect("json");
         let back: WireIdentityProof = serde_json::from_str(&json).expect("from json");
-        let (decoded, num_queries) = back.decode().expect("decode");
+        let (decoded, num_queries) = back.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
         assert_eq!(num_queries, 4);
         let mut ch = challenger();
         assert_eq!(verify_identity_bound(&decoded, &mut ch, num_queries), Ok(()));
@@ -272,9 +282,31 @@ mod identity_wire_tests {
         let out = honest();
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.deep_evals[0] = (wire.deep_evals[0] + 1) % 2013265921;
-        let (decoded, num_queries) = wire.decode().expect("decode");
+        let (decoded, num_queries) = wire.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
         let mut ch = challenger();
         assert!(verify_identity_bound(&decoded, &mut ch, num_queries).is_err());
+    }
+
+    #[test]
+    fn trace_opening_count_must_match_verifier_owned_fri_count() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.openings.pop();
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::QueryCountMismatch { declared: 4, transported: 3 })
+        ));
+    }
+
+    #[test]
+    fn identity_wire_rejects_a_reduced_proof_query_count() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.base.num_queries = 3;
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::VerifierQueryCountMismatch { required: 4, declared: 3 })
+        ));
     }
 
     #[test]
@@ -282,7 +314,7 @@ mod identity_wire_tests {
         let out = honest();
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.deep_evals[0] = 2013265921; // exactly the modulus: not a residue
-        assert!(matches!(wire.decode(), Err(WireError::NonCanonical { .. })));
+        assert!(matches!(wire.decode(NonZeroUsize::new(4).unwrap()), Err(WireError::NonCanonical { .. })));
     }
 
     #[test]
