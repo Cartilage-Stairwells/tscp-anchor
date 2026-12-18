@@ -460,7 +460,7 @@ mod tests {
         query.opening_neg_x = current_tree.open(2); // wrong pairing
         let x = domain[0];
         assert!(
-            !verify_fri_query_round(&root_current, &root_next, 8, 4, 0, 4, 0, x, beta, &query),
+            !verify_one_round(&root_current, &root_next, x, beta, &query),
             "mismatched x/-x pairing must fail the fold relation check"
         );
     }
