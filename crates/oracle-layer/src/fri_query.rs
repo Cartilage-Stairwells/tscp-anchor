@@ -42,10 +42,23 @@ pub fn verify_fri_query_round(
     root_next: &Commitment,
     current_leaf_count: usize,
     next_leaf_count: usize,
+    expected_x_index: usize,
+    expected_neg_x_index: usize,
+    expected_folded_index: usize,
     x: BabyBear,
     beta: BabyBear,
     query: &FriQueryRound,
 ) -> bool {
+    // Merkle authentication alone proves that an opening belongs to a
+    // committed leaf; it does not prove that the leaf is the transcript-
+    // selected x, -x, or folded position. Bind all three positions first.
+    if query.opening_x.leaf_index != expected_x_index
+        || query.opening_neg_x.leaf_index != expected_neg_x_index
+        || query.opening_folded.leaf_index != expected_folded_index
+    {
+        return false;
+    }
+
     if !verify_opening(root_current, current_leaf_count, &query.opening_x) {
         return false;
     }
@@ -172,8 +185,16 @@ pub fn fri_verify(
     challenger: &mut Challenger,
     num_queries: usize,
 ) -> bool {
-    let expected_rounds = proof.commitment.roots.len().saturating_sub(1);
-    if expected_rounds == 0 {
+    let initial_leaf_count = domain.len();
+    if num_queries == 0
+        || initial_leaf_count < 2
+        || !initial_leaf_count.is_power_of_two()
+    {
+        return false;
+    }
+
+    let expected_rounds = initial_leaf_count.trailing_zeros() as usize;
+    if proof.commitment.roots.len() != expected_rounds + 1 {
         return false;
     }
 
@@ -188,8 +209,7 @@ pub fn fri_verify(
     }
 
     // Re-derive query indices the same way.
-    let initial_leaf_count = domain.len();
-    let mut domains = Vec::with_capacity(expected_rounds);
+    let mut domains = Vec::with_capacity(expected_rounds + 1);
     let mut current_domain = domain.to_vec();
     domains.push(current_domain.clone());
     for _ in 0..expected_rounds {
@@ -219,7 +239,13 @@ pub fn fri_verify(
             let current_leaf_count = domains[r].len();
             let next_leaf_count = domains[r + 1].len();
             let half = domains[r].len() / 2;
-            let x = domains[r][index % half];
+            if half == 0 {
+                return false;
+            }
+            let expected_x_index = index % half;
+            let expected_neg_x_index = expected_x_index + half;
+            let expected_folded_index = expected_x_index;
+            let x = domains[r][expected_x_index];
             let beta = betas[r];
             let query = &proof.query_proofs[q][r];
 
@@ -228,6 +254,9 @@ pub fn fri_verify(
                 root_next,
                 current_leaf_count,
                 next_leaf_count,
+                expected_x_index,
+                expected_neg_x_index,
+                expected_folded_index,
                 x,
                 beta,
                 query,
@@ -311,7 +340,7 @@ mod tests {
         for (idx, &x) in domain.iter().enumerate().take(4) {
             let query = fri_query_round(&current_tree, &next_tree, idx);
             assert!(
-                verify_fri_query_round(&root_current, &root_next, 8, 4, x, beta, &query),
+                verify_fri_query_round(&root_current, &root_next, 8, 4, idx % 4, idx % 4 + 4, idx % 4, x, beta, &query),
                 "honest query at index {idx} must verify"
             );
         }
@@ -326,8 +355,34 @@ mod tests {
         let mut query = fri_query_round(&current_tree, &next_tree, 0);
         query.opening_folded.leaf_value = F::from_u64(999999);
         let x = domain[0];
-        assert!(!verify_fri_query_round(&root_current, &root_next, 8, 4, x, beta, &query),
+        assert!(!verify_fri_query_round(&root_current, &root_next, 8, 4, 0, 4, 0, x, beta, &query),
             "a tampered folded value must fail verification even if its Merkle path is internally consistent with a different root");
+    }
+
+    #[test]
+    fn valid_merkle_openings_at_wrong_leaf_positions_are_rejected() {
+        let (current_tree, next_tree, domain, beta) = setup_one_round();
+        let root_current = current_tree.root();
+        let root_next = next_tree.root();
+        let x = domain[0];
+
+        let mut wrong_x = fri_query_round(&current_tree, &next_tree, 0);
+        wrong_x.opening_x = current_tree.open(1);
+        assert!(!verify_fri_query_round(
+            &root_current, &root_next, 8, 4, 0, 4, 0, x, beta, &wrong_x
+        ));
+
+        let mut wrong_neg_x = fri_query_round(&current_tree, &next_tree, 0);
+        wrong_neg_x.opening_neg_x = current_tree.open(5);
+        assert!(!verify_fri_query_round(
+            &root_current, &root_next, 8, 4, 0, 4, 0, x, beta, &wrong_neg_x
+        ));
+
+        let mut wrong_folded = fri_query_round(&current_tree, &next_tree, 0);
+        wrong_folded.opening_folded = next_tree.open(1);
+        assert!(!verify_fri_query_round(
+            &root_current, &root_next, 8, 4, 0, 4, 0, x, beta, &wrong_folded
+        ));
     }
 
     #[test]
@@ -340,7 +395,7 @@ mod tests {
         let x = domain[0];
         let wrong_beta = beta + F::ONE;
         assert!(
-            !verify_fri_query_round(&root_current, &root_next, 8, 4, x, wrong_beta, &query),
+            !verify_fri_query_round(&root_current, &root_next, 8, 4, 0, 4, 0, x, wrong_beta, &query),
             "verifying with the wrong beta must fail, since the fold relation no longer holds"
         );
     }
@@ -355,7 +410,7 @@ mod tests {
         query.opening_neg_x = current_tree.open(2); // wrong pairing
         let x = domain[0];
         assert!(
-            !verify_fri_query_round(&root_current, &root_next, 8, 4, x, beta, &query),
+            !verify_fri_query_round(&root_current, &root_next, 8, 4, 0, 4, 0, x, beta, &query),
             "mismatched x/-x pairing must fail the fold relation check"
         );
     }
@@ -369,7 +424,7 @@ mod tests {
         let query = fri_query_round(&current_tree, &next_tree, 0);
         let x = F::from_u64(1);
         assert!(
-            !verify_fri_query_round(&bogus_root_current, &root_next, 8, 4, x, beta, &query),
+            !verify_fri_query_round(&bogus_root_current, &root_next, 8, 4, 0, 4, 0, x, beta, &query),
             "verification must fail immediately if the current root doesn't match"
         );
     }
