@@ -582,6 +582,22 @@ pub fn canonical_two_adic_domain(n: usize) -> Option<Vec<BabyBear>> {
 /// The largest two-adic subgroup order this field admits: `p - 1 = 2^27 * 15`.
 pub const MAX_TWO_ADICITY: u32 = 27;
 
+/// Candidate 2x LDE size for a trace of height H.
+///
+/// This helper only validates geometry/capacity; it does not allocate the
+/// expanded domain or change the active prover/verifier path. For BabyBear,
+/// N=2H must fit the field's 2^27 two-adic subgroup, so H <= 2^26.
+pub fn two_x_lde_domain_size(trace_height: usize) -> Option<usize> {
+    if trace_height < 2 || !trace_height.is_power_of_two() {
+        return None;
+    }
+    let lde_size = trace_height.checked_mul(2)?;
+    if lde_size.trailing_zeros() > MAX_TWO_ADICITY {
+        return None;
+    }
+    Some(lde_size)
+}
+
 /// Exact membership test for the trace evaluation domain.
 ///
 /// The trace domain on this path is the two-adic subgroup of order
@@ -1005,5 +1021,86 @@ mod bound_tests {
                 proofs: 4
             })
         ));
+    }
+}
+
+#[cfg(test)]
+mod two_x_lde_domain_tests {
+    use super::*;
+
+    #[test]
+    fn two_x_domain_size_enforces_babybear_capacity_without_allocating() {
+        assert_eq!(two_x_lde_domain_size(0), None);
+        assert_eq!(two_x_lde_domain_size(1), None);
+        assert_eq!(two_x_lde_domain_size(3), None);
+        assert_eq!(two_x_lde_domain_size(1usize << 26), Some(1usize << 27));
+        assert_eq!(two_x_lde_domain_size(1usize << 27), None);
+        assert_eq!(two_x_lde_domain_size(1usize << 28), None);
+    }
+
+    #[test]
+    fn expanded_domain_embeds_original_trace_subgroup_at_even_indices() {
+        for log_h in 1u32..=8 {
+            let h = 1usize << log_h;
+            let n = two_x_lde_domain_size(h).expect("small 2x domain is supported");
+            let omega_h = primitive_root(h);
+            let omega_n = primitive_root(n);
+            let trace_domain = two_adic_domain(h);
+            let lde_domain = two_adic_domain(n);
+
+            assert_eq!(omega_n * omega_n, omega_h, "H={h}, N={n}");
+            for j in 0..h {
+                assert_eq!(
+                    lde_domain[2 * j],
+                    trace_domain[j],
+                    "original trace row {j} must map to LDE index {} for H={h}",
+                    2 * j
+                );
+            }
+            for i in 0..h {
+                assert_eq!(
+                    lde_domain[i + h],
+                    -lde_domain[i],
+                    "FRI pair {i} must be (x,-x) for H={h}"
+                );
+            }
+            for (i, &lde_point) in lde_domain.iter().enumerate() {
+                assert_eq!(
+                    trace_domain_contains(lde_point, h),
+                    i % 2 == 0,
+                    "only even LDE positions belong to the original H subgroup (H={h}, i={i})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fft_lift_preserves_every_original_trace_row_at_even_lde_indices() {
+        for values_u32 in [
+            vec![3, 8],
+            vec![3, 8, 13, 21],
+            vec![3, 8, 13, 21, 34, 55, 89, 144],
+        ] {
+            let values: Vec<BabyBear> = values_u32
+                .iter()
+                .map(|&value| BabyBear::from_u32(value))
+                .collect();
+            let h = values.len();
+            let n = two_x_lde_domain_size(h).expect("small 2x domain is supported");
+            let coeffs = crate::deep_ali::interpolate_subgroup(&values)
+                .expect("valid H-subgroup interpolation");
+            let mut padded = coeffs;
+            padded.resize(n, BabyBear::ZERO);
+            let lde_evals = Radix2Interpolator::fft(&padded, primitive_root(n));
+
+            for j in 0..h {
+                assert_eq!(
+                    lde_evals[2 * j],
+                    values[j],
+                    "FFT LDE must preserve original trace row {j} at index {}",
+                    2 * j
+                );
+            }
+        }
     }
 }
