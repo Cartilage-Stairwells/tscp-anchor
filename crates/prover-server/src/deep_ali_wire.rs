@@ -76,6 +76,10 @@ impl core::fmt::Display for WireError {
             }
             WireError::LengthOverflow { field } => write!(f, "{field} length exceeds usize"),
             WireError::ZeroQueries => write!(f, "FRI query count must be positive"),
+            WireError::VerifierQueryCountMismatch { required, declared } => write!(
+                f,
+                "proof declares {declared} FRI queries; verifier requires exactly {required}"
+            ),
             WireError::QueryCountMismatch { declared, transported } => write!(
                 f,
                 "declared {declared} queries but {transported} query openings were transported"
