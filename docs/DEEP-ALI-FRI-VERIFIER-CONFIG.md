@@ -22,4 +22,10 @@ Tests use 4 as a fixture value only; it is not a recommended production security
 
 ## Validation status
 
-The staging branch adds tests for zero, one-below, exact, and one-above counts; aligned-array cardinality; and both HTTP routes. These tests are added but have not yet been executed. No build, CI run, exploit, or adversarial HTTP request has been executed by the ChatGPT session.
+GitHub Actions workflow `DEEP-ALI Staging Verification`, run `50193630984`, completed successfully against commit `59b606f95819cf2604e4a3a45f14926688f89b5e`:
+
+- `cargo fmt --all -- --check`: PASS.
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`: PASS.
+- `cargo test --workspace --release`: PASS; 189 tests passed across 13 non-empty test binaries, 0 failed.
+
+The added tests cover zero, one-below, exact, and one-above query counts; aligned-array cardinality; FRI opening-index mutations; and both HTTP routes. This is CI execution evidence, not an independently executed local build or exploit. No adversarial end-to-end HTTP request was run.
