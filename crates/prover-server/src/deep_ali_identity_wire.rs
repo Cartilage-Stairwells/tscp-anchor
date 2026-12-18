@@ -145,11 +145,13 @@ impl WireIdentityProof {
         }
         let trace_commitment: TraceCommitment = roots.into();
 
-        if self.columns.len() != base.deep_points.len() || self.deep_evals.len() != self.columns.len()
+        if self.columns.len() != base.deep_points.len()
+            || self.deep_evals.len() != self.columns.len()
         {
-            return Err(WireError::QueryCountMismatch {
-                declared: self.columns.len(),
-                transported: self.deep_evals.len(),
+            return Err(WireError::DeepQueryArrayMismatch {
+                points: base.deep_points.len(),
+                columns: self.columns.len(),
+                evaluations: self.deep_evals.len(),
             });
         }
         let mut queries = Vec::with_capacity(self.columns.len());
@@ -286,6 +288,39 @@ use std::num::NonZeroUsize;
         let (decoded, num_queries) = wire.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
         let mut ch = challenger();
         assert!(verify_identity_bound(&decoded, &mut ch, num_queries).is_err());
+    }
+
+    #[test]
+    fn deep_query_columns_must_match_the_point_array() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.columns.pop();
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::DeepQueryArrayMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn deep_evaluations_must_match_the_point_array() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.deep_evals.pop();
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::DeepQueryArrayMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn deep_points_must_match_the_column_array() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.base.deep_points.pop();
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::DeepQueryArrayMismatch { .. })
+        ));
     }
 
     #[test]
