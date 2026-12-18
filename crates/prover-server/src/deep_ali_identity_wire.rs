@@ -244,6 +244,7 @@ mod identity_wire_tests {
     use oracle_layer::fri_protocol::Challenger;
     use p3_baby_bear::default_babybear_poseidon2_16;
     use p3_matrix::dense::RowMajorMatrix;
+
     fn challenger() -> Challenger {
         Challenger::new(default_babybear_poseidon2_16())
     }
