@@ -1141,10 +1141,10 @@ mod two_x_lde_domain_tests {
             coefficients.resize(lde.height(), BabyBear::ZERO);
             let expected = Radix2Interpolator::fft(&coefficients, primitive_root(lde.height()));
 
-            for row in 0..lde.height() {
+            for (row, expected_value) in expected.iter().enumerate() {
                 assert_eq!(
                     lde.get(row, column),
-                    Some(expected[row]),
+                    Some(*expected_value),
                     "column {column}, LDE row {row}"
                 );
             }
