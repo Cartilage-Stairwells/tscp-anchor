@@ -27,6 +27,7 @@ use oracle_layer::merkle::MerkleOpening;
 use p3_baby_bear::BabyBear;
 use p3_field::{PrimeCharacteristicRing, PrimeField32, PrimeField64};
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroUsize;
 
 /// Number of digest field elements in one commitment (`MerkleTreeMmcs<.., 2, 8>`).
 pub const DIGEST_ELEMS: usize = 8;
@@ -47,7 +48,9 @@ pub enum WireError {
     LengthOverflow { field: &'static str },
     /// A verifier request must contain a positive number of FRI queries.
     ZeroQueries,
-    /// The declared query count and the transported query count disagree.
+    /// The proof-declared query count differs from verifier-owned configuration.
+    VerifierQueryCountMismatch { required: usize, declared: usize },
+    /// The declared query count and a transported per-query array disagree.
     QueryCountMismatch { declared: usize, transported: usize },
     /// The number of openings in a round is not the round count implied by
     /// the commitment roots.
@@ -226,10 +229,13 @@ impl WireBoundProof {
 
     /// Decode into a bound output the verifier accepts.
     ///
-    /// Every length and residue is validated here, so the verifier downstream
-    /// sees a structurally well-formed object and its own checks stay about
-    /// mathematics rather than about parsing.
-    pub fn decode(&self) -> Result<(DeepAliFriBoundOutput, usize), WireError> {
+    /// Every length and residue is validated here. The required count comes
+    /// from verifier-owned configuration; the proof count is consistency data
+    /// only and can never select or reduce the verifier's work.
+    pub fn decode(
+        &self,
+        required_queries: NonZeroUsize,
+    ) -> Result<(DeepAliFriBoundOutput, usize), WireError> {
         let domain_size = len_to_usize(self.domain_size, "domain_size")?;
         let domain =
             canonical_two_adic_domain(domain_size).ok_or(WireError::BadDomainSize(self.domain_size))?;
@@ -263,8 +269,19 @@ impl WireBoundProof {
         if declared == 0 {
             return Err(WireError::ZeroQueries);
         }
-        if transported != declared {
-            return Err(WireError::QueryCountMismatch { declared, transported });
+        let required = required_queries.get();
+        if declared != required {
+            return Err(WireError::VerifierQueryCountMismatch { required, declared });
+        }
+        if transported != required {
+            return Err(WireError::QueryCountMismatch { declared: required, transported });
+        }
+        let transported_indices = self.proof.query_indices.len();
+        if transported_indices != required {
+            return Err(WireError::QueryCountMismatch {
+                declared: required,
+                transported: transported_indices,
+            });
         }
 
         let mut query_proofs = Vec::with_capacity(transported);
@@ -312,7 +329,7 @@ impl WireBoundProof {
                 trace_height: len_to_usize(self.trace_height, "trace_height")?,
                 deep_points,
             },
-            declared,
+            required,
         ))
     }
 }
@@ -422,7 +439,7 @@ mod wire_tests {
     fn round_trip_through_the_wire_verifies() {
         let out = honest();
         let wire = WireBoundProof::encode(&out).expect("encode");
-        let (decoded, num_queries) = wire.decode().expect("decode");
+        let (decoded, num_queries) = wire.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
         assert_eq!(
             deep_ali_fri_verify_bound(&decoded, &mut challenger(), num_queries),
             Ok(())
@@ -434,7 +451,7 @@ mod wire_tests {
         let out = honest();
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.proof.query_proofs[0][0].x.leaf_value += 1;
-        let (decoded, num_queries) = wire.decode().expect("still well formed");
+        let (decoded, num_queries) = wire.decode(NonZeroUsize::new(4).unwrap()).expect("still well formed");
         assert_eq!(
             deep_ali_fri_verify_bound(&decoded, &mut challenger(), num_queries),
             Err(BoundError::FriRejected)
@@ -447,7 +464,7 @@ mod wire_tests {
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.deep_points[0] = BabyBear::ORDER_U64 as u32; // exactly p
         assert!(matches!(
-            wire.decode(),
+            wire.decode(NonZeroUsize::new(4).unwrap()),
             Err(WireError::NonCanonical { field: "deep_points", index: 0, .. })
         ));
     }
@@ -459,7 +476,7 @@ mod wire_tests {
         let out = honest();
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.deep_points[0] = 1; // 1 is in every subgroup
-        let (decoded, num_queries) = wire.decode().expect("well formed");
+        let (decoded, num_queries) = wire.decode(NonZeroUsize::new(4).unwrap()).expect("well formed");
         assert_eq!(
             deep_ali_fri_verify_bound(&decoded, &mut challenger(), num_queries),
             Err(BoundError::PointInTraceDomain { index: 0 })
@@ -471,7 +488,7 @@ mod wire_tests {
         let out = honest();
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.domain_size = 6;
-        assert!(matches!(wire.decode(), Err(WireError::BadDomainSize(6))));
+        assert!(matches!(wire.decode(NonZeroUsize::new(4).unwrap()), Err(WireError::BadDomainSize(6))));
     }
 
     #[test]
@@ -481,7 +498,36 @@ mod wire_tests {
         wire.num_queries = 0;
         wire.proof.query_proofs.clear();
         wire.proof.query_indices.clear();
-        assert!(matches!(wire.decode(), Err(WireError::ZeroQueries)));
+        assert!(matches!(wire.decode(NonZeroUsize::new(4).unwrap()), Err(WireError::ZeroQueries)));
+    }
+
+    #[test]
+    fn query_indices_must_match_the_verifier_owned_count() {
+        let out = honest();
+        let mut wire = WireBoundProof::encode(&out).expect("encode");
+        wire.proof.query_indices.pop();
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::QueryCountMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn proof_cannot_choose_a_lower_or_higher_query_count() {
+        let out = honest();
+        let mut lower = WireBoundProof::encode(&out).expect("encode");
+        lower.num_queries = 3;
+        assert!(matches!(
+            lower.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::VerifierQueryCountMismatch { required: 4, declared: 3 })
+        ));
+
+        let mut higher = WireBoundProof::encode(&out).expect("encode");
+        higher.num_queries = 5;
+        assert!(matches!(
+            higher.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::VerifierQueryCountMismatch { required: 4, declared: 5 })
+        ));
     }
 
     #[test]
@@ -490,8 +536,8 @@ mod wire_tests {
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.num_queries += 1;
         assert!(matches!(
-            wire.decode(),
-            Err(WireError::QueryCountMismatch { .. })
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::VerifierQueryCountMismatch { .. })
         ));
     }
 }
