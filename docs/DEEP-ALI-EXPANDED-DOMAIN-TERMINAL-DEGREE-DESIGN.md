@@ -254,9 +254,9 @@ This inventory is based on source/code-search results for the listed paths; it i
 ### Trace LDE and degree
 - Honest columns of degree H-1 pass.
 - A column of degree H or higher fails the degree test.
-- For batched columns, mutate one column after commitment and demonstrate rejection or quantify the residual cancellation probability under the formal batching lemma. Verify the joint FRI MMCS opening order and dimensions for T and Q at every layer.
+- For the conservative per-column path, mutate one column's LDE values and demonstrate that its trace-FRI degree test rejects. Verify the trace-matrix and quotient-vector root order and dimensions at every layer.
 - Mutate a trace-LDE row opening, index, or value; reject.
-- Mutate rho coefficients or their transcript order; reject.
+- If the optional random-linear-combination optimization is implemented later, mutate rho coefficients or their transcript order; reject.
 - If an original H-row commitment is retained, mutate one side of the original/LDE consistency relation; reject.
 
 ### Quotient
@@ -275,7 +275,7 @@ This inventory is based on source/code-search results for the listed paths; it i
 - All malformed proof shapes return structured errors/rejection, never panic.
 
 ### Transcript
-- Prover and verifier replay identical roots, betas, rho coefficients, DEEP points, and pair indices.
+- Prover and verifier replay identical trace/quotient roots, shared betas, DEEP points, alpha coefficients, and pair indices. If optional rho batching is implemented later, replay rho as well.
 - Alter every bound parameter/root/phase ordering independently; reject.
 - Test that no challenge is sampled before all commitments on which it depends have been absorbed.
 
@@ -286,7 +286,7 @@ This inventory is based on source/code-search results for the listed paths; it i
 3. Add trace-column interpolation-to-LDE helpers and tests; do not change the active verifier yet.
 4. Implement a bounded FRI API with explicit initial size, target degree, terminal size 2, pair-index semantics, and authenticated terminal openings.
 5. Test the FRI degree-bound API independently using honest degree H-1 / H-2 polynomials and out-of-bound controls.
-6. Implement the trace-LDE commitment and either the per-column or formally justified batched degree test.
+6. Implement the trace-LDE commitment and conservative per-column degree test. Treat random-linear-combination batching as a later optimization requiring its own soundness lemma.
 7. Implement quotient LDE commitment and pairwise DEEP identity checks.
 8. Integrate a single transcript schedule with explicit domain separation and verifier-owned configuration.
 9. Add wire decoders and HTTP route tests for every shape/configuration boundary.
@@ -297,7 +297,7 @@ No step should be represented as complete merely because a local helper test pas
 ## 13. Open decisions / blockers
 
 - **Trace commitment semantics:** Is the LDE matrix root the authoritative trace commitment, or must the proof additionally bind to an independently fixed H-row trace root? If the latter, specify the consistency proof.
-- **Column degree test:** per-column FRI baseline or random-linear-combination batching with a formal soundness bound.
+- **Column degree test:** conservative per-column FRI baseline; random-linear-combination batching is deferred until its soundness bound is formalized.
 - **DEEP query derivation:** verifier-sampled DEEP points/columns versus a separately committed public query statement. Current transported IdentityQuery metadata is not by itself a verifier-random challenge.
 - **Transcript unification:** exact challenger type, domain separation, observation order, and encoding.
 - **Parameter profile:** query count, blowup, FRI query soundness, grinding, and total error composition.
