@@ -174,7 +174,6 @@ async fn verify_deep_ali_full_handler(
     State(state): State<AppState>,
     Json(req): Json<deep_ali_identity_wire::WireIdentityProof>,
 ) -> impl IntoResponse {
-    let num_queries = state.deep_ali_fri_queries.get();
     let (out, num_queries) = match req.decode(state.deep_ali_fri_queries) {
         Ok(v) => v,
         Err(e) => {
