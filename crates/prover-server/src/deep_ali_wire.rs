@@ -503,6 +503,17 @@ mod wire_tests {
     }
 
     #[test]
+    fn query_proof_array_must_match_the_verifier_owned_count() {
+        let out = honest();
+        let mut wire = WireBoundProof::encode(&out).expect("encode");
+        wire.proof.query_proofs.pop();
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::QueryCountMismatch { declared: 4, transported: 3 })
+        ));
+    }
+
+    #[test]
     fn query_indices_must_match_the_verifier_owned_count() {
         let out = honest();
         let mut wire = WireBoundProof::encode(&out).expect("encode");
