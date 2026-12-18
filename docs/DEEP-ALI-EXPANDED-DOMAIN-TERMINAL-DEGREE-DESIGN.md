@@ -1,0 +1,286 @@
+# DEEP-ALI expanded-domain and terminal-degree design
+
+Status: DESIGN PROPOSAL — NOT IMPLEMENTED, NOT FROZEN, NOT A SOUNDNESS THEOREM
+Date: 2026-12-18
+Parent implementation: staging/deep-ali-fri-index-binding-2026-12-18
+Parent commit: 3c3d958fb7fa81e1d0995eef0d0799cdb0e15d7f
+Tracking blocker: Cartilage-Stairwells/tscp-anchor#86
+
+## 1. Purpose and scope
+
+This note specifies a coherent candidate architecture for closing the source-confirmed gap in which the current FRI routine proves fold consistency but does not enforce the DEEP quotient degree bound.
+
+The proposal is intentionally bounded to:
+- binding the trace evaluations used by the DEEP identity to an expanded evaluation domain;
+- enforcing the trace-column degree bound;
+- enforcing the combined DEEP quotient degree bound;
+- defining a nontrivial, authenticated terminal FRI layer.
+
+It does not select a production query count, claim a target security level, settle the global DEEP/FRI transcript design, or prove the total protocol soundness theorem. It is a design artifact for review before implementation.
+
+## 2. Source facts re-confirmed
+
+The following source facts were read from the parent branch at commit 3c3d958fb7fa81e1d0995eef0d0799cdb0e15d7f.
+
+1. crates/prover-server/src/deep_ali_identity.rs:
+   - The prover interpolates each H-row trace column over the H-point two-adic subgroup.
+   - For each DEEP point z_j it constructs q_j(X) = (t_j(X) - t_j(z_j)) / (X - z_j).
+   - It combines q_j with transcript weights alpha_j. The algebraic target is degree at most H-2.
+   - It currently chooses the quotient evaluation size from the trimmed coefficient count, yielding N=H in the generic maximum-degree case.
+   - It currently commits the original H-row trace matrix and requires quotient domain size to equal trace height. It opens a trace row at the FRI index and uses the quotient-domain point at that same index.
+
+2. crates/prover-server/src/deep_ali_fri.rs:
+   - primitive_root(n) derives the two-adic root from BabyBear generator 31.
+   - two_adic_domain(n) emits omega^i in natural order.
+   - The documented pairing is i and i+n/2, which are x and -x.
+   - The current quotient bridge pads only to next_power_of_two(quotient coefficient count), not to a blowup domain.
+
+3. crates/oracle-layer/src/fri.rs:
+   - fri_fold_step pairs the first half and second half, computes even and odd parts, and folds to x^2.
+   - fold_domain maps the first half by squaring.
+   - The fold routine assumes the domain is correctly ordered and nonzero; it is not itself a domain validator.
+
+4. crates/oracle-layer/src/fri_query.rs and fri_protocol.rs:
+   - Current FRI folds all the way to one leaf.
+   - FriCommitment carries one final_value.
+   - The verifier checks fold consistency and the final constant, but a fold-to-one terminal value does not enforce the target degree bound.
+   - The staging branch now binds x, -x, and folded Merkle leaf indices to transcript-derived positions, and validates verifier-owned query cardinality.
+
+5. crates/oracle-layer/src/merkle.rs:
+   - MerkleTree::open(index) and verify_opening(commitment, leaf_count, opening) support authenticating individual leaves, including both leaves of a two-leaf terminal tree.
+   - The existing trace MMCS path uses commit_matrix and open_batch for row commitments.
+
+## 3. Algebraic bounds
+
+Let H be the trace height, and let each trace column be represented by its unique interpolant t_j(X) of degree at most H-1 over the original H-point subgroup.
+
+For each DEEP point z_j, define:
+
+q_j(X) = (t_j(X) - t_j(z_j)) / (X - z_j).
+
+Since the numerator vanishes at z_j, q_j is a polynomial with degree at most H-2.
+
+For transcript-derived coefficients alpha_j, define:
+
+Q(X) = sum_j alpha_j q_j(X).
+
+Therefore deg Q <= H-2. The cross-multiplied identity used by the current verifier is:
+
+Q(x) * product_k(x - z_k)
+  = sum_j alpha_j * (t_j(x) - t_j(z_j)) * product_{k != j}(x - z_k).
+
+The product factors belong to the identity check; they do not increase the degree of Q itself.
+
+A separate degree statement is needed for the trace columns: every t_j must have degree at most H-1. The trace-column statement and quotient statement are distinct obligations and must not be conflated.
+
+## 4. Candidate domain geometry
+
+Candidate blowup: b=2.
+Candidate FRI evaluation size: N=2H.
+Candidate number of binary folds: r=log2(H).
+Candidate terminal domain size: N / 2^r = 2.
+
+The fold recurrence for a polynomial of degree at most d is:
+
+d_(k+1) <= floor(d_k / 2).
+
+After r=log2(H) folds:
+- trace-column bound d <= H-1 gives residual degree <= floor((H-1)/H)=0;
+- quotient bound d <= H-2 gives residual degree <= floor((H-2)/H)=0.
+
+Thus each FRI instance must end with a constant polynomial on the two-point terminal domain. Both terminal evaluations must be equal, and both must be authenticated against the final root.
+
+This is a candidate construction, not a selected security profile. The query soundness error, grinding effects, field/domain assumptions, and total composition bound still require a formal analysis.
+
+### 4.1 BabyBear capacity
+
+BabyBear has two-adicity 27. N=2H must fit a supported two-adic domain of size at most 2^27. Therefore this candidate requires H <= 2^26.
+
+The existing trace-height validator permits heights through 2^27. It must be tightened or parameterized if this candidate is adopted. This is a field-capacity constraint only; it does not establish a security level.
+
+### 4.2 Exact subgroup embedding and row order
+
+Let omega_N be the primitive N-th root and omega_H the primitive H-th root produced by the same generator convention. For N=2H, omega_H = omega_N^2.
+
+The original H-point trace subgroup is therefore represented by the even-indexed positions of the N-point LDE domain:
+- original trace row j corresponds to LDE index 2j;
+- the LDE domain is omega_N^i for i in [0,N);
+- FRI's x/-x pair for i in [0,N/2) is at i and i+N/2.
+
+The implementation must test this exact relation against the repository's FFT output order. It must not assume that row indices remain unchanged after expansion.
+
+## 5. Trace commitment and low-degree binding
+
+### 5.1 Candidate authoritative commitment
+
+The simplest internally coherent design is to make the N-row trace LDE matrix the authoritative trace commitment for this proof:
+1. Interpolate each input trace column from its H original subgroup values.
+2. Evaluate each interpolant at all N points of the expanded domain.
+3. Commit the resulting N-by-width matrix with the existing MMCS matrix commitment.
+4. Define the original H trace values as the even-indexed LDE rows.
+
+This avoids authenticating an H-row commitment at arbitrary N-domain indices. It also changes the semantics of the current trace commitment: the commitment root now commits to LDE rows, not directly to the original H-row matrix.
+
+If an upstream protocol already fixes or publicly commits to the original H-row trace, this proposal is incomplete until it specifies and proves consistency between that external commitment and the LDE commitment. Do not silently claim that two independently created roots are linked. A separate equality/consistency argument or a commitment primitive that natively binds the two representations is required.
+
+### 5.2 Batched trace-column degree test
+
+A per-column FRI proof is the simplest conceptual baseline but can be expensive. A candidate batched method is:
+
+1. Commit the complete N-by-width trace LDE matrix.
+2. After that root is absorbed, sample independent field coefficients rho_0...rho_(width-1) from the verifier transcript.
+3. Form one vector T[i] = sum_c rho_c * trace_lde[i,c].
+4. Commit T as a separate FRI initial vector.
+5. Run a degree-<H FRI check on T.
+6. At each sampled FRI pair i and i+N/2, authenticate the corresponding two rows of the trace LDE matrix and verify that their rho-weighted sums equal the two authenticated initial T values.
+
+The random coefficients must be sampled after the complete trace-LDE matrix commitment. Otherwise the prover could tailor columns to the combination.
+
+This batching step needs a formal soundness argument for the probability that a matrix with one or more out-of-bound columns nevertheless yields an in-bound random linear combination. Until that argument is supplied, the batch method is a proposal, not an accepted substitute for per-column degree tests.
+
+### 5.3 Alternative baseline
+
+A conservative first implementation can run one degree-test FRI instance per trace column. This avoids the random-linear-combination batching lemma but increases proof size and verifier work. It still requires the same N-row LDE commitment, pair openings, and terminal authentication.
+
+The implementation plan should choose one of these paths explicitly. Do not mix them without a documented soundness argument.
+
+## 6. Quotient LDE and DEEP identity checks
+
+1. Construct Q(X) from the same interpolated trace polynomials and the same DEEP evaluations used in the identity.
+2. Reject unless the quotient coefficient vector has length at most H-1, corresponding to degree at most H-2. The verifier's target bound is configuration/protocol data, not a proof-declared quotient_len.
+3. Evaluate Q over the same N-point domain and commit its N evaluations as a separate FRI instance.
+4. Run FRI with the target degree at most H-2 and the two-leaf terminal schedule.
+5. At each sampled pair, authenticate the trace LDE rows at i and i+N/2, and obtain Q(x) and Q(-x) from the quotient FRI round-zero openings.
+6. Check the cross-multiplied DEEP identity independently at both x and -x, using the authenticated trace-row values and verifier-replayed alpha_j values.
+
+Every DEEP point z_j must be outside the full N-point LDE domain, not merely outside the original H-point trace subgroup. Otherwise x-z_j can be zero at a queried LDE point and the quotient identity's denominator semantics are invalid.
+
+The DEEP values t_j(z_j) must be derived or authenticated under the protocol's transcript and commitment rules. A transported value alone is not evidence that it is the evaluation of the committed trace polynomial.
+
+## 7. Pair-index query semantics
+
+The verifier should sample a pair index i in [0,N/2), not treat a single arbitrary index as though it were both the x and -x position.
+
+Each sampled pair requires:
+- trace LDE row opening at i;
+- trace LDE row opening at i+N/2;
+- trace-combination FRI openings at i and i+N/2;
+- quotient FRI openings at i and i+N/2;
+- the per-round folded openings derived from pair index i.
+
+The FRI query proof format must state pair-index semantics explicitly. Existing query_indices currently range over N and are reduced modulo each round's half-size. That legacy representation should not be reused ambiguously in the expanded protocol. The proof decoder must enforce exactly the verifier-owned number of pair queries.
+
+At later fold rounds, the pair index is reduced modulo the current half-domain size. At the final two-leaf layer, the authenticated terminal index is i mod 2.
+
+## 8. Two-leaf terminal proof format
+
+For each FRI instance, the proof must carry:
+- the root for every committed layer, including the final two-leaf layer;
+- two terminal Merkle openings, for leaf indices 0 and 1;
+- the per-query fold openings for exactly r rounds.
+
+Verifier checks:
+1. The root count is exactly r+1 for N initial leaves and a two-leaf terminal layer.
+2. The two terminal openings each verify against the final root with leaf_count=2.
+3. Their leaf indices are exactly 0 and 1.
+4. Their leaf values are equal, enforcing residual degree zero.
+5. For each query pair i, the final folded opening verifies at index i mod 2 and its value equals the corresponding authenticated terminal value.
+6. Every earlier round's x, -x, and folded openings are bound to the exact transcript-derived positions and roots.
+
+The existing single final_value field is insufficient and must not be treated as the terminal degree proof. The existing MMCS wrapper exposes the primitives needed to authenticate both leaves; no hand-rolled Merkle root computation should be introduced.
+
+## 9. Transcript schedule requirements
+
+A single, fully specified transcript is still required. The current code uses separate DEEP and FRI challenger constructions; this proposal does not claim they are unified.
+
+At minimum, the final transcript contract must bind, in a canonical encoding:
+- protocol/version identifier;
+- field identifier and commitment/hash configuration;
+- H, N, blowup b, trace degree bound H-1, quotient degree bound H-2;
+- domain generator and ordering convention;
+- fold factor and exact number of folds;
+- trace-LDE commitment root;
+- any public/original-trace commitment and its consistency proof, if applicable;
+- DEEP query statement and all DEEP evaluations/points under their approved derivation;
+- trace-combination coefficients and the trace-combination initial root;
+- quotient initial root;
+- every per-round root before the challenge used to fold that round;
+- all terminal roots before pair-index sampling;
+- verifier-owned pair-query count and any grinding/PoW parameters.
+
+For two parallel FRI instances, both current-layer roots must be absorbed before sampling the shared beta for that fold. Both next-layer roots must be absorbed before sampling the next beta. Pair indices are sampled only after all commitment roots and terminal roots are bound.
+
+The exact challenge order and domain-separation labels must be frozen in a protocol specification and tested with prover/verifier transcript replay. No challenge may be sampled from an unbound or prover-selectable parameter.
+
+## 10. Required adversarial and positive tests
+
+### Domain and embedding
+- H=2 and small power-of-two fixtures: original row j equals LDE row 2j.
+- Confirm omega_H = omega_N^2 and natural FFT output ordering.
+- Reject N=0, non-power-of-two N, unsupported N, H>2^26 for b=2, malformed domain length, noncanonical domain, and invalid x/-x pairing.
+- Reject every DEEP point that lies in the expanded N-point domain.
+
+### Trace LDE and degree
+- Honest columns of degree H-1 pass.
+- A column of degree H or higher fails the degree test.
+- For batched columns, mutate one column after commitment and demonstrate rejection or quantify the residual cancellation probability under the formal batching lemma.
+- Mutate a trace-LDE row opening, index, or value; reject.
+- Mutate rho coefficients or their transcript order; reject.
+- If an original H-row commitment is retained, mutate one side of the original/LDE consistency relation; reject.
+
+### Quotient
+- Honest Q of degree H-2 passes.
+- A polynomial of degree H-1 and a polynomial at or above the configured bound fail.
+- Mutate Q(x), Q(-x), a trace row, a DEEP value, a DEEP point, or alpha; reject.
+- Check the identity at both members of every sampled pair.
+
+### FRI terminal and query
+- Both terminal leaves authenticate and are equal for valid in-bound polynomials.
+- Unequal terminal values reject even if all supplied query paths are individually valid.
+- Wrong terminal index, wrong leaf count, wrong terminal root, or altered terminal value rejects.
+- Alter the last folded opening to the other terminal leaf or to a mismatching value; reject.
+- Root count exactly matches log2(N/2)+1.
+- Pair-index count equals the verifier-owned count; zero and off-by-one counts reject.
+- All malformed proof shapes return structured errors/rejection, never panic.
+
+### Transcript
+- Prover and verifier replay identical roots, betas, rho coefficients, DEEP points, and pair indices.
+- Alter every bound parameter/root/phase ordering independently; reject.
+- Test that no challenge is sampled before all commitments on which it depends have been absorbed.
+
+## 11. Implementation sequence
+
+1. Freeze the mathematical contract and transcript schedule, including the external trace-binding question.
+2. Add pure domain helpers and tests for N=2H, subgroup embedding, x/-x pairing, and BabyBear capacity.
+3. Add trace-column interpolation-to-LDE helpers and tests; do not change the active verifier yet.
+4. Implement a bounded FRI API with explicit initial size, target degree, terminal size 2, pair-index semantics, and authenticated terminal openings.
+5. Test the FRI degree-bound API independently using honest degree H-1 / H-2 polynomials and out-of-bound controls.
+6. Implement the trace-LDE commitment and either the per-column or formally justified batched degree test.
+7. Implement quotient LDE commitment and pairwise DEEP identity checks.
+8. Integrate a single transcript schedule with explicit domain separation and verifier-owned configuration.
+9. Add wire decoders and HTTP route tests for every shape/configuration boundary.
+10. Run format, Clippy, full release tests, and focused adversarial tests in CI. Update the issue with exact run IDs and test counts.
+
+No step should be represented as complete merely because a local helper test passes.
+
+## 12. Open decisions / blockers
+
+- **Trace commitment semantics:** Is the LDE matrix root the authoritative trace commitment, or must the proof additionally bind to an independently fixed H-row trace root? If the latter, specify the consistency proof.
+- **Column degree test:** per-column FRI baseline or random-linear-combination batching with a formal soundness bound.
+- **DEEP query derivation:** verifier-sampled DEEP points/columns versus a separately committed public query statement. Current transported IdentityQuery metadata is not by itself a verifier-random challenge.
+- **Transcript unification:** exact challenger type, domain separation, observation order, and encoding.
+- **Parameter profile:** query count, blowup, FRI query soundness, grinding, and total error composition.
+- **Field/domain edge:** confirm the implementation's maximum supported root and generator convention with executable tests before freezing H<=2^26.
+
+Until these decisions are closed and the theorem is reviewed, the protocol remains OPEN / UNFROZEN / UNPROVEN / UNIMPLEMENTED / UNPROMOTED.
+
+## 13. Provenance and evidence boundary
+
+- Repository: Cartilage-Stairwells/tscp-anchor
+- Parent branch: staging/deep-ali-fri-index-binding-2026-12-18
+- Parent source commit: 3c3d958fb7fa81e1d0995eef0d0799cdb0e15d7f
+- Design branch: design/deep-ali-trace-lde-terminal-2026-12-18
+- Activity: ChatGPT connected GitHub integration — source review and design documentation
+- Account/account_ref: NOT_ESTABLISHED
+- App/seat: NOT_ASSIGNED
+- Evidence status: source facts re-read from GitHub; design is proposed, not implemented or independently proven
