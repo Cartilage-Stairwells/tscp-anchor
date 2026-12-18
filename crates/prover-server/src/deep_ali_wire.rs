@@ -45,6 +45,8 @@ pub enum WireError {
     BadDomainSize(u64),
     /// A length did not fit the platform's `usize`.
     LengthOverflow { field: &'static str },
+    /// A verifier request must contain a positive number of FRI queries.
+    ZeroQueries,
     /// The declared query count and the transported query count disagree.
     QueryCountMismatch { declared: usize, transported: usize },
     /// The number of openings in a round is not the round count implied by
@@ -68,6 +70,7 @@ impl core::fmt::Display for WireError {
                 write!(f, "domain_size {n} is not a power of two in 2..=2^27")
             }
             WireError::LengthOverflow { field } => write!(f, "{field} length exceeds usize"),
+            WireError::ZeroQueries => write!(f, "FRI query count must be positive"),
             WireError::QueryCountMismatch { declared, transported } => write!(
                 f,
                 "declared {declared} queries but {transported} query openings were transported"
@@ -257,6 +260,9 @@ impl WireBoundProof {
 
         let transported = self.proof.query_proofs.len();
         let declared = len_to_usize(self.num_queries, "num_queries")?;
+        if declared == 0 {
+            return Err(WireError::ZeroQueries);
+        }
         if transported != declared {
             return Err(WireError::QueryCountMismatch { declared, transported });
         }
@@ -466,6 +472,16 @@ mod wire_tests {
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.domain_size = 6;
         assert!(matches!(wire.decode(), Err(WireError::BadDomainSize(6))));
+    }
+
+    #[test]
+    fn zero_queries_are_refused_even_when_all_query_arrays_are_empty() {
+        let out = honest();
+        let mut wire = WireBoundProof::encode(&out).expect("encode");
+        wire.num_queries = 0;
+        wire.proof.query_proofs.clear();
+        wire.proof.query_indices.clear();
+        assert_eq!(wire.decode().unwrap_err(), WireError::ZeroQueries);
     }
 
     #[test]
