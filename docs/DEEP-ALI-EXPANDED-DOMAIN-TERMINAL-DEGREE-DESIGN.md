@@ -155,7 +155,7 @@ The implementation plan should choose one of these paths explicitly. Do not mix 
 
 Every DEEP point z_j must be outside the full N-point LDE domain, not merely outside the original H-point trace subgroup. Otherwise x-z_j can be zero at a queried LDE point and the quotient identity's denominator semantics are invalid.
 
-The DEEP values t_j(z_j) must be derived or authenticated under the protocol's transcript and commitment rules. A transported value alone is not evidence that it is the evaluation of the committed trace polynomial.
+The DEEP points z_j must be pairwise distinct and outside the full N-point LDE domain. Sample them with rejection sampling; duplicate points are not admissible because they can merge denominator factors and weaken the per-query evaluation constraints. Each alpha_j must be sampled from the nonzero field F* with rejection sampling. A zero alpha_j would remove that query's DEEP evaluation from the combined quotient and leave it unconstrained by this identity. The DEEP values y_j=t_j(z_j) must be derived or authenticated under the protocol's transcript and commitment rules. A transported value alone is not evidence that it is the evaluation of the committed trace polynomial.
 
 ## 7. Pair-index query semantics
 
@@ -197,9 +197,9 @@ A single, fully specified transcript is still required. The current code uses se
 2. Prover commits the complete trace LDE matrix; absorb its root(s).
 3. Sample trace-column batching coefficients rho only after the trace LDE commitment is absorbed.
 4. Prover forms the trace-combination vector T and commits its initial FRI root; absorb that root.
-5. Sample DEEP points z_j and queried column indices from the transcript using a specified rejection sampler that excludes the entire N-point LDE domain. If these are instead externally fixed query statements, absorb and validate that statement here.
+5. Sample pairwise-distinct DEEP points z_j and queried column indices from the transcript using a specified rejection sampler that excludes the entire N-point LDE domain. If these are instead externally fixed query statements, absorb and validate that statement here.
 6. Prover supplies y_j values claiming t_j(z_j); absorb every y_j before sampling the DEEP combination coefficients.
-7. Sample alpha_j only after the y_j values are fixed in the transcript.
+7. Sample each alpha_j from F* only after the y_j values are fixed in the transcript; reject zero coefficients.
 8. Prover forms Q from the committed trace polynomial semantics, z_j, y_j, and alpha_j; commit and absorb the quotient FRI initial root.
 9. For each fold round, sample beta only after the current-layer roots for every FRI instance have been absorbed. Fold every instance with that beta, commit all next-layer roots, and absorb all of them before sampling the next beta.
 10. Absorb the complete two-leaf terminal roots and their terminal-opening statements.
