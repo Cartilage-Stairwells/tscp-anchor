@@ -102,7 +102,7 @@ Candidate geometry:
     T_H = ⟨ω_N²⟩,
     D_N = ⟨ω_N⟩,    N = bH.
 
-For b = 2, the original trace subgroup is embedded at even LDE indices. This permits the row mapping (jmapsto 2j), provided the actual FFT output order is tested.
+For b = 2, the original trace subgroup is embedded at even LDE indices. This permits the row mapping j ↦ 2j, provided the actual FFT output order is tested.
 
 Consequences:
 - The DEEP points must be sampled outside the entire D_N, not merely outside T_H.
@@ -183,7 +183,6 @@ or a tighter proven composition theorem. Every term must be defined, bounded, an
 
 **No numerical query count is approved** until this calculation is complete. In particular, neither “a few dozen queries” nor “200–300 queries” is a defensible protocol parameter absent the theorem and its inputs.
 
-**No numerical query count is approved** until this calculation is complete. In particular, neither “a few dozen queries” nor “200–300 queries” is a defensible protocol parameter absent the theorem and its inputs.
 
 ## 8. Transcript and statement-binding contract
 
