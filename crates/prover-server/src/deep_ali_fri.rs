@@ -582,6 +582,22 @@ pub fn canonical_two_adic_domain(n: usize) -> Option<Vec<BabyBear>> {
 /// The largest two-adic subgroup order this field admits: `p - 1 = 2^27 * 15`.
 pub const MAX_TWO_ADICITY: u32 = 27;
 
+/// Candidate 2x LDE size for a trace of height H.
+///
+/// This helper only validates geometry/capacity; it does not allocate the
+/// expanded domain or change the active prover/verifier path. For BabyBear,
+/// N=2H must fit the field's 2^27 two-adic subgroup, so H <= 2^26.
+pub(crate) fn two_x_lde_domain_size(trace_height: usize) -> Option<usize> {
+    if trace_height < 2 || !trace_height.is_power_of_two() {
+        return None;
+    }
+    let lde_size = trace_height.checked_mul(2)?;
+    if lde_size.trailing_zeros() > MAX_TWO_ADICITY {
+        return None;
+    }
+    Some(lde_size)
+}
+
 /// Exact membership test for the trace evaluation domain.
 ///
 /// The trace domain on this path is the two-adic subgroup of order
