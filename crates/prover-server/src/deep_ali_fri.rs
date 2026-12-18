@@ -910,8 +910,9 @@ mod bound_tests {
     #[test]
     fn verifier_enforces_the_membership_obligation_itself() {
         let mut prover_ch = challenger();
-        let mut out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         // Swap the point for an in-domain one. The prover never produced a
         // proof for this point set, but the obligation must fire first and on
         // its own grounds: the verifier does not take the prover's word.
@@ -926,8 +927,9 @@ mod bound_tests {
     #[test]
     fn verifier_rejects_a_non_canonical_domain() {
         let mut prover_ch = challenger();
-        let mut out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         out.domain[1] += BabyBear::ONE;
         let mut verifier_ch = challenger();
         assert_eq!(
@@ -939,8 +941,9 @@ mod bound_tests {
     #[test]
     fn verifier_rejects_a_domain_size_that_disagrees_with_the_quotient_length() {
         let mut prover_ch = challenger();
-        let mut out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         out.domain_size *= 2;
         let mut verifier_ch = challenger();
         assert!(matches!(
@@ -952,8 +955,9 @@ mod bound_tests {
     #[test]
     fn verifier_rejects_a_tampered_proof() {
         let mut prover_ch = challenger();
-        let mut out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         out.proof.query_proofs[0][0].opening_x.leaf_value += BabyBear::ONE;
         let mut verifier_ch = challenger();
         assert_eq!(
@@ -967,8 +971,9 @@ mod bound_tests {
     #[test]
     fn substituting_another_admissible_point_breaks_verification() {
         let mut prover_ch = challenger();
-        let mut out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         // A different point, also legitimately outside the trace domain. If the
         // points were only *checked* and not *bound*, this would still verify.
         out.deep_points[0] = point(OUT_OF_DOMAIN + 7);
@@ -983,10 +988,14 @@ mod bound_tests {
     #[test]
     fn the_same_points_verify_against_a_fresh_challenger_only() {
         let mut prover_ch = challenger();
-        let out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         // Same challenger type, same seed, same points, same order: accepts.
-        assert_eq!(deep_ali_fri_verify_bound(&out, &mut challenger(), 4), Ok(()));
+        assert_eq!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 4),
+            Ok(())
+        );
         // A different query budget is a different protocol run: rejects.
         assert_eq!(
             deep_ali_fri_verify_bound(&out, &mut challenger(), 5),
