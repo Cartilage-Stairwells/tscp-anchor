@@ -1007,3 +1007,103 @@ mod bound_tests {
         ));
     }
 }
+
+/// Characterization of the terminal-degree blind spot, kept as an executable
+/// record rather than a comment.
+///
+/// The DEEP-ALI quotient target is `deg Q <= H-2`. FRI folds `d -> floor(d/2)`
+/// per round, so after `r = log2(H)` binary folds over an `N = 2H` domain both
+/// `H-2` and `H-1` land on residual degree 0: a constant on the two-point
+/// terminal domain. A terminal check that only asks "are the two terminal
+/// leaves equal" therefore cannot separate them, and must not be read as
+/// enforcing the quotient bound.
+///
+/// These tests pin the exact reach of that check, in both directions:
+/// it *does* reject degree `H`, and it does *not* reject degree `H-1`.
+/// If someone later tightens the terminal, the second test fails and this
+/// note is the first thing they should read.
+#[cfg(test)]
+mod terminal_degree_characterization {
+    use super::two_adic_domain;
+    use oracle_layer::fri::{fold_domain, fri_fold_step};
+    use p3_baby_bear::BabyBear;
+    use p3_field::PrimeCharacteristicRing;
+
+    /// `p(X) = sum coeffs[i] * X^i`, evaluated by Horner at every domain point.
+    fn evaluate(domain: &[BabyBear], coeffs: &[u64]) -> Vec<BabyBear> {
+        domain
+            .iter()
+            .map(|&x| {
+                coeffs
+                    .iter()
+                    .rev()
+                    .fold(BabyBear::from_u64(0), |acc, &c| acc * x + BabyBear::from_u64(c))
+            })
+            .collect()
+    }
+
+    /// Fold all the way down to the two-point terminal domain, the same way the
+    /// prover and verifier fold, with transcript-fixed betas.
+    fn fold_to_terminal(domain: &[BabyBear], coeffs: &[u64]) -> (Vec<BabyBear>, Vec<BabyBear>) {
+        let mut evals = evaluate(domain, coeffs);
+        let mut dom = domain.to_vec();
+        let mut round = 1u64;
+        while evals.len() > 2 {
+            let beta = BabyBear::from_u64(round);
+            evals = fri_fold_step(&evals, &dom, beta);
+            dom = fold_domain(&dom);
+            round += 1;
+        }
+        (evals, dom)
+    }
+
+    #[test]
+    fn terminal_check_rejects_degree_h() {
+        // H = 8, N = 2H = 16, r = log2(H) = 3 folds. Degree H = 8 exceeds the
+        // trace-column bound, so the fold must leave a non-constant residual.
+        let domain = two_adic_domain(16);
+        let mut coeffs = vec![0u64; 9];
+        coeffs[8] = 1; // X^8
+        let (terminal, _) = fold_to_terminal(&domain, &coeffs);
+        assert_eq!(terminal.len(), 2, "terminal domain is two points");
+        assert_ne!(
+            terminal[0], terminal[1],
+            "degree H must survive the fold as a non-constant, or the terminal \
+             check enforces nothing at all"
+        );
+    }
+
+    #[test]
+    fn terminal_check_cannot_separate_h_minus_2_from_h_minus_1() {
+        // Both are inside the fold's blind spot: each becomes a constant on the
+        // two-point terminal domain, so a two-leaf equality check accepts both.
+        let domain = two_adic_domain(16);
+
+        let mut deg_h_minus_2 = vec![0u64; 7]; // X^6
+        deg_h_minus_2[6] = 1;
+        let (terminal_6, _) = fold_to_terminal(&domain, &deg_h_minus_2);
+
+        let mut deg_h_minus_1 = vec![0u64; 8]; // X^7
+        deg_h_minus_1[7] = 1;
+        let (terminal_7, _) = fold_to_terminal(&domain, &deg_h_minus_1);
+
+        for (label, terminal) in [
+            ("deg H-2 = 6", &terminal_6),
+            ("deg H-1 = 7", &terminal_7),
+        ] {
+            assert_eq!(terminal.len(), 2);
+            assert_eq!(
+                terminal[0], terminal[1],
+                "{label} must fold to a constant; if it does not, the recorded \
+                 blind spot has moved and the quotient bound may now be \
+                 enforceable at the terminal — revisit the design note"
+            );
+        }
+
+        // Recorded, not asserted as desirable: the two polynomials are
+        // distinguishable algebraically (their leading terms differ), and the
+        // terminal constant is not even the same value, but the *equality*
+        // check the verifier performs accepts both.
+        assert_eq!(terminal_6.len(), terminal_7.len());
+    }
+}
