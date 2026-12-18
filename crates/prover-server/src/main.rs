@@ -707,25 +707,16 @@ mod tests {
 
     #[tokio::test]
     async fn full_identity_http_route_rejects_zero_and_reduced_query_counts() {
-        use crate::deep_ali_identity::{prove_identity_bound, IdentityQuery};
+        use crate::deep_ali_identity::prove_identity_bound;
         use crate::deep_ali_identity_wire::WireIdentityProof;
         use p3_baby_bear::default_babybear_poseidon2_16;
         use p3_matrix::dense::RowMajorMatrix;
 
         let trace = RowMajorMatrix::new((1u64..=16).map(BabyBear::from_u64).collect(), 2);
-        let queries = vec![
-            IdentityQuery {
-                point: BabyBear::from_u64(31),
-                column: 0,
-            },
-            IdentityQuery {
-                point: BabyBear::from_u64(38),
-                column: 1,
-            },
-        ];
+        let columns = vec![0usize, 1];
         let mut prover_challenger =
             oracle_layer::fri_protocol::Challenger::new(default_babybear_poseidon2_16());
-        let out = prove_identity_bound(&trace, &queries, &mut prover_challenger, 4)
+        let out = prove_identity_bound(&trace, &columns, &mut prover_challenger, 4)
             .expect("honest identity proof");
         let valid_wire = WireIdentityProof::encode(&out).expect("encode");
 
