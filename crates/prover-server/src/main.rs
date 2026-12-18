@@ -150,11 +150,7 @@ async fn verify_deep_ali_handler(
     let mut challenger =
         oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
     match deep_ali_fri::deep_ali_fri_verify_bound(&out, &mut challenger, num_queries) {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(VerifyVerdict::Ok { num_queries }),
-        )
-            .into_response(),
+        Ok(()) => (StatusCode::OK, Json(VerifyVerdict::Ok { num_queries })).into_response(),
         Err(e) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(VerifyVerdict::from_bound(e)),
@@ -667,16 +663,16 @@ mod tests {
         use p3_baby_bear::default_babybear_poseidon2_16;
 
         let quotient: Vec<BabyBear> = (1u64..=4).map(BabyBear::from_u64).collect();
-        let mut prover_challenger = oracle_layer::fri_protocol::Challenger::new(
-            default_babybear_poseidon2_16(),
-        );
+        let mut prover_challenger =
+            oracle_layer::fri_protocol::Challenger::new(default_babybear_poseidon2_16());
         let out = deep_ali_fri::deep_ali_fri_prove_bound(
             &quotient,
             &[BabyBear::from_u64(31)],
             8,
             &mut prover_challenger,
             4,
-        ).expect("honest bound proof");
+        )
+        .expect("honest bound proof");
         let valid_wire = WireBoundProof::encode(&out).expect("encode");
 
         let state = AppState {
@@ -691,7 +687,8 @@ mod tests {
         zero.proof.query_proofs.clear();
         zero.proof.query_indices.clear();
         let zero_response = verify_deep_ali_handler(State(state.clone()), Json(zero))
-            .await.into_response();
+            .await
+            .into_response();
         assert_eq!(zero_response.status(), StatusCode::BAD_REQUEST);
 
         let mut reduced = valid_wire.clone();
@@ -712,13 +709,16 @@ mod tests {
         use p3_baby_bear::default_babybear_poseidon2_16;
         use p3_matrix::dense::RowMajorMatrix;
 
-        let trace = RowMajorMatrix::new(
-            (1u64..=16).map(BabyBear::from_u64).collect(),
-            2,
-        );
+        let trace = RowMajorMatrix::new((1u64..=16).map(BabyBear::from_u64).collect(), 2);
         let queries = vec![
-            IdentityQuery { point: BabyBear::from_u64(31), column: 0 },
-            IdentityQuery { point: BabyBear::from_u64(38), column: 1 },
+            IdentityQuery {
+                point: BabyBear::from_u64(31),
+                column: 0,
+            },
+            IdentityQuery {
+                point: BabyBear::from_u64(38),
+                column: 1,
+            },
         ];
         let mut prover_challenger = oracle_layer::fri_protocol::Challenger::new(
             default_babybear_poseidon2_16(),
