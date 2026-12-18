@@ -191,7 +191,21 @@ The existing single final_value field is insufficient and must not be treated as
 
 ## 9. Transcript schedule requirements
 
-A single, fully specified transcript is still required. The current code uses separate DEEP and FRI challenger constructions; this proposal does not claim they are unified.
+A single, fully specified transcript is still required. The current code uses separate DEEP and FRI challenger constructions; this proposal does not claim they are unified. The following is a candidate order for the batched trace-column path; the per-column baseline uses the same order without rho.
+
+1. Absorb protocol/version, field and commitment identifiers, public inputs, H, N, blowup, degree bounds, domain generator/order, fold schedule, verifier-owned query count, and grinding parameters.
+2. Prover commits the complete trace LDE matrix; absorb its root(s).
+3. Sample trace-column batching coefficients rho only after the trace LDE commitment is absorbed.
+4. Prover forms the trace-combination vector T and commits its initial FRI root; absorb that root.
+5. Sample DEEP points z_j and queried column indices from the transcript using a specified rejection sampler that excludes the entire N-point LDE domain. If these are instead externally fixed query statements, absorb and validate that statement here.
+6. Prover supplies y_j values claiming t_j(z_j); absorb every y_j before sampling the DEEP combination coefficients.
+7. Sample alpha_j only after the y_j values are fixed in the transcript.
+8. Prover forms Q from the committed trace polynomial semantics, z_j, y_j, and alpha_j; commit and absorb the quotient FRI initial root.
+9. For each fold round, sample beta only after the current-layer roots for every FRI instance have been absorbed. Fold every instance with that beta, commit all next-layer roots, and absorb all of them before sampling the next beta.
+10. Absorb the complete two-leaf terminal roots and their terminal-opening statements.
+11. Sample pair indices only after all roots and terminal-layer commitments are bound.
+
+The quotient degree proof plus random identity checks is what must force each y_j to equal the evaluation of the committed low-degree trace polynomial at z_j; a transported y_j is not trusted merely because it was absorbed. The soundness proof must explicitly analyze the possibility of incorrect y_j values and cancellations in the alpha-weighted combined identity.
 
 At minimum, the final transcript contract must bind, in a canonical encoding:
 - protocol/version identifier;
@@ -201,7 +215,7 @@ At minimum, the final transcript contract must bind, in a canonical encoding:
 - fold factor and exact number of folds;
 - trace-LDE commitment root;
 - any public/original-trace commitment and its consistency proof, if applicable;
-- DEEP query statement and all DEEP evaluations/points under their approved derivation;
+- DEEP query statement, sampled points/columns, and supplied y_j evaluations;
 - trace-combination coefficients and the trace-combination initial root;
 - quotient initial root;
 - every per-round root before the challenge used to fold that round;
@@ -210,7 +224,7 @@ At minimum, the final transcript contract must bind, in a canonical encoding:
 
 For two parallel FRI instances, both current-layer roots must be absorbed before sampling the shared beta for that fold. Both next-layer roots must be absorbed before sampling the next beta. Pair indices are sampled only after all commitment roots and terminal roots are bound.
 
-The exact challenge order and domain-separation labels must be frozen in a protocol specification and tested with prover/verifier transcript replay. No challenge may be sampled from an unbound or prover-selectable parameter.
+The exact challenge order, rejection sampler, canonical encoding, and domain-separation labels must be frozen in a protocol specification and tested with prover/verifier transcript replay. No challenge may be sampled from an unbound or prover-selectable parameter.
 
 ## 10. Required adversarial and positive tests
 
