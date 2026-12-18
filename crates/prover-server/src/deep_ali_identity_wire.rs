@@ -244,8 +244,6 @@ mod identity_wire_tests {
     use oracle_layer::fri_protocol::Challenger;
     use p3_baby_bear::default_babybear_poseidon2_16;
     use p3_matrix::dense::RowMajorMatrix;
-use std::num::NonZeroUsize;
-
     fn challenger() -> Challenger {
         Challenger::new(default_babybear_poseidon2_16())
     }
@@ -261,8 +259,14 @@ use std::num::NonZeroUsize;
         }
         let trace = RowMajorMatrix::new(values, 2);
         let queries = vec![
-            IdentityQuery { point: BabyBear::from_u64(31), column: 0 },
-            IdentityQuery { point: BabyBear::from_u64(38), column: 1 },
+            IdentityQuery {
+                point: BabyBear::from_u64(31),
+                column: 0,
+            },
+            IdentityQuery {
+                point: BabyBear::from_u64(38),
+                column: 1,
+            },
         ];
         let mut ch = challenger();
         prove_identity_bound(&trace, &queries, &mut ch, 4).expect("produce")
@@ -277,7 +281,10 @@ use std::num::NonZeroUsize;
         let (decoded, num_queries) = back.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
         assert_eq!(num_queries, 4);
         let mut ch = challenger();
-        assert_eq!(verify_identity_bound(&decoded, &mut ch, num_queries), Ok(()));
+        assert_eq!(
+            verify_identity_bound(&decoded, &mut ch, num_queries),
+            Ok(())
+        );
     }
 
     #[test]
@@ -330,7 +337,10 @@ use std::num::NonZeroUsize;
         wire.openings.pop();
         assert!(matches!(
             wire.decode(NonZeroUsize::new(4).unwrap()),
-            Err(WireError::QueryCountMismatch { declared: 4, transported: 3 })
+            Err(WireError::QueryCountMismatch {
+                declared: 4,
+                transported: 3
+            })
         ));
     }
 
@@ -341,7 +351,10 @@ use std::num::NonZeroUsize;
         wire.base.num_queries = 3;
         assert!(matches!(
             wire.decode(NonZeroUsize::new(4).unwrap()),
-            Err(WireError::VerifierQueryCountMismatch { required: 4, declared: 3 })
+            Err(WireError::VerifierQueryCountMismatch {
+                required: 4,
+                declared: 3
+            })
         ));
     }
 
@@ -350,7 +363,10 @@ use std::num::NonZeroUsize;
         let out = honest();
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.deep_evals[0] = 2013265921; // exactly the modulus: not a residue
-        assert!(matches!(wire.decode(NonZeroUsize::new(4).unwrap()), Err(WireError::NonCanonical { .. })));
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::NonCanonical { .. })
+        ));
     }
 
     #[test]
