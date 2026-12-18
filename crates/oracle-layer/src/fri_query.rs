@@ -555,6 +555,36 @@ mod tests {
     }
 
     #[test]
+    fn full_protocol_tampered_final_value_fails_verification() {
+        let domain = negation_closed_domain(omega8(), 8);
+        let coeffs = vec![F::from_u64(7), F::from_u64(2), F::ZERO, F::ZERO,
+                          F::ZERO, F::ZERO, F::ZERO, F::ZERO];
+        let evals: Vec<F> = domain.iter()
+            .map(|&x| Radix2Interpolator::evaluate_coeffs(&coeffs, x))
+            .collect();
+        let mut prover_challenger = fresh_challenger();
+        let mut proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 4);
+        proof.commitment.final_value += F::ONE;
+
+        assert!(!fri_verify(&domain, &proof, &mut fresh_challenger(), 4));
+    }
+
+    #[test]
+    fn full_protocol_missing_authentication_path_fails_verification() {
+        let domain = negation_closed_domain(omega8(), 8);
+        let coeffs = vec![F::from_u64(7), F::from_u64(2), F::ZERO, F::ZERO,
+                          F::ZERO, F::ZERO, F::ZERO, F::ZERO];
+        let evals: Vec<F> = domain.iter()
+            .map(|&x| Radix2Interpolator::evaluate_coeffs(&coeffs, x))
+            .collect();
+        let mut prover_challenger = fresh_challenger();
+        let mut proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 4);
+        proof.query_proofs[0][0].opening_x.proof.clear();
+
+        assert!(!fri_verify(&domain, &proof, &mut fresh_challenger(), 4));
+    }
+
+    #[test]
     fn full_protocol_wrong_query_indices_fail_verification() {
         let g16 = {
             let base = F::from_u64(31);
