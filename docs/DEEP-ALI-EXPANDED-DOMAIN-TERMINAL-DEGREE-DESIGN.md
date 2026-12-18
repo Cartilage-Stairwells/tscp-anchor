@@ -226,7 +226,31 @@ For two parallel FRI instances, both current-layer roots must be absorbed before
 
 The exact challenge order, rejection sampler, canonical encoding, and domain-separation labels must be frozen in a protocol specification and tested with prover/verifier transcript replay. No challenge may be sampled from an unbound or prover-selectable parameter.
 
-## 10. Required adversarial and positive tests
+## 10. Compatibility boundary and existing FRI callers
+
+The new two-leaf, degree-bounded protocol must not silently change the existing shared FRI API or its serialized artifacts. The caller inventory was checked against the parent branch source and repository code search.
+
+Confirmed consumers of the legacy fri_prove/fri_verify or FriProof/FriCommitment API include:
+- crates/prover-server/src/deep_ali_fri.rs — existing DEEP-ALI-to-FRI bridge;
+- crates/prover-server/src/deep_ali_identity.rs — identity-bound verifier/prover path;
+- crates/tscp-verifier/src/oracle_bridge.rs — typed proof serialization, decoding, in-process verification, timing, and golden-vector tests;
+- crates/oracle-layer/benches/stark_prove.rs — FRI performance benchmark;
+- crates/oracle-layer/tests/fri_0_6_1_correctness.rs — API smoke test;
+- crates/oracle-layer/src/fri_protocol.rs — FriCommitment and commit/verify transcript helpers and tests.
+
+The tscp-verifier bridge implements tscp-fri-proof-serialization-v1. Its CONTRACT.md specifies a single final_value, the complete root chain, query indices, and three openings per round. The bridge tests assert canonical bytes, frozen fixture equality, fixed proof/transcript digests, decode/re-verify behavior, mutation sensitivity, and malformed-input rejection. Those are compatibility gates, not incidental implementation details.
+
+Required isolation:
+1. Do not change the semantics or layout of legacy FriProof or FriCommitment.
+2. Do not change fri_prove/fri_verify default behavior or tscp-fri-proof-serialization-v1 bytes as part of the DEEP-ALI degree-bound work.
+3. Add a separate degree-bounded FRI module/API with distinct proof and commitment types, explicit target degree/final-layer size, pair-index semantics, and two authenticated terminal openings.
+4. Reuse only lower-level primitives whose contracts are compatible (for example, the existing fold operation after validating its domain assumptions, and the existing MMCS Merkle opening API).
+5. Define a new versioned serialization contract for the new proof type if it crosses the tscp-verifier artifact boundary. Do not overload the v1 magic/version or reinterpret its final_value field.
+6. Add regression tests that the v1 golden fixture and digests remain byte-identical after the new API is introduced.
+
+This inventory is based on source/code-search results for the listed paths; it is not a claim that every transitive or downstream consumer has been exhaustively audited. Before modifying any shared FRI primitive, rerun the caller inventory and inspect the exact call sites on the implementation base branch.
+
+## 11. Required adversarial and positive tests
 
 ### Domain and embedding
 - H=2 and small power-of-two fixtures: original row j equals LDE row 2j.
@@ -262,7 +286,7 @@ The exact challenge order, rejection sampler, canonical encoding, and domain-sep
 - Alter every bound parameter/root/phase ordering independently; reject.
 - Test that no challenge is sampled before all commitments on which it depends have been absorbed.
 
-## 11. Implementation sequence
+## 12. Implementation sequence
 
 1. Freeze the mathematical contract and transcript schedule, including the external trace-binding question.
 2. Add pure domain helpers and tests for N=2H, subgroup embedding, x/-x pairing, and BabyBear capacity.
@@ -277,7 +301,7 @@ The exact challenge order, rejection sampler, canonical encoding, and domain-sep
 
 No step should be represented as complete merely because a local helper test passes.
 
-## 12. Open decisions / blockers
+## 13. Open decisions / blockers
 
 - **Trace commitment semantics:** Is the LDE matrix root the authoritative trace commitment, or must the proof additionally bind to an independently fixed H-row trace root? If the latter, specify the consistency proof.
 - **Column degree test:** per-column FRI baseline or random-linear-combination batching with a formal soundness bound.
@@ -288,7 +312,7 @@ No step should be represented as complete merely because a local helper test pas
 
 Until these decisions are closed and the theorem is reviewed, the protocol remains OPEN / UNFROZEN / UNPROVEN / UNIMPLEMENTED / UNPROMOTED.
 
-## 13. Provenance and evidence boundary
+## 14. Provenance and evidence boundary
 
 - Repository: Cartilage-Stairwells/tscp-anchor
 - Parent branch: staging/deep-ali-fri-index-binding-2026-12-18
