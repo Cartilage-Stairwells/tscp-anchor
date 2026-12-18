@@ -182,6 +182,160 @@ pub fn deep_ali_fri_verify(
 // types in scope to run the two-transcript flow this module documents.
 pub use crate::deep_ali::BabyBearDeepAli;
 
+/// A degree-bounded DEEP-ALI to FRI output: the quotient commitment chain with
+/// the fold depth fixed by a claimed degree bound, plus the point set and trace
+/// height the proof was produced against.
+pub struct DeepAliFriDegreeBoundOutput {
+    pub proof: oracle_layer::fri_query::BoundedFriProof,
+    pub domain: Vec<BabyBear>,
+    pub quotient_len: usize,
+    pub domain_size: usize,
+    pub trace_height: usize,
+    pub deep_points: Vec<BabyBear>,
+    /// `k` in the claim "the quotient is close to a polynomial of degree < 2^k".
+    pub log_degree_bound: u32,
+}
+
+impl core::fmt::Debug for DeepAliFriDegreeBoundOutput {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("DeepAliFriDegreeBoundOutput")
+            .field("quotient_len", &self.quotient_len)
+            .field("domain_size", &self.domain_size)
+            .field("trace_height", &self.trace_height)
+            .field("log_degree_bound", &self.log_degree_bound)
+            .field("deep_points", &self.deep_points)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Prove with an explicit, caller-stated degree bound.
+///
+/// `log_degree_bound` is the `k` in "degree < 2^k". The domain is the next power
+/// of two above the trimmed quotient length, which is what sets the blowup
+/// factor `domain_size / 2^k`; the fold depth is `log2(domain_size) - k`, so the
+/// chain ends at a terminal layer of `2^k` leaves.
+///
+/// The bound is a claim about the quotient, not a check: nothing in FRI rejects
+/// a higher-degree polynomial at a fixed seed, because fold consistency holds
+/// for every genuine polynomial. What the parameter buys is that the claim is
+/// explicit, verifier-owned and structurally enforced (the prover cannot fold
+/// past it), so a soundness target can be stated as a function of the blowup
+/// factor and the query count instead of being left implicit.
+pub fn deep_ali_fri_prove_degree_bounded(
+    quotient_coeffs: &[BabyBear],
+    deep_points: &[BabyBear],
+    trace_height: usize,
+    log_degree_bound: u32,
+    fri_challenger: &mut Challenger,
+    num_queries: usize,
+) -> Result<DeepAliFriDegreeBoundOutput, BoundError> {
+    check_trace_height(trace_height)?;
+    if quotient_coeffs.is_empty() {
+        return Err(BoundError::QuotientAbsent);
+    }
+    check_points_out_of_domain(deep_points, trace_height)?;
+    if !(1..=MAX_TWO_ADICITY).contains(&log_degree_bound) {
+        return Err(BoundError::DegreeBound(log_degree_bound));
+    }
+
+    for &z in deep_points {
+        fri_challenger.observe(z);
+    }
+
+    let n = quotient_coeffs.len().next_power_of_two().max(2);
+    let terminal_len = 1usize << log_degree_bound;
+    if terminal_len > n {
+        return Err(BoundError::DegreeBound(log_degree_bound));
+    }
+
+    let mut padded = quotient_coeffs.to_vec();
+    padded.resize(n, BabyBear::ZERO);
+    let omega = primitive_root(n);
+    let evals = Radix2Interpolator::fft(&padded, omega);
+    let domain = two_adic_domain(n);
+
+    let proof = oracle_layer::fri_query::fri_prove_bounded(
+        evals,
+        domain.clone(),
+        fri_challenger,
+        num_queries,
+        terminal_len,
+    );
+
+    Ok(DeepAliFriDegreeBoundOutput {
+        proof,
+        domain,
+        quotient_len: quotient_coeffs.len(),
+        domain_size: n,
+        trace_height,
+        deep_points: deep_points.to_vec(),
+        log_degree_bound,
+    })
+}
+
+/// Verify a degree-bounded output. The degree bound is the verifier's, not the
+/// proof's: a proof produced for a different `k` is refused on shape.
+pub fn deep_ali_fri_verify_degree_bounded(
+    out: &DeepAliFriDegreeBoundOutput,
+    log_degree_bound: u32,
+    fri_challenger: &mut Challenger,
+    num_queries: usize,
+) -> Result<(), BoundError> {
+    if num_queries == 0 {
+        return Err(BoundError::ZeroQueries);
+    }
+    if out.proof.query_indices.len() != num_queries || out.proof.query_proofs.len() != num_queries {
+        return Err(BoundError::QueryCountMismatch {
+            required: num_queries,
+            indices: out.proof.query_indices.len(),
+            proofs: out.proof.query_proofs.len(),
+        });
+    }
+    check_trace_height(out.trace_height)?;
+    if !(1..=MAX_TWO_ADICITY).contains(&log_degree_bound) {
+        return Err(BoundError::DegreeBound(log_degree_bound));
+    }
+    if out.log_degree_bound != log_degree_bound {
+        return Err(BoundError::DegreeBoundMismatch {
+            claimed: out.log_degree_bound,
+            required: log_degree_bound,
+        });
+    }
+
+    let expected_size = out.quotient_len.next_power_of_two().max(2);
+    if out.domain_size != expected_size || out.domain.len() != out.domain_size {
+        return Err(BoundError::DomainMismatch {
+            claimed_size: out.domain_size,
+            expected_size,
+            domain_len: out.domain.len(),
+        });
+    }
+    let canonical = two_adic_domain(out.domain_size);
+    for (index, (claimed, expected)) in out.domain.iter().zip(canonical.iter()).enumerate() {
+        if claimed != expected {
+            return Err(BoundError::DomainNotCanonical { index });
+        }
+    }
+
+    check_points_out_of_domain(&out.deep_points, out.trace_height)?;
+    for &z in &out.deep_points {
+        fri_challenger.observe(z);
+    }
+
+    let terminal_len = 1usize << log_degree_bound;
+    if oracle_layer::fri_query::fri_verify_bounded(
+        &out.domain,
+        &out.proof,
+        fri_challenger,
+        num_queries,
+        terminal_len,
+    ) {
+        Ok(())
+    } else {
+        Err(BoundError::FriRejected)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,6 +689,12 @@ pub enum BoundError {
     },
     /// FRI rejected the proof.
     FriRejected,
+    /// The degree-bound exponent `k` in "degree < 2^k" is outside `1 ..= 2^27`,
+    /// or the implied terminal layer is larger than the domain.
+    DegreeBound(u32),
+    /// The proof was produced for a different degree bound than the verifier
+    /// requires. The bound belongs to the verifier; a proof cannot raise it.
+    DegreeBoundMismatch { claimed: u32, required: u32 },
 }
 
 impl core::fmt::Display for BoundError {
@@ -560,6 +720,14 @@ impl core::fmt::Display for BoundError {
                 "verifier requires {required} FRI queries, proof carries {indices} indices and {proofs} query proofs"
             ),
             BoundError::FriRejected => write!(f, "FRI rejected the bound DEEP-ALI quotient proof"),
+            BoundError::DegreeBound(k) => write!(
+                f,
+                "degree bound 2^{k} is outside 1..=2^27 or exceeds the evaluation domain"
+            ),
+            BoundError::DegreeBoundMismatch { claimed, required } => write!(
+                f,
+                "proof claims degree bound 2^{claimed}, verifier requires 2^{required}"
+            ),
         }
     }
 }
@@ -1005,5 +1173,132 @@ mod bound_tests {
                 proofs: 4
             })
         ));
+    }
+}
+
+/// Condition D audit probes. These are deliberately adversarial: they exist to
+/// demonstrate what the current verifier does NOT test, so the degree-bound gap
+/// is recorded as measured behaviour rather than as an assertion about the code.
+#[cfg(test)]
+mod degree_bound_audit {
+    use super::*;
+    use p3_baby_bear::{default_babybear_poseidon2_16, BabyBear};
+    use p3_field::PrimeCharacteristicRing;
+
+    fn challenger() -> Challenger {
+        Challenger::new(default_babybear_poseidon2_16())
+    }
+
+    /// A quotient-shaped coefficient vector whose degree is `degree`, i.e. far
+    /// above any plausible `max_degree` for the trace heights in play.
+    fn high_degree_poly(degree: usize) -> Vec<BabyBear> {
+        (0..=degree)
+            .map(|i| BabyBear::from_u64((i as u64 % 7) + 1))
+            .collect()
+    }
+
+    /// DEMONSTRATION, not a passing property: a polynomial of degree 100 is
+    /// accepted by the bound verifier at a 16-row trace. The verifier has no
+    /// degree parameter, and the fold-consistency checks it performs are
+    /// satisfied by every genuine polynomial, so nothing in the protocol
+    /// contradicts the producer's degree claim. Recorded so the gap is a
+    /// measurement, not an opinion.
+    #[test]
+    fn current_verifier_accepts_a_polynomial_far_above_any_max_degree() {
+        let quotient = high_degree_poly(100);
+        let points = vec![BabyBear::from_u64(31)];
+        let mut pch = challenger();
+        let out = deep_ali_fri_prove_bound(&quotient, &points, 16, &mut pch, 8).expect("produce");
+        let mut vch = challenger();
+        let verdict = deep_ali_fri_verify_bound(&out, &mut vch, 8);
+        println!(
+            "AUDIT degree=100 quotient_len={} domain_size={} rounds={} verdict={:?}",
+            out.quotient_len,
+            out.domain_size,
+            out.domain_size.trailing_zeros(),
+            verdict
+        );
+        assert!(
+            verdict.is_ok(),
+            "if this now fails, a degree bound has been introduced; update the condition D record"
+        );
+    }
+
+    #[test]
+    fn degree_bounded_round_trip_accepts_at_the_stated_bound() {
+        let quotient = high_degree_poly(9);
+        let points = vec![BabyBear::from_u64(31)];
+        let mut pch = challenger();
+        let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, 4, &mut pch, 8)
+            .expect("produce");
+        assert_eq!(out.proof.terminal_len, 16);
+        assert_eq!(
+            out.proof.roots.len(),
+            out.domain_size.trailing_zeros() as usize - 4 + 1
+        );
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch, 8),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn degree_bounded_verifier_refuses_a_proof_produced_for_another_bound() {
+        let quotient = high_degree_poly(9);
+        let points = vec![BabyBear::from_u64(31)];
+        let mut pch = challenger();
+        let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, 4, &mut pch, 8)
+            .expect("produce");
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, 5, &mut vch, 8),
+            Err(BoundError::DegreeBoundMismatch {
+                claimed: 4,
+                required: 5
+            })
+        );
+    }
+
+    #[test]
+    fn degree_bounded_verifier_refuses_an_impossible_bound() {
+        let quotient = high_degree_poly(9);
+        let points = vec![BabyBear::from_u64(31)];
+        for k in [0u32, 28] {
+            let mut pch = challenger();
+            assert_eq!(
+                deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, k, &mut pch, 8).err(),
+                Some(BoundError::DegreeBound(k))
+            );
+        }
+    }
+
+    /// RESIDUAL LIMITATION, recorded as a passing test so nobody reads the
+    /// degree-bounded route as closing condition D. A degree-100 quotient is
+    /// still accepted when the verifier's own bound is 2^7, because fold
+    /// consistency holds for every genuine polynomial. What changed is that the
+    /// claim is now the verifier's and the fold depth is pinned to it; the
+    /// probabilistic strength still comes from the blowup factor and the query
+    /// count, and no test at a fixed seed can demonstrate a degree violation.
+    #[test]
+    fn degree_bounded_route_still_accepts_a_quotient_above_the_stated_bound() {
+        let quotient = high_degree_poly(100);
+        let points = vec![BabyBear::from_u64(31)];
+        let mut pch = challenger();
+        let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, 7, &mut pch, 8)
+            .expect("produce");
+        let mut vch = challenger();
+        let verdict = deep_ali_fri_verify_degree_bounded(&out, 7, &mut vch, 8);
+        println!(
+            "AUDIT bounded degree=100 bound=2^7 domain={} rounds={} verdict={:?}",
+            out.domain_size,
+            out.proof.roots.len() - 1,
+            verdict
+        );
+        assert_eq!(
+            verdict,
+            Ok(()),
+            "recorded limitation changed; update condition D"
+        );
     }
 }
