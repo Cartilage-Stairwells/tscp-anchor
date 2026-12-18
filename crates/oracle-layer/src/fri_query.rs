@@ -638,9 +638,18 @@ mod tests {
     #[test]
     fn full_protocol_missing_authentication_path_fails_verification() {
         let domain = negation_closed_domain(omega8(), 8);
-        let coeffs = vec![F::from_u64(7), F::from_u64(2), F::ZERO, F::ZERO,
-                          F::ZERO, F::ZERO, F::ZERO, F::ZERO];
-        let evals: Vec<F> = domain.iter()
+        let coeffs = vec![
+            F::from_u64(7),
+            F::from_u64(2),
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+        ];
+        let evals: Vec<F> = domain
+            .iter()
             .map(|&x| Radix2Interpolator::evaluate_coeffs(&coeffs, x))
             .collect();
         let mut prover_challenger = fresh_challenger();
