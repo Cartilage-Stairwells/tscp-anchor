@@ -1,50 +1,18 @@
 # PROOF_LIBRARY.md — zkSHA-Rx Lean Formalization Corpus
 
-**State:** B3 frozen (2026-08-03) · B5 full-transform round-trip proven (2026-10-12) · 0 axioms · 0 sorries · 101 theorem declarations across 11 files
+**State:** B3 frozen (2026-08-03) · B5 full-transform round-trip proven (2026-10-12) · Release A attestation: 101 theorem/lemma declarations across 11 roots, 0 sorryAx dependencies, 0 project axioms
 > (Stage 3, issue #61 ruling S3-A: the three normalization-reflection sorries were discharged
 > constructively via a section hypothesis on the atom-renaming function. Stage 4, ruling B:
 > `execution_valid` converted to an explicit certificate hypothesis with a machine-checked
 > sufficiency construction in the corpus; `babybear_ntt_end_to_end` discharged to a theorem.)
 
-> **Proof-status record (issue #61, updated at Stage 3 completion, 2026-10-12).**
-> The 90 counts declarations, not fully proved results — and, as of Stage 4
-> (issue #61, ruling B, 2026-10-12), the corpus declares **zero project axioms**.
-> `Core.lean` v2.3: the former `noncomputable axiom execution_valid` is REMOVED;
-> its two dependents (`ntt_bridge_conservative`, `ntt_preserves_admissibility`)
-> now take the bridge certificate as an explicit hypothesis, and the corpus
-> carries the machine-checked sufficiency construction
-> (`execution_bridge_certificate_of_surjectivity`: surjectivity of the opaque
-> `ntt_map` constructs the full certificate, injectivity not required). The
-> former `babybear_ntt_end_to_end` axiom is discharged to a theorem (`trivial`:
-> its statement is `True → True` under the trivial kernels, so the axiom carried
-> no kernel-level content).
-> **These are relocations and discharges of bookkeeping, not new mathematics:**
-> surjectivity of `ntt_map` is NOT proven — it is now a named, single-purpose
-> hypothesis, unprovable in-corpus while `ntt_map` is opaque; proving it requires
-> binding the map to the AVX-512 kernel, which is Level C work (implementation
-> correspondence). Likewise the trivial discharge of `babybear_ntt_end_to_end`
-> does not verify the NTT round-trip, whose evidence lives at the implementation
-> level. Results downstream of the certificate hypothesis are conditional on it.
-> The three former `sorry` placeholders in `Examples/NormalizationBridge.lean`
-> (proof reflection, proof-admissibility reflection, and formula reflection inside
-> `def normalization_certificate`) are **discharged**: the certificate construction
-> now takes an explicit section hypothesis (`g : String → String`,
-> `hsec : ∀ s, f (g s) = s`) and proves all three reflection obligations
-> constructively. The unrestricted reflection contract is false — the
-> constant-renaming counterexample is machine-checked on issue #61 — so the
-> strengthened construction is the discharged form, not a weakening of the
-> generic `BridgeCertificate` contract, which is unchanged.
-> `certified_proof_crosses_bridge` now carries the section hypotheses explicitly.
-> Kernel-level dependency auditing is executed in CI on every push and pull
-> request (PR #62): all ten roots build, every source declaration is enumerated
-> from the elaborated environment via `Lean.collectAxioms`, reconciled against a
-> source census, and gated against `audit/expected-gaps.json`, which now accepts
-> **zero** `sorryAx` dependencies and **zero** project axioms: any axiom-kind
-> project constant or sorry-dependent declaration fails CI. Per-class counts live
-> in the attestation receipt (the committed CI evidence), not in this document.
-> Open work (issue #61): Level C — formal-to-implementation correspondence,
-> including the surjectivity assumption now stated explicitly in `Core.lean`.
-
+> **Proof-status and scope reconciliation (2026-12-17).** The Release A/B5 attestation applies to the eleven declared roots listed in the attestation, not to every Lean file in the repository. The attested build audited 919 constants and reported zero `sorryAx` dependencies and zero project axioms for those roots. At current repository HEAD, those eleven root source blobs remain byte-identical to the Release A revision.
+>
+> A separate comment-aware source census of all 18 tracked `.lean` files at current HEAD found 105 theorem/lemma declarations repository-wide: 101 in the eleven attested roots, one in `BabyBear/Element.lean`, and three in `TraceCoreProver/Kernel.lean`. The same census found 12 active `sorry` tactic tokens in `TraceCoreProver/Kernel.lean` and one active project `axiom` declaration, `babybear_verifier_injective`, in `BabyBear/Verifier.lean`. These are outside the eleven-root attested corpus. The attestation's zero-gap result must not be generalized to the entire repository.
+>
+> The former inventory total of 90, the former ten-root CI description, and roadmap status “B5: Next” below are superseded by this reconciliation. The earlier statement that the corpus had zero project axioms remains valid only for the attested roots and their recorded build environment. The source-level census and kernel-dependency attestation are different checks and should not be conflated.
+>
+> The formal-to-implementation correspondence gap remains open: the opaque `Core.ntt_map` is not bound to the concrete implementation by the B5 theorem. Surjectivity of `ntt_map` remains an explicit hypothesis, not a proved property of the implementation. The trivial discharge of `babybear_ntt_end_to_end` does not verify the NTT round-trip at implementation level.
 ## Architecture
 
 ```
@@ -194,7 +162,7 @@ Amended construction note (recorded with the b5_proofs task result, 2026-10-12):
 | B2: Montgomery arithmetic | ✅ Frozen | 12 | 0 | 0 |
 | B3: Butterfly algebra | ✅ Frozen | 27 | 0 | 0 |
 | B4: Stage composition | ✅ Frozen | 8 | 0 | 0 |
-| B5: Full NTT correctness | Next | — | — | — |
+| B5: Full NTT correctness | Proven (formal `Nat → Nat` transform; implementation correspondence remains open) | Release A attestation | 0 in attested roots | 0 in attested roots |
 | B6: Conformance vectors | Pending | — | — | — |
 
 ## B4 Design Principle
@@ -207,18 +175,19 @@ B4 treats the butterfly as a **verified primitive**. No new modular arithmetic.
 
 If B4 requires new modular arithmetic, that lemma belongs in B3, not B4.
 
-## File Inventory
+## File Inventory and Census Scope
 
-| File | Theorems | Role |
-|------|----------|------|
-| Butterfly.lean | 27 | Butterfly algebra + reusable arithmetic |
-| NTTStage.lean | 8 | Stage composition (B4) |
-| ReviewerSemantics.lean | 15 | Layer 0 semantic types |
-| Montgomery.lean | 12 | Montgomery representation |
-| Examples/NormalizationBridge.lean | 12 | Reference: normalization bridge (incl. section/reflection lemmas) |
-| TSCP_Formal_Backbone.lean | 4 | Custody framework |
-| Examples/PropositionalKernel.lean | 4 | Reference: propositional kernel |
-| Evidence/ManifestBinding.lean | 3 | Manifest binding |
-| Core.lean | 3 | NTT admissibility (incl. discharged round-trip theorem) |
-| BridgePreservation.lean | 2 | Semantic bridge |
-| **Total** | **90** | |
+The Release A inventory covers eleven attested roots and 101 theorem/lemma declarations. It is a revision-bound, attested corpus inventory, not a repository-wide count.
+
+At current repository HEAD, the separate comment-aware census covers all 18 tracked Lean source files and finds 105 theorem/lemma declarations, 12 active `sorry` tactic tokens, and one active project axiom declaration. The 12 `sorry` tokens are in `TraceCoreProver/Kernel.lean`; the active axiom `babybear_verifier_injective` is in `BabyBear/Verifier.lean`. These files are outside the eleven Release A roots. Consult the 2026-12-17 reconciliation above before making repository-wide completeness claims.
+
+---
+
+## 2026-12-17 Census Reconciliation
+
+- **Release A attested scope:** 11 roots; 101 theorem/lemma declarations; 919 audited constants; zero `sorryAx` dependencies and zero project axioms reported by the attestation.
+- **Current repository-wide source census:** 18 tracked Lean files; 105 theorem/lemma declarations; 12 active `sorry` tactic tokens; one active project axiom declaration.
+- **Out-of-scope gaps:** the 12 `sorry` tokens are in `TraceCoreProver/Kernel.lean`; `babybear_verifier_injective` is in `BabyBear/Verifier.lean`. Neither file belongs to the eleven attested roots.
+- **Revision relation:** the eleven attested root source blobs at current HEAD match the Release A revision. This does not extend the attestation to other repository files or establish implementation correspondence.
+- **B5 disposition:** the formal full-transform round-trip is proven for the distinct `Nat → Nat` construction. Binding that construction to the concrete implementation, and proving the relevant properties of opaque `Core.ntt_map`, remain open.
+- **Counting method:** the repository-wide figures are a comment-aware source census; the attestation's `sorryAx` and project-axiom figures come from its kernel-level dependency audit. These are distinct evidence types.
