@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn zero_query_count_is_rejected() {
-        let domain = two_adic_domain(8);
+        let domain = negation_closed_domain(omega8(), 8);
         let evals = vec![F::ZERO; 8];
         let mut prover_challenger = fresh_challenger();
         let proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 0);
