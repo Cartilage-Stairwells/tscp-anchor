@@ -49,8 +49,8 @@ use oracle_layer::fft::Radix2Interpolator;
 use oracle_layer::fri_protocol::Challenger;
 use oracle_layer::fri_query::{fri_prove, fri_verify, FriProof};
 use p3_baby_bear::BabyBear;
-use p3_field::{PrimeCharacteristicRing, PrimeField64};
 use p3_challenger::CanObserve;
+use p3_field::{PrimeCharacteristicRing, PrimeField64};
 
 /// Errors of the DEEP-ALI → FRI pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -634,16 +634,16 @@ impl core::fmt::Debug for DeepAliFriBoundOutput {
 }
 
 pub(crate) fn check_trace_height(height: usize) -> Result<(), BoundError> {
-    if height < 2
-        || !height.is_power_of_two()
-        || height.trailing_zeros() > MAX_TWO_ADICITY
-    {
+    if height < 2 || !height.is_power_of_two() || height.trailing_zeros() > MAX_TWO_ADICITY {
         return Err(BoundError::TraceHeight(height));
     }
     Ok(())
 }
 
-pub(crate) fn check_points_out_of_domain(points: &[BabyBear], trace_height: usize) -> Result<(), BoundError> {
+pub(crate) fn check_points_out_of_domain(
+    points: &[BabyBear],
+    trace_height: usize,
+) -> Result<(), BoundError> {
     for (index, &z) in points.iter().enumerate() {
         if trace_domain_contains(z, trace_height) {
             return Err(BoundError::PointInTraceDomain { index });
@@ -715,9 +715,7 @@ pub fn deep_ali_fri_verify_bound(
     if num_queries == 0 {
         return Err(BoundError::ZeroQueries);
     }
-    if out.proof.query_indices.len() != num_queries
-        || out.proof.query_proofs.len() != num_queries
-    {
+    if out.proof.query_indices.len() != num_queries || out.proof.query_proofs.len() != num_queries {
         return Err(BoundError::QueryCountMismatch {
             required: num_queries,
             indices: out.proof.query_indices.len(),
@@ -812,7 +810,10 @@ mod bound_tests {
         let h = 8usize;
         let omega_2h = primitive_root(2 * h);
         let z = omega_2h.exp_u64(1);
-        assert!(trace_domain_contains(z, 2 * h), "the element is in the 2h-domain");
+        assert!(
+            trace_domain_contains(z, 2 * h),
+            "the element is in the 2h-domain"
+        );
         assert!(!trace_domain_contains(z, h), "and outside the h-domain");
     }
 
@@ -836,8 +837,14 @@ mod bound_tests {
         );
         let mut ch = challenger();
         assert_eq!(
-            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 1usize << 28, &mut ch, 4)
-                .expect_err("2^28 exceeds the field's two-adicity"),
+            deep_ali_fri_prove_bound(
+                &quotient(),
+                &[point(OUT_OF_DOMAIN)],
+                1usize << 28,
+                &mut ch,
+                4
+            )
+            .expect_err("2^28 exceeds the field's two-adicity"),
             BoundError::TraceHeight(1usize << 28)
         );
     }
@@ -864,13 +871,9 @@ mod bound_tests {
     #[test]
     fn verifier_rejects_zero_queries_before_transcript_work() {
         let mut prover_ch = challenger();
-        let out = deep_ali_fri_prove_bound(
-            &quotient(),
-            &[point(OUT_OF_DOMAIN)],
-            8,
-            &mut prover_ch,
-            4,
-        ).expect("valid proof");
+        let out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         assert_eq!(
             deep_ali_fri_verify_bound(&out, &mut challenger(), 0),
             Err(BoundError::ZeroQueries)
@@ -880,13 +883,9 @@ mod bound_tests {
     #[test]
     fn verifier_requires_exact_query_index_and_proof_cardinality() {
         let mut prover_ch = challenger();
-        let mut out = deep_ali_fri_prove_bound(
-            &quotient(),
-            &[point(OUT_OF_DOMAIN)],
-            8,
-            &mut prover_ch,
-            4,
-        ).expect("valid proof");
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
 
         assert!(matches!(
             deep_ali_fri_verify_bound(&out, &mut challenger(), 3),
@@ -896,7 +895,10 @@ mod bound_tests {
             deep_ali_fri_verify_bound(&out, &mut challenger(), 5),
             Err(BoundError::QueryCountMismatch { required: 5, .. })
         ));
-        assert_eq!(deep_ali_fri_verify_bound(&out, &mut challenger(), 4), Ok(()));
+        assert_eq!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 4),
+            Ok(())
+        );
 
         out.proof.query_indices.pop();
         assert!(matches!(
