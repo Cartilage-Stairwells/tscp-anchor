@@ -105,19 +105,56 @@ impl core::fmt::Debug for IdentityBoundOutput {
 pub enum IdentityError {
     Bound(BoundError),
     TraceWidth(usize),
-    ColumnOutOfBounds { query: usize, column: usize, width: usize },
+    /// `quotient_len` is the quotient's degree bound. Zero means a constant
+    /// quotient, which collapses to the same `expected_size` as the honest
+    /// minimum (H=2, `quotient_len = 1`) and is therefore not distinguishable
+    /// by the shape checks. Refused explicitly rather than arithmetically.
+    QuotientLen(usize),
+    ColumnOutOfBounds {
+        query: usize,
+        column: usize,
+        width: usize,
+    },
     QueryAbsent,
-    DeepEvalCount { expected: usize, got: usize },
-    OpeningCount { expected: usize, got: usize },
-    OpeningIndexMismatch { position: usize, expected: usize, got: usize },
-    OpeningShape { position: usize, expected: usize, got: usize },
-    TraceOpeningRejected { position: usize },
+    FriQueryCountMismatch {
+        required: usize,
+        indices: usize,
+        proofs: usize,
+        openings: usize,
+    },
+    DeepEvalCount {
+        expected: usize,
+        got: usize,
+    },
+    OpeningCount {
+        expected: usize,
+        got: usize,
+    },
+    OpeningIndexMismatch {
+        position: usize,
+        expected: usize,
+        got: usize,
+    },
+    OpeningShape {
+        position: usize,
+        expected: usize,
+        got: usize,
+    },
+    TraceOpeningRejected {
+        position: usize,
+    },
     /// The quotient domain and the trace domain must coincide for a domain
     /// point to be a trace row index; they do not here.
-    DomainTraceMismatch { domain_size: usize, trace_height: usize },
+    DomainTraceMismatch {
+        domain_size: usize,
+        trace_height: usize,
+    },
     /// The quotient, the trace and the transported DEEP values do not satisfy
     /// the DEEP-ALI identity at this query point.
-    IdentityMismatch { position: usize, point_index: usize },
+    IdentityMismatch {
+        position: usize,
+        point_index: usize,
+    },
 }
 
 impl From<BoundError> for IdentityError {
@@ -131,10 +168,17 @@ impl core::fmt::Display for IdentityError {
         match self {
             IdentityError::Bound(e) => write!(f, "bound-path refusal: {e:?}"),
             IdentityError::TraceWidth(w) => write!(f, "trace width {w} is unusable"),
+            IdentityError::QuotientLen(n) => {
+                write!(f, "quotient_len {n} is not an admissible quotient degree bound")
+            }
             IdentityError::ColumnOutOfBounds { query, column, width } => {
                 write!(f, "query {query} names column {column}, trace has {width}")
             }
             IdentityError::QueryAbsent => write!(f, "no DEEP query: nothing to bind"),
+            IdentityError::FriQueryCountMismatch { required, indices, proofs, openings } => write!(
+                f,
+                "verifier requires {required} FRI queries, proof carries {indices} indices, {proofs} query proofs, and {openings} trace openings"
+            ),
             IdentityError::DeepEvalCount { expected, got } => {
                 write!(f, "expected {expected} DEEP evaluations, got {got}")
             }
@@ -196,7 +240,9 @@ fn single_quotient(column: &[BabyBear], z: BabyBear) -> Vec<BabyBear> {
 }
 
 fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear> {
-    (0..trace.height()).map(|r| trace.get(r, column).unwrap()).collect()
+    (0..trace.height())
+        .map(|r| trace.get(r, column).unwrap())
+        .collect()
 }
 
 /// Produce a fully bound output: trace committed, weights and FRI challenges
@@ -316,9 +362,26 @@ pub fn verify_identity_bound(
     challenger: &mut Challenger,
     num_queries: usize,
 ) -> Result<(), IdentityError> {
+    if num_queries == 0
+        || out.proof.query_indices.len() != num_queries
+        || out.proof.query_proofs.len() != num_queries
+        || out.openings.len() != num_queries
+    {
+        return Err(IdentityError::FriQueryCountMismatch {
+            required: num_queries,
+            indices: out.proof.query_indices.len(),
+            proofs: out.proof.query_proofs.len(),
+            openings: out.openings.len(),
+        });
+    }
     check_trace_height(out.trace_height)?;
     if out.trace_width == 0 {
         return Err(IdentityError::TraceWidth(0));
+    }
+    // Shape metadata is not bound into the transcript, so it must not be
+    // malleable into an impossible value that the arithmetic below tolerates.
+    if out.quotient_len == 0 {
+        return Err(IdentityError::QuotientLen(0));
     }
     if out.queries.is_empty() {
         return Err(IdentityError::QueryAbsent);
@@ -352,7 +415,9 @@ pub fn verify_identity_bound(
     let canonical = two_adic_domain(out.domain_size);
     for (index, (claimed, expected)) in out.domain.iter().zip(canonical.iter()).enumerate() {
         if claimed != expected {
-            return Err(IdentityError::Bound(BoundError::DomainNotCanonical { index }));
+            return Err(IdentityError::Bound(BoundError::DomainNotCanonical {
+                index,
+            }));
         }
     }
     if out.domain_size != out.trace_height {
@@ -378,13 +443,6 @@ pub fn verify_identity_bound(
 
     if !fri_verify(&out.domain, &out.proof, challenger, num_queries) {
         return Err(IdentityError::Bound(BoundError::FriRejected));
-    }
-
-    if out.openings.len() != out.proof.query_indices.len() {
-        return Err(IdentityError::OpeningCount {
-            expected: out.proof.query_indices.len(),
-            got: out.openings.len(),
-        });
     }
 
     let mmcs = new_batch_merkle();
@@ -441,12 +499,13 @@ pub fn verify_identity_bound(
             let tx = opening.row[out.queries[i].column];
             sum += alphas[i] * (tx - out.deep_evals[i]) * prod_others;
         }
-        let round_zero = out.proof.query_proofs[position]
-            .first()
-            .ok_or(IdentityError::IdentityMismatch {
-                position,
-                point_index: opening.index,
-            })?;
+        let round_zero =
+            out.proof.query_proofs[position]
+                .first()
+                .ok_or(IdentityError::IdentityMismatch {
+                    position,
+                    point_index: opening.index,
+                })?;
         // Round 0's tree stores leaf `i` as the pair (eval i, eval i + n/2), so
         // the sampled index lands on the x or the -x side of its leaf.
         let half = out.domain_size / 2;
@@ -485,7 +544,9 @@ mod identity_tests {
         let mut state = seed;
         let mut values = Vec::with_capacity(height * width);
         for _ in 0..height * width {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             values.push(BabyBear::from_u64((state >> 33) % 2013265921));
         }
         RowMajorMatrix::new(values, width)
@@ -493,8 +554,14 @@ mod identity_tests {
 
     fn queries() -> Vec<IdentityQuery> {
         vec![
-            IdentityQuery { point: BabyBear::from_u64(OUT_OF_DOMAIN), column: 0 },
-            IdentityQuery { point: BabyBear::from_u64(OUT_OF_DOMAIN + 7), column: 1 },
+            IdentityQuery {
+                point: BabyBear::from_u64(OUT_OF_DOMAIN),
+                column: 0,
+            },
+            IdentityQuery {
+                point: BabyBear::from_u64(OUT_OF_DOMAIN + 7),
+                column: 1,
+            },
         ]
     }
 
@@ -502,6 +569,31 @@ mod identity_tests {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
         prove_identity_bound(&t, &queries(), &mut ch, 4).expect("honest production")
+    }
+
+
+    /// DEFECT PIN (2026-12-18): an honest H=2 proof whose `quotient_len` is
+    /// mutated to 0 verifies. `expected_size = quotient_len.next_power_of_two().max(2)`
+    /// collapses to 2 at the minimum height, which equals `domain_size` and
+    /// `trace_height`, so every shape check passes and the impossible shape is
+    /// indistinguishable from the honest `quotient_len = 1`.
+    ///
+    /// Pinned as a REGRESSION test: the guard (`IdentityError::QuotientLen`)
+    /// rejects the mutated shape.
+    #[test]
+    fn defect_quotient_len_zero_is_accepted_at_minimum_height() {
+        let t = trace(2, 2, 0xBEEF);
+        let mut out = prove_identity_bound(&t, &queries(), &mut challenger(), 4)
+            .expect("honest H=2 production");
+        assert_eq!(out.trace_height, 2);
+        assert_eq!(out.quotient_len, 1, "honest quotient_len at H=2");
+
+        out.quotient_len = 0;
+        assert_eq!(
+            verify_identity_bound(&out, &mut challenger(), 4),
+            Err(IdentityError::QuotientLen(0)),
+            "quotient_len = 0 must be refused at H=2"
+        );
     }
 
     #[test]
@@ -512,6 +604,37 @@ mod identity_tests {
         assert_eq!(out.openings.len(), out.proof.query_indices.len());
         let mut ch = challenger();
         assert_eq!(verify_identity_bound(&out, &mut ch, 4), Ok(()));
+    }
+
+    #[test]
+    fn identity_verifier_rejects_zero_fri_queries_before_transcript_work() {
+        let out = honest();
+        let mut ch = challenger();
+        assert!(matches!(
+            verify_identity_bound(&out, &mut ch, 0),
+            Err(IdentityError::FriQueryCountMismatch { required: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn identity_verifier_requires_exact_fri_query_and_opening_counts() {
+        let out = honest();
+        assert!(matches!(
+            verify_identity_bound(&out, &mut challenger(), 3),
+            Err(IdentityError::FriQueryCountMismatch { required: 3, .. })
+        ));
+        assert!(matches!(
+            verify_identity_bound(&out, &mut challenger(), 5),
+            Err(IdentityError::FriQueryCountMismatch { required: 5, .. })
+        ));
+
+        let mut missing_opening = honest();
+        missing_opening.openings.pop();
+        assert!(matches!(
+            verify_identity_bound(&missing_opening, &mut challenger(), 4),
+            Err(IdentityError::FriQueryCountMismatch { openings: 3, .. })
+        ));
+        assert_eq!(verify_identity_bound(&out, &mut challenger(), 4), Ok(()));
     }
 
     #[test]
@@ -567,7 +690,10 @@ mod identity_tests {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
         // 1 is a member of every two-adic subgroup, so it is in-domain.
-        let bad = vec![IdentityQuery { point: BabyBear::ONE, column: 0 }];
+        let bad = vec![IdentityQuery {
+            point: BabyBear::ONE,
+            column: 0,
+        }];
         assert!(matches!(
             prove_identity_bound(&t, &bad, &mut ch, 4),
             Err(IdentityError::Bound(BoundError::PointInTraceDomain { .. }))
@@ -578,7 +704,10 @@ mod identity_tests {
     fn column_out_of_bounds_is_refused() {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
-        let bad = vec![IdentityQuery { point: BabyBear::from_u64(OUT_OF_DOMAIN), column: 9 }];
+        let bad = vec![IdentityQuery {
+            point: BabyBear::from_u64(OUT_OF_DOMAIN),
+            column: 9,
+        }];
         assert!(matches!(
             prove_identity_bound(&t, &bad, &mut ch, 4),
             Err(IdentityError::ColumnOutOfBounds { .. })

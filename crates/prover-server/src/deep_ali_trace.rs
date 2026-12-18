@@ -121,7 +121,10 @@ impl core::fmt::Display for TraceBindError {
                 "opening {position} carries {got} column values, expected {expected}"
             ),
             TraceBindError::OpeningRejected { position } => {
-                write!(f, "opening {position} does not verify against the trace commitment")
+                write!(
+                    f,
+                    "opening {position} does not verify against the trace commitment"
+                )
             }
         }
     }
@@ -199,7 +202,13 @@ pub fn deep_ali_fri_prove_trace_bound(
 
     // Binding step 2: the bound entry observes the DEEP points and commits the
     // quotient into the same transcript.
-    let fri = deep_ali_fri_prove_bound(quotient_coeffs, deep_points, height, challenger, num_queries)?;
+    let fri = deep_ali_fri_prove_bound(
+        quotient_coeffs,
+        deep_points,
+        height,
+        challenger,
+        num_queries,
+    )?;
 
     // Binding step 3: open the rows the FRI queries actually landed on.
     let mut openings = Vec::with_capacity(fri.proof.query_indices.len());
@@ -275,13 +284,8 @@ pub fn deep_ali_fri_verify_trace_bound(
 
         let batch = [opening.row.clone()];
         let batch_ref = BatchOpeningRef::new(&batch, &opening.proof);
-        mmcs.verify_batch(
-            &out.trace_commitment,
-            &dimensions,
-            opening.index,
-            batch_ref,
-        )
-        .map_err(|_| TraceBindError::OpeningRejected { position })?;
+        mmcs.verify_batch(&out.trace_commitment, &dimensions, opening.index, batch_ref)
+            .map_err(|_| TraceBindError::OpeningRejected { position })?;
     }
 
     Ok(())
@@ -313,7 +317,10 @@ mod trace_tests {
     }
 
     fn points() -> Vec<BabyBear> {
-        vec![BabyBear::from_u64(OUT_OF_DOMAIN), BabyBear::from_u64(OUT_OF_DOMAIN + 1)]
+        vec![
+            BabyBear::from_u64(OUT_OF_DOMAIN),
+            BabyBear::from_u64(OUT_OF_DOMAIN + 1),
+        ]
     }
 
     fn honest() -> TraceBoundOutput {
