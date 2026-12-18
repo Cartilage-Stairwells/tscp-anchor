@@ -332,6 +332,16 @@ mod tests {
     }
 
     #[test]
+    fn zero_query_count_is_rejected() {
+        let domain = two_adic_domain(8);
+        let evals = vec![F::ZERO; 8];
+        let mut prover_challenger = fresh_challenger();
+        let proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 0);
+        let mut verifier_challenger = fresh_challenger();
+        assert!(!fri_verify(&domain, &proof, &mut verifier_challenger, 0));
+    }
+
+    #[test]
     fn honest_query_verifies_for_every_index() {
         let (current_tree, next_tree, domain, beta) = setup_one_round();
         let root_current = current_tree.root();
