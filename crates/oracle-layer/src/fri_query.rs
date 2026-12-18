@@ -186,10 +186,7 @@ pub fn fri_verify(
     num_queries: usize,
 ) -> bool {
     let initial_leaf_count = domain.len();
-    if num_queries == 0
-        || initial_leaf_count < 2
-        || !initial_leaf_count.is_power_of_two()
-    {
+    if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
         return false;
     }
 
@@ -361,7 +358,18 @@ mod tests {
         for (idx, &x) in domain.iter().enumerate().take(4) {
             let query = fri_query_round(&current_tree, &next_tree, idx);
             assert!(
-                verify_fri_query_round(&root_current, &root_next, 8, 4, idx % 4, idx % 4 + 4, idx % 4, x, beta, &query),
+                verify_fri_query_round(
+                    &root_current,
+                    &root_next,
+                    8,
+                    4,
+                    idx % 4,
+                    idx % 4 + 4,
+                    idx % 4,
+                    x,
+                    beta,
+                    &query
+                ),
                 "honest query at index {idx} must verify"
             );
         }
@@ -390,19 +398,46 @@ mod tests {
         let mut wrong_x = fri_query_round(&current_tree, &next_tree, 0);
         wrong_x.opening_x = current_tree.open(1);
         assert!(!verify_fri_query_round(
-            &root_current, &root_next, 8, 4, 0, 4, 0, x, beta, &wrong_x
+            &root_current,
+            &root_next,
+            8,
+            4,
+            0,
+            4,
+            0,
+            x,
+            beta,
+            &wrong_x
         ));
 
         let mut wrong_neg_x = fri_query_round(&current_tree, &next_tree, 0);
         wrong_neg_x.opening_neg_x = current_tree.open(5);
         assert!(!verify_fri_query_round(
-            &root_current, &root_next, 8, 4, 0, 4, 0, x, beta, &wrong_neg_x
+            &root_current,
+            &root_next,
+            8,
+            4,
+            0,
+            4,
+            0,
+            x,
+            beta,
+            &wrong_neg_x
         ));
 
         let mut wrong_folded = fri_query_round(&current_tree, &next_tree, 0);
         wrong_folded.opening_folded = next_tree.open(1);
         assert!(!verify_fri_query_round(
-            &root_current, &root_next, 8, 4, 0, 4, 0, x, beta, &wrong_folded
+            &root_current,
+            &root_next,
+            8,
+            4,
+            0,
+            4,
+            0,
+            x,
+            beta,
+            &wrong_folded
         ));
     }
 
@@ -416,7 +451,18 @@ mod tests {
         let x = domain[0];
         let wrong_beta = beta + F::ONE;
         assert!(
-            !verify_fri_query_round(&root_current, &root_next, 8, 4, 0, 4, 0, x, wrong_beta, &query),
+            !verify_fri_query_round(
+                &root_current,
+                &root_next,
+                8,
+                4,
+                0,
+                4,
+                0,
+                x,
+                wrong_beta,
+                &query
+            ),
             "verifying with the wrong beta must fail, since the fold relation no longer holds"
         );
     }
@@ -445,7 +491,18 @@ mod tests {
         let query = fri_query_round(&current_tree, &next_tree, 0);
         let x = F::from_u64(1);
         assert!(
-            !verify_fri_query_round(&bogus_root_current, &root_next, 8, 4, 0, 4, 0, x, beta, &query),
+            !verify_fri_query_round(
+                &bogus_root_current,
+                &root_next,
+                8,
+                4,
+                0,
+                4,
+                0,
+                x,
+                beta,
+                &query
+            ),
             "verification must fail immediately if the current root doesn't match"
         );
     }
@@ -557,9 +614,18 @@ mod tests {
     #[test]
     fn full_protocol_tampered_final_value_fails_verification() {
         let domain = negation_closed_domain(omega8(), 8);
-        let coeffs = vec![F::from_u64(7), F::from_u64(2), F::ZERO, F::ZERO,
-                          F::ZERO, F::ZERO, F::ZERO, F::ZERO];
-        let evals: Vec<F> = domain.iter()
+        let coeffs = vec![
+            F::from_u64(7),
+            F::from_u64(2),
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+        ];
+        let evals: Vec<F> = domain
+            .iter()
             .map(|&x| Radix2Interpolator::evaluate_coeffs(&coeffs, x))
             .collect();
         let mut prover_challenger = fresh_challenger();
