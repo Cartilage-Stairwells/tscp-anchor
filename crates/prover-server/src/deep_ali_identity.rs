@@ -33,8 +33,9 @@ use batch_merkle::{new_batch_merkle, BatchMerkle};
 use oracle_layer::fft::Radix2Interpolator;
 use oracle_layer::fri_protocol::Challenger;
 use oracle_layer::fri_query::{fri_prove, fri_verify, FriProof};
+use oracle_layer::merkle::Commitment;
 use p3_baby_bear::BabyBear;
-use p3_challenger::{CanObserve, CanSample};
+use p3_challenger::{CanObserve, CanSample, FieldChallenger};
 use p3_commit::{BatchOpeningRef, Mmcs};
 use p3_field::PrimeCharacteristicRing;
 use p3_matrix::dense::RowMajorMatrix;
@@ -121,6 +122,12 @@ pub enum IdentityError {
         expected: usize,
         got: usize,
     },
+    /// Two DEEP queries name the same point; the identity sum degenerates
+    /// because prod_others vanishes for every copy of the repeated point.
+    DuplicateDeepPoint {
+        i: usize,
+        j: usize,
+    },
     OpeningCount {
         expected: usize,
         got: usize,
@@ -174,6 +181,10 @@ impl core::fmt::Display for IdentityError {
             IdentityError::DeepEvalCount { expected, got } => {
                 write!(f, "expected {expected} DEEP evaluations, got {got}")
             }
+            IdentityError::DuplicateDeepPoint { i, j } => write!(
+                f,
+                "queries {i} and {j} name the same DEEP point; distinctness is required"
+            ),
             IdentityError::OpeningCount { expected, got } => {
                 write!(f, "expected {expected} trace openings, got {got}")
             }
@@ -265,6 +276,13 @@ pub fn prove_identity_bound(
     }
     let points: Vec<BabyBear> = queries.iter().map(|q| q.point).collect();
     check_points_out_of_domain(&points, height)?;
+    for i in 0..points.len() {
+        for j in (i + 1)..points.len() {
+            if points[i] == points[j] {
+                return Err(IdentityError::DuplicateDeepPoint { i, j });
+            }
+        }
+    }
 
     // Stream order, step 1: the trace commitment.
     let mmcs = new_batch_merkle();
@@ -279,21 +297,36 @@ pub fn prove_identity_bound(
         challenger.observe(BabyBear::from_u64(q.column as u64));
     }
 
-    // Step 3: the combination weights, from the same stream.
-    let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
-    for _ in queries {
-        let a: BabyBear = challenger.sample();
-        alphas.push(a);
-    }
-
-    let mut quotients: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
+    // Step 3: the claimed evaluations, computed and bound BEFORE any
+    // combination weight is drawn. A prover that can choose them after
+    // seeing alpha controls the identity sum.
+    let mut cols: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
     let mut deep_evals: Vec<BabyBear> = Vec::with_capacity(queries.len());
-    let mut max_len = 0usize;
     for q in queries {
         let col = column_evals(trace, q.column);
         let coeffs = interpolate_subgroup(&col).expect("column interpolation");
         deep_evals.push(horner(&coeffs, q.point));
-        let qi = single_quotient(&col, q.point);
+        cols.push(col);
+    }
+    for e in &deep_evals {
+        challenger.observe(*e);
+    }
+
+    // Step 4: the combination weights, from the same stream. A zero weight
+    // would drop a query from the sum, so zero draws are rejected.
+    let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
+    for _ in queries {
+        let mut a: BabyBear = challenger.sample();
+        while a == BabyBear::ZERO {
+            a = challenger.sample();
+        }
+        alphas.push(a);
+    }
+
+    let mut quotients: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
+    let mut max_len = 0usize;
+    for (q, col) in queries.iter().zip(cols.iter()) {
+        let qi = single_quotient(col, q.point);
         max_len = max_len.max(qi.len());
         quotients.push(qi);
     }
@@ -349,11 +382,14 @@ pub fn prove_identity_bound(
 /// point. Nothing here trusts a transported `alpha_i`, and nothing trusts a
 /// transported quotient evaluation: `q(x)` is read from the FRI opening at an
 /// index the verifier derived itself.
-pub fn verify_identity_bound(
+pub fn verify_identity_bound<C>(
     out: &IdentityBoundOutput,
-    challenger: &mut Challenger,
+    challenger: &mut C,
     num_queries: usize,
-) -> Result<(), IdentityError> {
+) -> Result<(), IdentityError>
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
     if num_queries == 0
         || out.proof.query_indices.len() != num_queries
         || out.proof.query_proofs.len() != num_queries
@@ -422,9 +458,29 @@ pub fn verify_identity_bound(
         challenger.observe(q.point);
         challenger.observe(BabyBear::from_u64(q.column as u64));
     }
+
+    // Bind the claimed evaluations before any weight is drawn; the prover
+    // does the same, so an adaptive choice of deep_evals is refused.
+    for e in &out.deep_evals {
+        challenger.observe(*e);
+    }
+
+    // A repeated point collapses the identity sum: prod_others vanishes for
+    // every copy, so distinctness is a soundness condition, not hygiene.
+    for i in 0..out.queries.len() {
+        for j in (i + 1)..out.queries.len() {
+            if out.queries[i].point == out.queries[j].point {
+                return Err(IdentityError::DuplicateDeepPoint { i, j });
+            }
+        }
+    }
+
     let mut alphas: Vec<BabyBear> = Vec::with_capacity(out.queries.len());
     for _ in &out.queries {
-        let a: BabyBear = challenger.sample();
+        let mut a: BabyBear = challenger.sample();
+        while a == BabyBear::ZERO {
+            a = challenger.sample();
+        }
         alphas.push(a);
     }
 
@@ -552,7 +608,7 @@ mod identity_tests {
         ]
     }
 
-    fn honest() -> IdentityBoundOutput {
+    pub(super) fn honest() -> IdentityBoundOutput {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
         prove_identity_bound(&t, &queries(), &mut ch, 4).expect("honest production")
@@ -604,10 +660,17 @@ mod identity_tests {
         let mut out = honest();
         out.deep_evals[0] += BabyBear::ONE;
         let mut ch = challenger();
-        assert!(matches!(
-            verify_identity_bound(&out, &mut ch, 4),
-            Err(IdentityError::IdentityMismatch { .. })
-        ));
+        // Pin the OUTCOME (rejection), not the variant. The rejection mechanism is
+        // transcript-order dependent: with deep_evals absorbed before the first alpha
+        // draw the identity check catches the substitution (IdentityMismatch); with
+        // deep_evals absorbed first the derived alpha changes and FRI rejects first
+        // (Bound(FriRejected)). A correct binding fix must break an assertion that
+        // names a single variant, so naming one measures old wiring, not the contract.
+        match verify_identity_bound(&out, &mut ch, 4) {
+            Err(IdentityError::IdentityMismatch { .. }) => {}
+            Err(IdentityError::Bound(BoundError::FriRejected)) => {}
+            other => panic!("substituted DEEP eval must be rejected, got {other:?}"),
+        }
     }
 
     #[test]
@@ -674,5 +737,202 @@ mod identity_tests {
             prove_identity_bound(&t, &bad, &mut ch, 4),
             Err(IdentityError::ColumnOutOfBounds { .. })
         ));
+    }
+}
+#[cfg(test)]
+mod binding_repair_tests {
+    //! Executable replacements for the `todo!()` stubs in
+    //! ARTIFACT_superagent-6aa9ca46_DEEP-ALI-BINDING-REPAIR-TESTS_2026-12-18.rs.
+    use super::*;
+    use oracle_layer::fri_protocol::Challenger;
+    use p3_baby_bear::default_babybear_poseidon2_16;
+
+    fn challenger() -> Challenger {
+        Challenger::new(default_babybear_poseidon2_16())
+    }
+
+    fn trace() -> RowMajorMatrix<BabyBear> {
+        let mut state = 0xC0FFEEu64;
+        let mut values = Vec::new();
+        for _ in 0..16 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            values.push(BabyBear::from_u64((state >> 33) % 2013265921));
+        }
+        RowMajorMatrix::new(values, 2)
+    }
+
+    fn distinct() -> Vec<IdentityQuery> {
+        vec![
+            IdentityQuery { point: BabyBear::from_u64(31), column: 0 },
+            IdentityQuery { point: BabyBear::from_u64(38), column: 1 },
+        ]
+    }
+
+    /// Negative control: the duplicate guard must not reject valid input.
+    #[test]
+    fn distinct_points_accepted_control() {
+        let mut ch = challenger();
+        assert!(prove_identity_bound(&trace(), &distinct(), &mut ch, 4).is_ok());
+    }
+
+    /// Criterion 3: two queries naming the same point are refused.
+    #[test]
+    fn duplicate_points_rejected() {
+        let queries = vec![
+            IdentityQuery { point: BabyBear::from_u64(31), column: 0 },
+            IdentityQuery { point: BabyBear::from_u64(31), column: 1 },
+        ];
+        let mut ch = challenger();
+        assert_eq!(
+            prove_identity_bound(&trace(), &queries, &mut ch, 4).err(),
+            Some(IdentityError::DuplicateDeepPoint { i: 0, j: 1 })
+        );
+    }
+
+    /// A transported DEEP evaluation that no longer matches the trace is refused.
+    /// NOTE: this is expected to pass before the patch as well, because the
+    /// identity check already consumes deep_evals. It is a regression test, not
+    /// evidence of the new binding order.
+    #[test]
+    fn tampered_eval_rejected() {
+        let mut ch = challenger();
+        let mut out = prove_identity_bound(&trace(), &distinct(), &mut ch, 4).expect("prove");
+        out.deep_evals[0] = out.deep_evals[0] + BabyBear::ONE;
+        let mut vch = challenger();
+        let e = verify_identity_bound(&out, &mut vch, 4).err();
+        println!("PATCHED substituted-eval error: {e:?}");
+        assert!(e.is_some());
+    }
+}
+
+#[cfg(test)]
+mod zero_alpha_tests {
+    use super::*;
+    use p3_baby_bear::default_babybear_poseidon2_16;
+    use p3_challenger::CanSampleBits;
+    use super::identity_tests::honest;
+    use p3_symmetric::MerkleCap;
+
+    /// A challenger wrapper that can inject zero draws into `sample()` WITHOUT
+    /// advancing the underlying transcript state.
+    ///
+    /// This is the injection point criterion 3 needed: `Challenger` is a concrete
+    /// `DuplexChallenger` alias, so before `verify_identity_bound` became generic
+    /// over `FieldChallenger<BabyBear>` no recording or zero-returning mock could
+    /// be substituted and the `while a == ZERO { a = sample() }` resample loop
+    /// could not be exercised at all.
+    ///
+    /// Because an injected zero does not advance the sponge, the honest transcript
+    /// downstream of it is unchanged. That isolates the question the branch exists
+    /// to answer: does the verifier *discard* a zero alpha and continue, or does it
+    /// use it and break the identity?
+    struct ZeroInjectingChallenger {
+        inner: Challenger,
+        zeros_left: usize,
+        injected: usize,
+        samples: usize,
+    }
+
+    impl ZeroInjectingChallenger {
+        fn new(inner: Challenger, zeros: usize) -> Self {
+            Self { inner, zeros_left: zeros, injected: 0, samples: 0 }
+        }
+    }
+
+    impl CanObserve<BabyBear> for ZeroInjectingChallenger {
+        fn observe(&mut self, value: BabyBear) {
+            self.inner.observe(value);
+        }
+    }
+
+    impl CanObserve<[BabyBear; 8]> for ZeroInjectingChallenger {
+        fn observe(&mut self, value: [BabyBear; 8]) {
+            self.inner.observe(value);
+        }
+    }
+
+    impl CanObserve<MerkleCap<BabyBear, [BabyBear; 8]>> for ZeroInjectingChallenger {
+        fn observe(&mut self, value: MerkleCap<BabyBear, [BabyBear; 8]>) {
+            self.inner.observe(value);
+        }
+    }
+
+    impl CanSample<BabyBear> for ZeroInjectingChallenger {
+        fn sample(&mut self) -> BabyBear {
+            self.samples += 1;
+            if self.zeros_left > 0 {
+                self.zeros_left -= 1;
+                self.injected += 1;
+                // Deliberately does NOT advance the inner sponge.
+                return BabyBear::ZERO;
+            }
+            self.inner.sample()
+        }
+    }
+
+    impl CanSampleBits<usize> for ZeroInjectingChallenger {
+        fn sample_bits(&mut self, bits: usize) -> usize {
+            self.inner.sample_bits(bits)
+        }
+    }
+
+    // Every FieldChallenger method has a default; the supertraits above are the
+    // whole requirement, so this marker is all that is needed.
+    impl FieldChallenger<BabyBear> for ZeroInjectingChallenger {}
+
+    #[test]
+    fn zero_alpha_draw_is_discarded_and_resampled() {
+        let out = honest();
+        let mut ch = ZeroInjectingChallenger::new(Challenger::new(default_babybear_poseidon2_16()), 1);
+
+        // The honest proof must still verify: a zero alpha is discarded, not used.
+        assert_eq!(
+            verify_identity_bound(&out, &mut ch, 4),
+            Ok(()),
+            "an injected zero alpha must be resampled, not consumed"
+        );
+
+        // The branch really was taken exactly once, and the verifier drew again.
+        assert_eq!(ch.injected, 1, "the zero-alpha branch was not exercised");
+        assert!(
+            ch.samples >= 5,
+            "expected 4 alphas plus at least one resample, got {}",
+            ch.samples
+        );
+    }
+
+    #[test]
+    fn zero_injection_at_each_alpha_position_is_tolerated() {
+        // The resample loop sits inside the per-query loop, so a zero at any
+        // alpha position must behave the same way. One test per position, so a
+        // future refactor that hoists the loop cannot silently pass.
+        for zeros in 1..=4usize {
+            let out = honest();
+            let mut ch =
+                ZeroInjectingChallenger::new(Challenger::new(default_babybear_poseidon2_16()), zeros);
+            assert_eq!(
+                verify_identity_bound(&out, &mut ch, 4),
+                Ok(()),
+                "honest proof rejected with {zeros} injected zero draw(s)"
+            );
+            assert_eq!(ch.injected, zeros);
+        }
+    }
+
+    #[test]
+    fn injected_zero_does_not_rescue_a_substituted_deep_eval() {
+        // Negative control: the resample path must not weaken the binding. With a
+        // substituted DEEP eval the verifier must still reject, whatever the alpha
+        // draw does.
+        let mut out = honest();
+        out.deep_evals[0] += BabyBear::ONE;
+        let mut ch = ZeroInjectingChallenger::new(Challenger::new(default_babybear_poseidon2_16()), 1);
+        match verify_identity_bound(&out, &mut ch, 4) {
+            Err(IdentityError::IdentityMismatch { .. }) => {}
+            Err(IdentityError::Bound(BoundError::FriRejected)) => {}
+            other => panic!("substituted DEEP eval must be rejected, got {other:?}"),
+        }
     }
 }

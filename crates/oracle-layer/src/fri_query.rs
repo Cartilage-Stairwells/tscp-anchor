@@ -2,7 +2,7 @@ use crate::fri::{fold_domain, fri_fold_step};
 use crate::fri_protocol::{Challenger, FriCommitment};
 use crate::merkle::{verify_opening, Commitment, MerkleOpening, MerkleTree};
 use p3_baby_bear::BabyBear;
-use p3_challenger::{CanObserve, CanSample};
+use p3_challenger::{CanObserve, CanSample, FieldChallenger};
 #[allow(unused_imports)]
 use p3_field::{Field, PrimeCharacteristicRing, PrimeField32, PrimeField64};
 
@@ -185,12 +185,15 @@ pub fn fri_prove(
 /// `domain` is the original (pre-fold) evaluation domain -- needed to
 /// recover the `x` value at each query index for each round's fold
 /// check.
-pub fn fri_verify(
+pub fn fri_verify<C>(
     domain: &[BabyBear],
     proof: &FriProof,
-    challenger: &mut Challenger,
+    challenger: &mut C,
     num_queries: usize,
-) -> bool {
+) -> bool
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
     let initial_leaf_count = domain.len();
     if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
         return false;
@@ -692,5 +695,184 @@ mod tests {
         let mut verifier_challenger = fresh_challenger();
         assert!(!fri_verify(&domain, &proof, &mut verifier_challenger, num_queries),
             "substituting a different query index than the transcript-derived one must fail verification");
+    }
+}
+#[cfg(test)]
+mod transcript_binding_tests {
+    //! Pins the FRI transcript absorption ORDER, which is the property the
+    //! two-chain design question (Aria, 2026-12-17) turns on.
+    //!
+    //! Claim under test: in the single-chain implementation, `beta_r` depends on
+    //! `roots[0..=r]` and on nothing later. That is what makes a challenge
+    //! demonstrably bound to the layers committed before it. A design that
+    //! absorbs roots after sampling, or absorbs a later root early, would break
+    //! this property and is exactly what a two-chain schedule must not do.
+    use super::*;
+    use p3_baby_bear::default_babybear_poseidon2_16;
+    use p3_challenger::CanSampleBits;
+    use p3_symmetric::MerkleCap;
+
+    /// Records every `sample()` while delegating everything to a real challenger.
+    struct RecordingChallenger {
+        inner: Challenger,
+        samples: Vec<BabyBear>,
+    }
+
+    impl RecordingChallenger {
+        fn new() -> Self {
+            Self { inner: Challenger::new(default_babybear_poseidon2_16()), samples: Vec::new() }
+        }
+    }
+
+    impl CanObserve<BabyBear> for RecordingChallenger {
+        fn observe(&mut self, value: BabyBear) {
+            self.inner.observe(value);
+        }
+    }
+
+    impl CanObserve<[BabyBear; 8]> for RecordingChallenger {
+        fn observe(&mut self, value: [BabyBear; 8]) {
+            self.inner.observe(value);
+        }
+    }
+
+    impl CanObserve<MerkleCap<BabyBear, [BabyBear; 8]>> for RecordingChallenger {
+        fn observe(&mut self, value: MerkleCap<BabyBear, [BabyBear; 8]>) {
+            self.inner.observe(value);
+        }
+    }
+
+    impl CanSample<BabyBear> for RecordingChallenger {
+        fn sample(&mut self) -> BabyBear {
+            let v = self.inner.sample();
+            self.samples.push(v);
+            v
+        }
+    }
+
+    impl CanSampleBits<usize> for RecordingChallenger {
+        fn sample_bits(&mut self, bits: usize) -> usize {
+            self.inner.sample_bits(bits)
+        }
+    }
+
+    impl FieldChallenger<BabyBear> for RecordingChallenger {}
+
+    fn honest_proof(height: usize, num_queries: usize) -> (Vec<BabyBear>, Vec<BabyBear>, FriProof) {
+        // A small negation-closed domain, as the rest of this module's tests use.
+        let n = height;
+        let log_n = n.trailing_zeros() as usize;
+        let w = {
+            let g = BabyBear::from_u64(31);
+            g.exp_u64((BabyBear::ORDER_U64 - 1) / n as u64)
+        };
+        let mut domain: Vec<BabyBear> = (0..(n / 2) as u64).map(|i| w.exp_u64(i)).collect();
+        let negs: Vec<BabyBear> = domain.iter().map(|&x| BabyBear::ZERO - x).collect();
+        domain.extend(negs);
+        assert_eq!(domain.len(), n);
+        let _ = log_n;
+
+        let mut state = 0xC0FFEEu64;
+        let evals: Vec<BabyBear> = (0..n)
+            .map(|_| {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                BabyBear::from_u64((state >> 33) % 2013265921)
+            })
+            .collect();
+
+        let mut prover_ch = Challenger::new(default_babybear_poseidon2_16());
+        let proof = fri_prove(evals.clone(), domain.clone(), &mut prover_ch, num_queries);
+        (evals, domain, proof)
+    }
+
+    /// Returns a cap identical to `cap` but with the first coordinate of its first
+    /// digest incremented. `MerkleCap` has no `IndexMut`, so it is rebuilt.
+    fn bump_digest(cap: &MerkleCap<BabyBear, [BabyBear; 8]>) -> MerkleCap<BabyBear, [BabyBear; 8]> {
+        let mut digests: Vec<[BabyBear; 8]> = cap.as_ref().to_vec();
+        digests[0][0] += BabyBear::ONE;
+        MerkleCap::new(digests)
+    }
+
+    fn betas_under(domain: &[BabyBear], proof: &FriProof, num_queries: usize) -> Vec<BabyBear> {
+        let mut rec = RecordingChallenger::new();
+        let _ = fri_verify(domain, proof, &mut rec, num_queries);
+        let rounds = domain.len().trailing_zeros() as usize;
+        rec.samples[..rounds].to_vec()
+    }
+
+    #[test]
+    fn each_beta_depends_on_exactly_the_root_prefix() {
+        let (_, domain, proof) = honest_proof(8, 2);
+        let rounds = domain.len().trailing_zeros() as usize;
+        assert!(rounds >= 2, "need at least two fold rounds for a meaningful ordering test");
+
+        let baseline = betas_under(&domain, &proof, 2);
+
+        for k in 0..=rounds {
+            // FriProof is not Clone; the prover is deterministic, so a fresh proof
+            // from the same inputs is byte-identical. Asserted, not assumed.
+            let (_, domain_b, mut mutated) = honest_proof(8, 2);
+            assert_eq!(betas_under(&domain_b, &mutated, 2), baseline, "prover not deterministic");
+            mutated.commitment.roots[k] = bump_digest(&mutated.commitment.roots[k]);
+            let got = betas_under(&domain, &mutated, 2);
+
+            // Rounds strictly before k must be untouched: those betas were drawn
+            // before root k was ever absorbed.
+            for r in 0..k.min(rounds) {
+                assert_eq!(
+                    got[r], baseline[r],
+                    "beta_{r} changed when only roots[{k}] was mutated, so it is \
+                     absorbing a root that comes later in the schedule"
+                );
+            }
+            // Rounds at and after k must change: the mutated root is in their prefix.
+            for r in k..rounds {
+                assert_ne!(
+                    got[r], baseline[r],
+                    "beta_{r} did NOT change when roots[{k}] was mutated, so the \
+                     challenge is not bound to that commitment"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn query_indices_depend_on_the_whole_root_chain() {
+        let (_, domain, proof) = honest_proof(8, 2);
+        let rounds = domain.len().trailing_zeros() as usize;
+
+        let mut rec = RecordingChallenger::new();
+        let _ = fri_verify(&domain, &proof, &mut rec, 2);
+        let baseline = rec.samples.clone();
+        assert_eq!(baseline.len(), rounds + 2, "expected one sample per fold round plus per query");
+
+        let (_, domain_b, mut mutated) = honest_proof(8, 2);
+        assert_eq!(betas_under(&domain_b, &mutated, 2), betas_under(&domain, &proof, 2));
+        mutated.commitment.roots[rounds] = bump_digest(&mutated.commitment.roots[rounds]);
+        let mut rec2 = RecordingChallenger::new();
+        let _ = fri_verify(&domain_b, &mutated, &mut rec2, 2);
+
+        let tail_start = rounds;
+        assert_ne!(
+            &rec2.samples[tail_start..],
+            &baseline[tail_start..],
+            "query-index draws must depend on the final root"
+        );
+    }
+
+    #[test]
+    fn beta_count_matches_fold_rounds_for_every_height() {
+        for height in [4usize, 8, 16, 32] {
+            let (_, domain, proof) = honest_proof(height, 1);
+            let rounds = height.trailing_zeros() as usize;
+            let mut rec = RecordingChallenger::new();
+            let ok = fri_verify(&domain, &proof, &mut rec, 1);
+            assert!(ok, "honest proof of height {height} must verify");
+            assert_eq!(
+                rec.samples.len(),
+                rounds + 1,
+                "height {height}: expected {rounds} betas plus 1 query draw"
+            );
+        }
     }
 }
