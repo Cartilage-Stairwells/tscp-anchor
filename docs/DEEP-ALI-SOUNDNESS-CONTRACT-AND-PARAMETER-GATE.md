@@ -30,45 +30,32 @@ The protocol analysis must state whether the Fiat–Shamir model is the random-o
 
 ## 3. Algebraic statement to be enforced
 
-Let the trace height be (H), width be (W), and let each column have a unique interpolant (t_c(X)) over the original trace domain, with
+Let the trace height be H, width be W, and let each column have a unique interpolant t_c(X) over the original trace domain, with
 
-[
-deg t_c le H-1.
-]
+    degree(t_c) ≤ H − 1.
 
-For DEEP point (z_j), define
+For DEEP point z_j, define
 
-[
-q_j(X)=rac{t_{c_j}(X)-y_j}{X-z_j}.
-]
+    q_j(X) = (t_(c_j)(X) − y_j) / (X − z_j).
 
-If and only if (y_j=t_{c_j}(z_j)), the numerator vanishes at (z_j), so (q_j) is a polynomial with
+If and only if y_j = t_(c_j)(z_j), the numerator vanishes at z_j, so q_j is a polynomial with
 
-[
-deg q_j le H-2.
-]
+    degree(q_j) ≤ H − 2.
 
-For transcript-derived coefficients (alpha_j), define
+For transcript-derived coefficients alpha_j, define
 
-[
-Q(X)=sum_{j=1}^{m}alpha_jq_j(X),
-qquad deg Qle H-2.
-]
+    Q(X) = sum_(j=1)^m alpha_j q_j(X),
+    degree(Q) ≤ H − 2.
 
-The verifier's target degree bounds are protocol parameters derived from (H), not prover-declared lengths. A claimed quotient length, commitment dimension, or root count is never authoritative.
+The verifier's target degree bounds are protocol parameters derived from H, not prover-declared lengths. A claimed quotient length, commitment dimension, or root count is never authoritative.
 
-The identity checked at a queried evaluation point (x) is
+The identity checked at a queried evaluation point x is
 
-[
-Q(x)prod_{k=1}^{m}(x-z_k)
-=
-sum_{j=1}^{m}alpha_j
-igl(t_{c_j}(x)-y_jigr)
-prod_{k
-e j}(x-z_k).
-]
+    Q(x) · product_(k=1)^m (x − z_k)
+      = sum_(j=1)^m alpha_j · (t_(c_j)(x) − y_j)
+          · product_(k≠j) (x − z_k).
 
-The proof must explain why the selected (y_j) values are forced to be the evaluations of the committed trace polynomials, rather than merely values absorbed into the transcript. It must analyze both false (y_j) values and cancellation in the (alpha)-weighted identity. The degree proof for every trace column and the degree proof for (Q) are separate obligations.
+The proof must explain why the selected y_j values are forced to be the evaluations of the committed trace polynomials, rather than merely values absorbed into the transcript. It must analyze both false y_j values and cancellation in the alpha-weighted identity. The degree proof for every trace column and the degree proof for Q are separate obligations.
 
 Required sampling conditions, subject to the final field model:
 - (z_j) are pairwise distinct;
@@ -87,16 +74,18 @@ The specification must choose and justify one of the following models (or define
 
 ### F0 — Base-field protocol
 
-- Trace coefficients, DEEP points, DEEP values, quotient evaluations, and FRI folding challenges all live in the base field (mathbb F_p).
-- The exact modulus (p), generator convention, two-adicity, and supported domain sizes are protocol constants.
+- Trace coefficients, DEEP points, DEEP values, quotient evaluations, and FRI folding challenges all live in the base field F_p.
+- The exact modulus p, generator convention, two-adicity, and supported domain sizes are protocol constants.
 - The analysis must account for the finite challenge space and for rejection sampling outside the LDE domain.
 - The fact that BabyBear is approximately 31 bits is a field-size fact, **not** a proof that total protocol security is capped at exactly 31 bits, nor a proof that a chosen query count reaches a target. The complete theorem determines the error.
 
 ### Fk — Extension-field challenge/evaluation protocol
 
-- Specify the exact extension (mathbb F_{p^k}), irreducible polynomial/basis, canonical encoding, and all operations used.
-- State separately which objects remain in (mathbb F_p) and which are in (mathbb F_{p^k}): DEEP points, (y_j), (alpha_j), quotient evaluations, FRI fold challenges, and terminal values.
-- If (z_j) is outside the base field, then (t_c(z_j)), (q_j(x)), and generally (Q(x)) are extension-field elements even when (x) is in the base-field LDE domain. The commitment/MMCS, Merkle leaf encoding, wire format, and verifier arithmetic must support those extension elements. A base-field-only commitment cannot be assumed to commit them without a separately proved encoding construction.
+- Specify the exact extension F_(p^k), irreducible polynomial/basis, canonical encoding, and all operations used.
+- State separately which objects remain in F_p and which are in F_(p^k): DEEP points, y_j, alpha_j, quotient evaluations, FRI fold challenges, and terminal values.
+- If z_j is outside the base field, then t_c(z_j), q_j(x), and generally Q(x) are extension-field elements even when x is in the base-field LDE domain. The commitment/MMCS, Merkle leaf encoding, wire format, and verifier arithmetic must support those extension elements. A base-field-only commitment cannot be assumed to commit them without a separately proved encoding construction.
+- State whether FRI folding challenges are also extension-field challenges and prove that the fold/domain equations remain valid under the chosen mixed-field model.
+- Include the cost and security effects of extension arithmetic and hashing.
 - State whether FRI folding challenges are also extension-field challenges and prove that the fold/domain equations remain valid under the chosen mixed-field model.
 - Include the cost and security effects of extension arithmetic and hashing.
 
@@ -104,21 +93,19 @@ The specification must choose and justify one of the following models (or define
 
 ## 5. Evaluation domain and coset decision
 
-The specification must define the original trace domain (T_H), the FRI evaluation domain (D_N), the generator, ordering, and fold map. The following are distinct designs:
+The specification must define the original trace domain T_H, the FRI evaluation domain D_N, the generator, ordering, and fold map. The following are distinct designs:
 
 ### D0 — Unshifted subgroup
 
 Candidate geometry:
 
-[
-T_H=langleomega_N^2angle,qquad
-D_N=langleomega_Nangle,qquad N=bH.
-]
+    T_H = ⟨ω_N²⟩,
+    D_N = ⟨ω_N⟩,    N = bH.
 
-For (b=2), the original trace subgroup is embedded at even LDE indices. This permits the row mapping (jmapsto 2j), provided the actual FFT output order is tested.
+For b = 2, the original trace subgroup is embedded at even LDE indices. This permits the row mapping (jmapsto 2j), provided the actual FFT output order is tested.
 
 Consequences:
-- The DEEP points must be sampled outside the entire (D_N), not merely outside (T_H).
+- The DEEP points must be sampled outside the entire D_N, not merely outside T_H.
 - The trace rows and expanded LDE evaluations share the subgroup geometry.
 - The evaluation domain is not disjoint from the original trace subgroup.
 
@@ -126,12 +113,9 @@ Consequences:
 
 Candidate geometry:
 
-[
-D_N=gammalangleomega_Nangle.
-]
+    D_N = γ · ⟨ω_N⟩.
 
-For a coset disjoint from (T_H), the specification must require and verify the exact condition on (gamma) (for the subgroup embedding above, (gamma
-otinlangleomega_Nangle) is sufficient to make the coset disjoint from that subgroup). It must also define how (gamma) is selected, bound into the transcript, and checked.
+For a coset disjoint from T_H, the specification must require and verify the exact condition on γ. For the subgroup embedding above, γ ∉ ⟨ω_N⟩ is sufficient to make the coset disjoint from that subgroup. It must also define how γ is selected, bound into the transcript, and checked.
 
 Consequences:
 - The simple even-index embedding of original trace rows is lost.
@@ -143,21 +127,19 @@ Consequences:
 
 ## 6. Blowup, degree bounds, and terminal layer
 
-The current candidate is (b=2), (N=2H), with (r=log_2 H) binary folds and a two-element terminal domain.
+The current candidate is b = 2, N = 2H, with r = log₂H binary folds and a two-element terminal domain.
 
-For the unshifted candidate, (H) must fit the supported domain capacity for (N=2H). BabyBear two-adicity 27 therefore implies (Hle 2^{26}) for this particular 2x construction. This is a capacity constraint, not a security estimate.
+For the unshifted candidate, H must fit the supported domain capacity for N = 2H. BabyBear two-adicity 27 therefore implies H ≤ 2²⁶ for this particular 2x construction. This is a capacity constraint, not a security estimate.
 
-For a polynomial degree bound (d), each binary fold must satisfy the stated degree recurrence (including the exact convention for odd degree and the fold challenge). Under the candidate recurrence
+For a polynomial degree bound d, each binary fold must satisfy the stated degree recurrence (including the exact convention for odd degree and the fold challenge). Under the candidate recurrence
 
-[
-d_{k+1}lelfloor d_k/2floor,
-]
+    d_(k+1) ≤ floor(d_k / 2),
 
-after (r=log_2H) folds:
-- trace bound (dle H-1) yields residual degree at most zero;
-- quotient bound (dle H-2) yields residual degree at most zero.
+after r = log₂H folds:
+- trace bound d ≤ H − 1 yields residual degree at most zero;
+- quotient bound d ≤ H − 2 yields residual degree at most zero.
 
-The terminal proof must authenticate both leaves of each final two-leaf tree, require indices exactly 0 and 1, and require equality of the two values for every trace column and for (Q). Each query's final folded opening must authenticate at index (imod 2) and equal the corresponding terminal value.
+The terminal proof must authenticate both leaves of each final two-leaf tree, require indices exactly 0 and 1, and require equality of the two values for every trace column and for Q. Each query's final folded opening must authenticate at index i mod 2 and equal the corresponding terminal value.
 
 This argument is only valid if the fold implementation, evaluation-domain map, and terminal representation implement the stated recurrence exactly. A one-value terminal layer cannot enforce this two-point equality condition.
 
@@ -172,7 +154,7 @@ The parameter profile must specify:
 - number of folds and terminal polynomial degree/size;
 - number of independent query indices and whether sampling is with or without replacement;
 - whether trace columns are tested separately, by a vector-valued theorem, or by a randomized linear combination;
-- the number of columns (W) and how its effect is included;
+- the number of columns W and how its effect is included;
 - DEEP composition and point-sampling error;
 - commitment/Merkle binding error;
 - Fiat–Shamir/PRF or random-oracle assumptions;
@@ -181,27 +163,25 @@ The parameter profile must specify:
 
 For the conservative per-column path, either:
 1. cite and prove applicability of a vector-valued FRI theorem for the exact matrix-fold protocol; or
-2. derive a per-column error bound and apply a valid union bound over (W) columns.
+2. derive a per-column error bound and apply a valid union bound over W columns.
 
 The fact that all columns share query indices and fold challenges creates correlation; do not multiply per-column success probabilities as if independent. A union bound does not require independence, but each per-column bound must still apply under the shared transcript.
 
-A generic expression such as ((1-delta)^q) may be used only after defining a per-query rejection probability (delta), proving the relevant conditional independence or applying the appropriate adaptive-query theorem, and accounting for the proximity gap. It must not be used as a substitute for the actual FRI theorem.
+A generic expression such as (1 − δ)^q may be used only after defining a per-query rejection probability δ, proving the relevant conditional independence or applying the appropriate adaptive-query theorem, and accounting for the proximity gap. It must not be used as a substitute for the actual FRI theorem.
 
 The final parameter choice must solve the instantiated inequality
 
-[
-epsilon_{mathrm{total}}
-le
-epsilon_{mathrm{trace	ext{-}FRI}}
-+epsilon_{mathrm{quotient	ext{-}FRI}}
-+epsilon_{mathrm{DEEP}}
-+epsilon_{mathrm{commit}}
-+epsilon_{mathrm{FS}}
-+epsilon_{mathrm{grind}}
-+epsilon_{mathrm{other}},
-]
+    ε_total ≤ ε_trace-FRI
+             + ε_quotient-FRI
+             + ε_DEEP
+             + ε_commit
+             + ε_FS
+             + ε_grind
+             + ε_other,
 
-or a tighter proven composition theorem. Every term must be defined, bounded, and justified. Terms may be combined only where the theorem explicitly permits it. The target (lambda)-bit security requirement must be stated, and the selected parameters must establish (epsilon_{mathrm{total}}le 2^{-lambda}).
+or a tighter proven composition theorem. Every term must be defined, bounded, and justified. Terms may be combined only where the theorem explicitly permits it. The target lambda-bit security requirement must be stated, and the selected parameters must establish ε_total ≤ 2^(−lambda).
+
+**No numerical query count is approved** until this calculation is complete. In particular, neither “a few dozen queries” nor “200–300 queries” is a defensible protocol parameter absent the theorem and its inputs.
 
 **No numerical query count is approved** until this calculation is complete. In particular, neither “a few dozen queries” nor “200–300 queries” is a defensible protocol parameter absent the theorem and its inputs.
 
@@ -220,14 +200,14 @@ The final transcript must use canonical encoding and explicit domain-separation 
 9. every supplied (y_j), before sampling any (alpha_j);
 10. all (alpha_j), with the specified nonzero distribution;
 11. quotient-FRI initial root;
-12. both current roots before each shared fold challenge (eta_k);
+12. both current roots before each shared fold challenge beta_k;
 13. both next roots before the next fold challenge;
 14. both final roots before pair-index sampling;
 15. all other public inputs needed to prevent cross-statement replay.
 
 If DEEP points are Fiat–Shamir challenges, the verifier derives them after the authoritative trace root and rejects proof-supplied substitutes. If they are externally fixed statement inputs, the verifier receives the expected statement through a trusted API boundary and compares every transported point/selector against it. A proof cannot define its own statement.
 
-The transcript must state whether trace and quotient chains share each (eta_k) and query schedule. If they do, both current roots must be absorbed before (eta_k), and both next roots before (eta_{k+1}). The query schedule is sampled only after all roots that it is intended to query have been bound.
+The transcript must state whether trace and quotient chains share each beta_k and query schedule. If they do, both current roots must be absorbed before beta_k, and both next roots before beta_(k+1). The query schedule is sampled only after all roots that it is intended to query have been bound.
 
 ## 9. Commitment and data-availability contract
 
@@ -254,7 +234,7 @@ The verifier must reject:
 - any per-query round count inconsistent with the exact fold schedule;
 - query count different from the configured count;
 - out-of-range, duplicate, biased, or incorrectly encoded indices where the protocol forbids them;
-- incorrect pair positions (i) and (i+N/2) at the first layer;
+- incorrect pair positions i and i + N/2 at the first layer;
 - incorrect folded positions at every subsequent layer;
 - terminal opening indices other than 0 and 1;
 - terminal values that are unequal when the residual degree bound is zero;
@@ -287,7 +267,7 @@ The test plan must include, at minimum:
 
 - arbitrary vectors that are fold-consistent but outside the claimed degree bound;
 - valid degree-((H-1)) trace columns and degree-((H-2)) quotients;
-- degree exactly (H) trace columns and degree exactly (H-1) quotients;
+- degree exactly H trace columns and degree exactly (H-1) quotients;
 - altered (y_j), repeated (z_j), (z_j) on the full LDE domain, and zero (alpha_j);
 - adversarial alpha-cancellation fixtures;
 - altered trace root, quotient root, terminal roots, terminal values, and terminal indices;
@@ -310,13 +290,13 @@ Tests support the argument; they do not replace it.
 | DEEP point field | Base vs extension unresolved | OPEN |
 | FRI fold challenge field | Base vs extension unresolved | OPEN |
 | Evaluation domain | Unshifted subgroup candidate | OPEN |
-| Coset offset (gamma) | No value or derivation selected | OPEN |
+| Coset offset gamma | No value or derivation selected | OPEN |
 | Blowup (b) | 2x candidate only | OPEN |
 | Trace degree | (H-1) | Algebraic target; verify semantic binding |
 | Quotient degree | (H-2) | Algebraic target conditional on correct (y_j) |
 | Terminal size | 2 candidate | OPEN pending fold theorem and domain |
 | Query count | No value selected | OPEN |
-| Target security (lambda) | Not supplied/frozen | OPEN |
+| Target security lambda | Not supplied/frozen | OPEN |
 | Grinding | No work factor selected | OPEN |
 | Column strategy | Per-column baseline candidate | OPEN pending theorem and width cost |
 | Transcript/challenger | Unified schedule described, not frozen | OPEN |
@@ -333,7 +313,7 @@ The protocol is not ready for production implementation until all of the followi
 - [ ] Exact DEEP point and coefficient distributions, including rejection sampling.
 - [ ] Exact transcript order, domain-separation labels, and public statement binding.
 - [ ] Exact query count and grinding profile derived from an applicable theorem.
-- [ ] Complete total soundness calculation meeting the stated (lambda)-bit target.
+- [ ] Complete total soundness calculation meeting the stated lambda-bit target.
 - [ ] Complete commitment/trace consistency argument.
 - [ ] Versioned proof/wire schema and legacy compatibility plan.
 - [ ] Adversarial test matrix and independent review of the proof argument.
