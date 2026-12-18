@@ -997,9 +997,13 @@ mod bound_tests {
             Ok(())
         );
         // A different query budget is a different protocol run: rejects.
-        assert_eq!(
+        assert!(matches!(
             deep_ali_fri_verify_bound(&out, &mut challenger(), 5),
-            Err(BoundError::FriRejected)
-        );
+            Err(BoundError::QueryCountMismatch {
+                required: 5,
+                indices: 4,
+                proofs: 4
+            })
+        ));
     }
 }
