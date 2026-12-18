@@ -37,15 +37,34 @@ pub fn fri_query_round(
 /// is p_even(x^2) + beta * p_odd(x^2), computed from the two openings
 /// at x and -x, AND that all three openings are valid against their
 /// respective claimed roots.
-pub fn verify_fri_query_round(
-    root_current: &Commitment,
-    root_next: &Commitment,
-    current_leaf_count: usize,
-    next_leaf_count: usize,
-    x: BabyBear,
-    beta: BabyBear,
-    query: &FriQueryRound,
-) -> bool {
+/// Verifier-owned context for one FRI fold-round opening check.
+#[derive(Clone, Copy)]
+pub struct FriQueryRoundContext<'a> {
+    pub roots: (&'a Commitment, &'a Commitment),
+    pub leaf_counts: (usize, usize),
+    /// Expected leaf positions for x, -x, and the folded value, in that order.
+    pub expected_indices: [usize; 3],
+    pub x: BabyBear,
+    pub beta: BabyBear,
+}
+
+/// Verifies one round's fold consistency and binds all authenticated leaves
+/// to the positions selected by the verifier's transcript.
+pub fn verify_fri_query_round(context: &FriQueryRoundContext<'_>, query: &FriQueryRound) -> bool {
+    let (root_current, root_next) = context.roots;
+    let (current_leaf_count, next_leaf_count) = context.leaf_counts;
+    let [expected_x_index, expected_neg_x_index, expected_folded_index] = context.expected_indices;
+
+    // Merkle authentication alone proves that an opening belongs to a
+    // committed leaf; it does not prove that the leaf is the transcript-
+    // selected x, -x, or folded position. Bind all three positions first.
+    if query.opening_x.leaf_index != expected_x_index
+        || query.opening_neg_x.leaf_index != expected_neg_x_index
+        || query.opening_folded.leaf_index != expected_folded_index
+    {
+        return false;
+    }
+
     if !verify_opening(root_current, current_leaf_count, &query.opening_x) {
         return false;
     }
@@ -61,8 +80,8 @@ pub fn verify_fri_query_round(
     let p_neg_x = query.opening_neg_x.leaf_value;
 
     let even_part = (p_x + p_neg_x) * two_inv;
-    let odd_part = (p_x - p_neg_x) * two_inv * x.inverse();
-    let expected_folded = even_part + beta * odd_part;
+    let odd_part = (p_x - p_neg_x) * two_inv * context.x.inverse();
+    let expected_folded = even_part + context.beta * odd_part;
 
     query.opening_folded.leaf_value == expected_folded
 }
@@ -172,8 +191,16 @@ pub fn fri_verify(
     challenger: &mut Challenger,
     num_queries: usize,
 ) -> bool {
-    let expected_rounds = proof.commitment.roots.len().saturating_sub(1);
-    if expected_rounds == 0 {
+    let initial_leaf_count = domain.len();
+    if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
+        return false;
+    }
+
+    let expected_rounds = initial_leaf_count.trailing_zeros() as usize;
+    if proof.commitment.roots.len() != expected_rounds + 1
+        || proof.query_indices.len() != num_queries
+        || proof.query_proofs.len() != num_queries
+    {
         return false;
     }
 
@@ -188,17 +215,12 @@ pub fn fri_verify(
     }
 
     // Re-derive query indices the same way.
-    let initial_leaf_count = domain.len();
-    let mut domains = Vec::with_capacity(expected_rounds);
+    let mut domains = Vec::with_capacity(expected_rounds + 1);
     let mut current_domain = domain.to_vec();
     domains.push(current_domain.clone());
     for _ in 0..expected_rounds {
         current_domain = fold_domain(&current_domain);
         domains.push(current_domain.clone());
-    }
-
-    if proof.query_indices.len() != num_queries || proof.query_proofs.len() != num_queries {
-        return false;
     }
 
     for q in 0..num_queries {
@@ -219,19 +241,28 @@ pub fn fri_verify(
             let current_leaf_count = domains[r].len();
             let next_leaf_count = domains[r + 1].len();
             let half = domains[r].len() / 2;
-            let x = domains[r][index % half];
+            if half == 0 {
+                return false;
+            }
+            let expected_x_index = index % half;
+            let expected_neg_x_index = expected_x_index + half;
+            let expected_folded_index = expected_x_index;
+            let x = domains[r][expected_x_index];
             let beta = betas[r];
             let query = &proof.query_proofs[q][r];
 
-            if !verify_fri_query_round(
-                root_current,
-                root_next,
-                current_leaf_count,
-                next_leaf_count,
+            let context = FriQueryRoundContext {
+                roots: (root_current, root_next),
+                leaf_counts: (current_leaf_count, next_leaf_count),
+                expected_indices: [
+                    expected_x_index,
+                    expected_neg_x_index,
+                    expected_folded_index,
+                ],
                 x,
                 beta,
-                query,
-            ) {
+            };
+            if !verify_fri_query_round(&context, query) {
                 return false;
             }
         }
@@ -277,6 +308,25 @@ mod tests {
         d
     }
 
+    fn verify_one_round(
+        root_current: &Commitment,
+        root_next: &Commitment,
+        x: F,
+        beta: F,
+        query: &FriQueryRound,
+    ) -> bool {
+        verify_fri_query_round(
+            &FriQueryRoundContext {
+                roots: (root_current, root_next),
+                leaf_counts: (8, 4),
+                expected_indices: [0, 4, 0],
+                x,
+                beta,
+            },
+            query,
+        )
+    }
+
     fn setup_one_round() -> (MerkleTree, MerkleTree, Vec<BabyBear>, BabyBear) {
         let w = omega8();
         let domain = negation_closed_domain(w, 8);
@@ -303,6 +353,28 @@ mod tests {
     }
 
     #[test]
+    fn zero_query_count_is_rejected() {
+        let domain = negation_closed_domain(omega8(), 8);
+        let evals = vec![F::ZERO; 8];
+        let mut prover_challenger = fresh_challenger();
+        let proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 0);
+        let mut verifier_challenger = fresh_challenger();
+        assert!(!fri_verify(&domain, &proof, &mut verifier_challenger, 0));
+    }
+
+    #[test]
+    fn verifier_requires_exact_query_count_below_exact_and_above() {
+        let domain = negation_closed_domain(omega8(), 8);
+        let evals = vec![F::ZERO; 8];
+        let mut prover_challenger = fresh_challenger();
+        let proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 4);
+
+        assert!(!fri_verify(&domain, &proof, &mut fresh_challenger(), 3));
+        assert!(fri_verify(&domain, &proof, &mut fresh_challenger(), 4));
+        assert!(!fri_verify(&domain, &proof, &mut fresh_challenger(), 5));
+    }
+
+    #[test]
     fn honest_query_verifies_for_every_index() {
         let (current_tree, next_tree, domain, beta) = setup_one_round();
         let root_current = current_tree.root();
@@ -311,7 +383,16 @@ mod tests {
         for (idx, &x) in domain.iter().enumerate().take(4) {
             let query = fri_query_round(&current_tree, &next_tree, idx);
             assert!(
-                verify_fri_query_round(&root_current, &root_next, 8, 4, x, beta, &query),
+                verify_fri_query_round(
+                    &FriQueryRoundContext {
+                        roots: (&root_current, &root_next),
+                        leaf_counts: (8, 4),
+                        expected_indices: [idx % 4, idx % 4 + 4, idx % 4],
+                        x,
+                        beta,
+                    },
+                    &query
+                ),
                 "honest query at index {idx} must verify"
             );
         }
@@ -326,8 +407,46 @@ mod tests {
         let mut query = fri_query_round(&current_tree, &next_tree, 0);
         query.opening_folded.leaf_value = F::from_u64(999999);
         let x = domain[0];
-        assert!(!verify_fri_query_round(&root_current, &root_next, 8, 4, x, beta, &query),
+        assert!(!verify_one_round(&root_current, &root_next, x, beta, &query),
             "a tampered folded value must fail verification even if its Merkle path is internally consistent with a different root");
+    }
+
+    #[test]
+    fn valid_merkle_openings_at_wrong_leaf_positions_are_rejected() {
+        let (current_tree, next_tree, domain, beta) = setup_one_round();
+        let root_current = current_tree.root();
+        let root_next = next_tree.root();
+        let x = domain[0];
+
+        let mut wrong_x = fri_query_round(&current_tree, &next_tree, 0);
+        wrong_x.opening_x = current_tree.open(1);
+        assert!(!verify_one_round(
+            &root_current,
+            &root_next,
+            x,
+            beta,
+            &wrong_x
+        ));
+
+        let mut wrong_neg_x = fri_query_round(&current_tree, &next_tree, 0);
+        wrong_neg_x.opening_neg_x = current_tree.open(5);
+        assert!(!verify_one_round(
+            &root_current,
+            &root_next,
+            x,
+            beta,
+            &wrong_neg_x
+        ));
+
+        let mut wrong_folded = fri_query_round(&current_tree, &next_tree, 0);
+        wrong_folded.opening_folded = next_tree.open(1);
+        assert!(!verify_one_round(
+            &root_current,
+            &root_next,
+            x,
+            beta,
+            &wrong_folded
+        ));
     }
 
     #[test]
@@ -340,7 +459,7 @@ mod tests {
         let x = domain[0];
         let wrong_beta = beta + F::ONE;
         assert!(
-            !verify_fri_query_round(&root_current, &root_next, 8, 4, x, wrong_beta, &query),
+            !verify_one_round(&root_current, &root_next, x, wrong_beta, &query),
             "verifying with the wrong beta must fail, since the fold relation no longer holds"
         );
     }
@@ -355,7 +474,7 @@ mod tests {
         query.opening_neg_x = current_tree.open(2); // wrong pairing
         let x = domain[0];
         assert!(
-            !verify_fri_query_round(&root_current, &root_next, 8, 4, x, beta, &query),
+            !verify_one_round(&root_current, &root_next, x, beta, &query),
             "mismatched x/-x pairing must fail the fold relation check"
         );
     }
@@ -369,7 +488,7 @@ mod tests {
         let query = fri_query_round(&current_tree, &next_tree, 0);
         let x = F::from_u64(1);
         assert!(
-            !verify_fri_query_round(&bogus_root_current, &root_next, 8, 4, x, beta, &query),
+            !verify_one_round(&bogus_root_current, &root_next, x, beta, &query),
             "verification must fail immediately if the current root doesn't match"
         );
     }
@@ -476,6 +595,54 @@ mod tests {
             !fri_verify(&domain, &proof, &mut verifier_challenger, num_queries),
             "a tampered query opening must cause verification to fail"
         );
+    }
+
+    #[test]
+    fn full_protocol_tampered_final_value_fails_verification() {
+        let domain = negation_closed_domain(omega8(), 8);
+        let coeffs = vec![
+            F::from_u64(7),
+            F::from_u64(2),
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+        ];
+        let evals: Vec<F> = domain
+            .iter()
+            .map(|&x| Radix2Interpolator::evaluate_coeffs(&coeffs, x))
+            .collect();
+        let mut prover_challenger = fresh_challenger();
+        let mut proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 4);
+        proof.commitment.final_value += F::ONE;
+
+        assert!(!fri_verify(&domain, &proof, &mut fresh_challenger(), 4));
+    }
+
+    #[test]
+    fn full_protocol_missing_authentication_path_fails_verification() {
+        let domain = negation_closed_domain(omega8(), 8);
+        let coeffs = vec![
+            F::from_u64(7),
+            F::from_u64(2),
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+            F::ZERO,
+        ];
+        let evals: Vec<F> = domain
+            .iter()
+            .map(|&x| Radix2Interpolator::evaluate_coeffs(&coeffs, x))
+            .collect();
+        let mut prover_challenger = fresh_challenger();
+        let mut proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 4);
+        proof.query_proofs[0][0].opening_x.proof.clear();
+
+        assert!(!fri_verify(&domain, &proof, &mut fresh_challenger(), 4));
     }
 
     #[test]

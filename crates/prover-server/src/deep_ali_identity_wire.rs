@@ -9,6 +9,7 @@
 //! trace opening per sampled index.
 
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroUsize;
 
 use crate::deep_ali_identity::{
     IdentityBoundOutput, IdentityQuery, TraceCommitment, TraceRowOpening,
@@ -114,8 +115,17 @@ impl WireIdentityProof {
         })
     }
 
-    pub fn decode(&self) -> Result<(IdentityBoundOutput, usize), WireError> {
-        let (base, num_queries) = self.base.decode()?;
+    pub fn decode(
+        &self,
+        required_queries: NonZeroUsize,
+    ) -> Result<(IdentityBoundOutput, usize), WireError> {
+        let (base, num_queries) = self.base.decode(required_queries)?;
+        if self.openings.len() != required_queries.get() {
+            return Err(WireError::QueryCountMismatch {
+                declared: required_queries.get(),
+                transported: self.openings.len(),
+            });
+        }
 
         let order = BabyBear::ORDER_U64 as u32;
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
@@ -135,11 +145,13 @@ impl WireIdentityProof {
         }
         let trace_commitment: TraceCommitment = roots.into();
 
-        if self.columns.len() != base.deep_points.len() || self.deep_evals.len() != self.columns.len()
+        if self.columns.len() != base.deep_points.len()
+            || self.deep_evals.len() != self.columns.len()
         {
-            return Err(WireError::QueryCountMismatch {
-                declared: self.columns.len(),
-                transported: self.deep_evals.len(),
+            return Err(WireError::DeepQueryArrayMismatch {
+                points: base.deep_points.len(),
+                columns: self.columns.len(),
+                evaluations: self.deep_evals.len(),
             });
         }
         let mut queries = Vec::with_capacity(self.columns.len());
@@ -248,8 +260,14 @@ mod identity_wire_tests {
         }
         let trace = RowMajorMatrix::new(values, 2);
         let queries = vec![
-            IdentityQuery { point: BabyBear::from_u64(31), column: 0 },
-            IdentityQuery { point: BabyBear::from_u64(38), column: 1 },
+            IdentityQuery {
+                point: BabyBear::from_u64(31),
+                column: 0,
+            },
+            IdentityQuery {
+                point: BabyBear::from_u64(38),
+                column: 1,
+            },
         ];
         let mut ch = challenger();
         prove_identity_bound(&trace, &queries, &mut ch, 4).expect("produce")
@@ -261,10 +279,13 @@ mod identity_wire_tests {
         let wire = WireIdentityProof::encode(&out).expect("encode");
         let json = serde_json::to_string(&wire).expect("json");
         let back: WireIdentityProof = serde_json::from_str(&json).expect("from json");
-        let (decoded, num_queries) = back.decode().expect("decode");
+        let (decoded, num_queries) = back.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
         assert_eq!(num_queries, 4);
         let mut ch = challenger();
-        assert_eq!(verify_identity_bound(&decoded, &mut ch, num_queries), Ok(()));
+        assert_eq!(
+            verify_identity_bound(&decoded, &mut ch, num_queries),
+            Ok(())
+        );
     }
 
     #[test]
@@ -272,9 +293,70 @@ mod identity_wire_tests {
         let out = honest();
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.deep_evals[0] = (wire.deep_evals[0] + 1) % 2013265921;
-        let (decoded, num_queries) = wire.decode().expect("decode");
+        let (decoded, num_queries) = wire.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
         let mut ch = challenger();
         assert!(verify_identity_bound(&decoded, &mut ch, num_queries).is_err());
+    }
+
+    #[test]
+    fn deep_query_columns_must_match_the_point_array() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.columns.pop();
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::DeepQueryArrayMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn deep_evaluations_must_match_the_point_array() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.deep_evals.pop();
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::DeepQueryArrayMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn deep_points_must_match_the_column_array() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.base.deep_points.pop();
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::DeepQueryArrayMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn trace_opening_count_must_match_verifier_owned_fri_count() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.openings.pop();
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::QueryCountMismatch {
+                declared: 4,
+                transported: 3
+            })
+        ));
+    }
+
+    #[test]
+    fn identity_wire_rejects_a_reduced_proof_query_count() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.base.num_queries = 3;
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::VerifierQueryCountMismatch {
+                required: 4,
+                declared: 3
+            })
+        ));
     }
 
     #[test]
@@ -282,7 +364,10 @@ mod identity_wire_tests {
         let out = honest();
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.deep_evals[0] = 2013265921; // exactly the modulus: not a residue
-        assert!(matches!(wire.decode(), Err(WireError::NonCanonical { .. })));
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::NonCanonical { .. })
+        ));
     }
 
     #[test]

@@ -49,8 +49,8 @@ use oracle_layer::fft::Radix2Interpolator;
 use oracle_layer::fri_protocol::Challenger;
 use oracle_layer::fri_query::{fri_prove, fri_verify, FriProof};
 use p3_baby_bear::BabyBear;
-use p3_field::{PrimeCharacteristicRing, PrimeField64};
 use p3_challenger::CanObserve;
+use p3_field::{PrimeCharacteristicRing, PrimeField64};
 
 /// Errors of the DEEP-ALI → FRI pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -525,6 +525,14 @@ pub enum BoundError {
     DomainNotCanonical { index: usize },
     /// The quotient was empty: nothing to commit.
     QuotientAbsent,
+    /// The verifier-owned FRI query count is zero.
+    ZeroQueries,
+    /// The FRI query arrays do not both have the verifier-owned count.
+    QueryCountMismatch {
+        required: usize,
+        indices: usize,
+        proofs: usize,
+    },
     /// FRI rejected the proof.
     FriRejected,
 }
@@ -546,6 +554,11 @@ impl core::fmt::Display for BoundError {
                 write!(f, "domain element {index} is not the canonical two-adic value")
             }
             BoundError::QuotientAbsent => write!(f, "quotient absent: nothing to commit"),
+            BoundError::ZeroQueries => write!(f, "verifier FRI query count must be positive"),
+            BoundError::QueryCountMismatch { required, indices, proofs } => write!(
+                f,
+                "verifier requires {required} FRI queries, proof carries {indices} indices and {proofs} query proofs"
+            ),
             BoundError::FriRejected => write!(f, "FRI rejected the bound DEEP-ALI quotient proof"),
         }
     }
@@ -621,16 +634,16 @@ impl core::fmt::Debug for DeepAliFriBoundOutput {
 }
 
 pub(crate) fn check_trace_height(height: usize) -> Result<(), BoundError> {
-    if height < 2
-        || !height.is_power_of_two()
-        || height.trailing_zeros() > MAX_TWO_ADICITY
-    {
+    if height < 2 || !height.is_power_of_two() || height.trailing_zeros() > MAX_TWO_ADICITY {
         return Err(BoundError::TraceHeight(height));
     }
     Ok(())
 }
 
-pub(crate) fn check_points_out_of_domain(points: &[BabyBear], trace_height: usize) -> Result<(), BoundError> {
+pub(crate) fn check_points_out_of_domain(
+    points: &[BabyBear],
+    trace_height: usize,
+) -> Result<(), BoundError> {
     for (index, &z) in points.iter().enumerate() {
         if trace_domain_contains(z, trace_height) {
             return Err(BoundError::PointInTraceDomain { index });
@@ -699,6 +712,16 @@ pub fn deep_ali_fri_verify_bound(
     fri_challenger: &mut Challenger,
     num_queries: usize,
 ) -> Result<(), BoundError> {
+    if num_queries == 0 {
+        return Err(BoundError::ZeroQueries);
+    }
+    if out.proof.query_indices.len() != num_queries || out.proof.query_proofs.len() != num_queries {
+        return Err(BoundError::QueryCountMismatch {
+            required: num_queries,
+            indices: out.proof.query_indices.len(),
+            proofs: out.proof.query_proofs.len(),
+        });
+    }
     check_trace_height(out.trace_height)?;
 
     let expected_size = out.quotient_len.next_power_of_two().max(2);
@@ -787,7 +810,10 @@ mod bound_tests {
         let h = 8usize;
         let omega_2h = primitive_root(2 * h);
         let z = omega_2h.exp_u64(1);
-        assert!(trace_domain_contains(z, 2 * h), "the element is in the 2h-domain");
+        assert!(
+            trace_domain_contains(z, 2 * h),
+            "the element is in the 2h-domain"
+        );
         assert!(!trace_domain_contains(z, h), "and outside the h-domain");
     }
 
@@ -811,8 +837,14 @@ mod bound_tests {
         );
         let mut ch = challenger();
         assert_eq!(
-            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 1usize << 28, &mut ch, 4)
-                .expect_err("2^28 exceeds the field's two-adicity"),
+            deep_ali_fri_prove_bound(
+                &quotient(),
+                &[point(OUT_OF_DOMAIN)],
+                1usize << 28,
+                &mut ch,
+                4
+            )
+            .expect_err("2^28 exceeds the field's two-adicity"),
             BoundError::TraceHeight(1usize << 28)
         );
     }
@@ -837,10 +869,50 @@ mod bound_tests {
     // ── Verifier-side obligations, each failing for its own reason ───────
 
     #[test]
+    fn verifier_rejects_zero_queries_before_transcript_work() {
+        let mut prover_ch = challenger();
+        let out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
+        assert_eq!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 0),
+            Err(BoundError::ZeroQueries)
+        );
+    }
+
+    #[test]
+    fn verifier_requires_exact_query_index_and_proof_cardinality() {
+        let mut prover_ch = challenger();
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
+
+        assert!(matches!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 3),
+            Err(BoundError::QueryCountMismatch { required: 3, .. })
+        ));
+        assert!(matches!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 5),
+            Err(BoundError::QueryCountMismatch { required: 5, .. })
+        ));
+        assert_eq!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 4),
+            Ok(())
+        );
+
+        out.proof.query_indices.pop();
+        assert!(matches!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 4),
+            Err(BoundError::QueryCountMismatch { indices: 3, .. })
+        ));
+    }
+
+    #[test]
     fn verifier_enforces_the_membership_obligation_itself() {
         let mut prover_ch = challenger();
-        let mut out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         // Swap the point for an in-domain one. The prover never produced a
         // proof for this point set, but the obligation must fire first and on
         // its own grounds: the verifier does not take the prover's word.
@@ -855,8 +927,9 @@ mod bound_tests {
     #[test]
     fn verifier_rejects_a_non_canonical_domain() {
         let mut prover_ch = challenger();
-        let mut out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         out.domain[1] += BabyBear::ONE;
         let mut verifier_ch = challenger();
         assert_eq!(
@@ -868,8 +941,9 @@ mod bound_tests {
     #[test]
     fn verifier_rejects_a_domain_size_that_disagrees_with_the_quotient_length() {
         let mut prover_ch = challenger();
-        let mut out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         out.domain_size *= 2;
         let mut verifier_ch = challenger();
         assert!(matches!(
@@ -881,8 +955,9 @@ mod bound_tests {
     #[test]
     fn verifier_rejects_a_tampered_proof() {
         let mut prover_ch = challenger();
-        let mut out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         out.proof.query_proofs[0][0].opening_x.leaf_value += BabyBear::ONE;
         let mut verifier_ch = challenger();
         assert_eq!(
@@ -896,8 +971,9 @@ mod bound_tests {
     #[test]
     fn substituting_another_admissible_point_breaks_verification() {
         let mut prover_ch = challenger();
-        let mut out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let mut out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         // A different point, also legitimately outside the trace domain. If the
         // points were only *checked* and not *bound*, this would still verify.
         out.deep_points[0] = point(OUT_OF_DOMAIN + 7);
@@ -912,14 +988,22 @@ mod bound_tests {
     #[test]
     fn the_same_points_verify_against_a_fresh_challenger_only() {
         let mut prover_ch = challenger();
-        let out = deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
-            .expect("valid proof");
+        let out =
+            deep_ali_fri_prove_bound(&quotient(), &[point(OUT_OF_DOMAIN)], 8, &mut prover_ch, 4)
+                .expect("valid proof");
         // Same challenger type, same seed, same points, same order: accepts.
-        assert_eq!(deep_ali_fri_verify_bound(&out, &mut challenger(), 4), Ok(()));
-        // A different query budget is a different protocol run: rejects.
         assert_eq!(
-            deep_ali_fri_verify_bound(&out, &mut challenger(), 5),
-            Err(BoundError::FriRejected)
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 4),
+            Ok(())
         );
+        // A different query budget is a different protocol run: rejects.
+        assert!(matches!(
+            deep_ali_fri_verify_bound(&out, &mut challenger(), 5),
+            Err(BoundError::QueryCountMismatch {
+                required: 5,
+                indices: 4,
+                proofs: 4
+            })
+        ));
     }
 }
