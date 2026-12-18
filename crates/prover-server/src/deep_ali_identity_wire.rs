@@ -9,6 +9,7 @@
 //! trace opening per sampled index.
 
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroUsize;
 
 use crate::deep_ali_identity::{
     IdentityBoundOutput, IdentityQuery, TraceCommitment, TraceRowOpening,
