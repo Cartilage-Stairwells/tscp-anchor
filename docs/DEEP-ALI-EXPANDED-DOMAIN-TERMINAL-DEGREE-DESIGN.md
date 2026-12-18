@@ -164,9 +164,9 @@ The verifier should sample a pair index i in [0,N/2), not treat a single arbitra
 Each sampled pair requires:
 - trace LDE row opening at i;
 - trace LDE row opening at i+N/2;
-- trace-combination FRI openings at i and i+N/2;
-- quotient FRI openings at i and i+N/2;
-- the per-round folded openings derived from pair index i.
+- one joint FRI-layer batch opening at i, returning T and Q values;
+- one joint FRI-layer batch opening at i+N/2, returning T and Q values;
+- the per-round joint folded-layer batch opening derived from pair index i.
 
 The FRI query proof format must state pair-index semantics explicitly. Existing query_indices currently range over N and are reduced modulo each round's half-size. That legacy representation should not be reused ambiguously in the expanded protocol. The proof decoder must enforce exactly the verifier-owned number of pair queries.
 
@@ -174,20 +174,20 @@ At later fold rounds, the pair index is reduced modulo the current half-domain s
 
 ## 8. Two-leaf terminal proof format
 
-For each FRI instance, the proof must carry:
-- the root for every committed layer, including the final two-leaf layer;
-- two terminal Merkle openings, for leaf indices 0 and 1;
-- the per-query fold openings for exactly r rounds.
+The joint FRI bundle commits two one-column matrices (T and Q) at each layer under one MMCS root. The proof must carry:
+- exactly one root for each committed layer, including the final two-leaf layer;
+- two terminal MMCS batch openings, for leaf indices 0 and 1; each opening returns both T and Q values;
+- the per-query joint fold openings for exactly r rounds; each x, -x, and folded opening returns both oracle values.
 
 Verifier checks:
 1. The root count is exactly r+1 for N initial leaves and a two-leaf terminal layer.
-2. The two terminal openings each verify against the final root with leaf_count=2.
-3. Their leaf indices are exactly 0 and 1.
-4. Their leaf values are equal, enforcing residual degree zero.
-5. For each query pair i, the final folded opening verifies at index i mod 2 and its value equals the corresponding authenticated terminal value.
-6. Every earlier round's x, -x, and folded openings are bound to the exact transcript-derived positions and roots.
+2. Both terminal batch openings verify against the final root with verifier-known dimensions for the two one-column, two-row matrices.
+3. Their global leaf indices are exactly 0 and 1.
+4. The T terminal values are equal across the two leaves, and the Q terminal values are equal across the two leaves, enforcing residual degree zero for both bounds.
+5. For each query pair i, the final folded batch opening verifies at index i mod 2 and both values equal the corresponding authenticated terminal values.
+6. Every earlier round's x, -x, and folded batch openings are bound to the exact transcript-derived positions and roots; both T and Q fold equations must hold.
 
-The existing single final_value field is insufficient and must not be treated as the terminal degree proof. The existing MMCS wrapper exposes the primitives needed to authenticate both leaves; no hand-rolled Merkle root computation should be introduced.
+The existing single final_value field is insufficient and must not be treated as the terminal degree proof. The p3-commit 0.6.1 MMCS interface supports committing multiple matrices together and batch-opening them at a global index. The new FRI module must use verifier-known matrix order and dimensions; no hand-rolled Merkle root computation should be introduced.
 
 ## 9. Transcript schedule requirements
 
@@ -221,7 +221,7 @@ At minimum, the final transcript contract must bind, in a canonical encoding:
 - all terminal roots before pair-index sampling;
 - verifier-owned pair-query count and any grinding/PoW parameters.
 
-For two parallel FRI instances, both current-layer roots must be absorbed before sampling the shared beta for that fold. Both next-layer roots must be absorbed before sampling the next beta. Pair indices are sampled only after all commitment roots and terminal roots are bound.
+T and Q are two matrices in one joint FRI layer commitment, so there is one current-layer root to absorb before each shared beta and one next-layer root to absorb before the next beta. Pair indices are sampled only after all layer roots and the terminal root are bound.
 
 The exact challenge order, rejection sampler, canonical encoding, and domain-separation labels must be frozen in a protocol specification and tested with prover/verifier transcript replay. No challenge may be sampled from an unbound or prover-selectable parameter.
 
@@ -260,7 +260,7 @@ This inventory is based on source/code-search results for the listed paths; it i
 ### Trace LDE and degree
 - Honest columns of degree H-1 pass.
 - A column of degree H or higher fails the degree test.
-- For batched columns, mutate one column after commitment and demonstrate rejection or quantify the residual cancellation probability under the formal batching lemma.
+- For batched columns, mutate one column after commitment and demonstrate rejection or quantify the residual cancellation probability under the formal batching lemma. Verify the joint FRI MMCS opening order and dimensions for T and Q at every layer.
 - Mutate a trace-LDE row opening, index, or value; reject.
 - Mutate rho coefficients or their transcript order; reject.
 - If an original H-row commitment is retained, mutate one side of the original/LDE consistency relation; reject.
@@ -272,7 +272,7 @@ This inventory is based on source/code-search results for the listed paths; it i
 - Check the identity at both members of every sampled pair.
 
 ### FRI terminal and query
-- Both terminal leaves authenticate and are equal for valid in-bound polynomials.
+- Both terminal leaves authenticate; the T values are equal across leaves and the Q values are equal across leaves for valid in-bound polynomials.
 - Unequal terminal values reject even if all supplied query paths are individually valid.
 - Wrong terminal index, wrong leaf count, wrong terminal root, or altered terminal value rejects.
 - Alter the last folded opening to the other terminal leaf or to a mismatching value; reject.
