@@ -19,9 +19,7 @@
 //! domain; the verifier's own `DomainNotCanonical` check then becomes
 //! unreachable over the wire, which is the correct direction for it to fail.
 
-use crate::deep_ali_fri::{
-    canonical_two_adic_domain, BoundError, DeepAliFriBoundOutput,
-};
+use crate::deep_ali_fri::{canonical_two_adic_domain, BoundError, DeepAliFriBoundOutput};
 use oracle_layer::fri_query::{FriProof, FriQueryRound};
 use oracle_layer::merkle::MerkleOpening;
 use p3_baby_bear::BabyBear;
@@ -41,7 +39,11 @@ pub const PROOF_NODE_ELEMS: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WireError {
     /// A residue was not canonical (`>= p`). Rejected, never reduced.
-    NonCanonical { field: &'static str, index: usize, value: u32 },
+    NonCanonical {
+        field: &'static str,
+        index: usize,
+        value: u32,
+    },
     /// `domain_size` is not a power of two in `2 ..= 2^27`.
     BadDomainSize(u64),
     /// A length did not fit the platform's `usize`.
@@ -56,7 +58,11 @@ pub enum WireError {
     /// the commitment roots.
     RoundCountMismatch { round: usize, openings: usize },
     /// DEEP point metadata arrays do not have one common cardinality.
-    DeepQueryArrayMismatch { points: usize, columns: usize, evaluations: usize },
+    DeepQueryArrayMismatch {
+        points: usize,
+        columns: usize,
+        evaluations: usize,
+    },
     /// A commitment cap had a length that is not a positive power of two.
     /// Rejected here because `MerkleCap::new` would otherwise assert.
     BadCapShape { round: usize, digests: usize },
@@ -109,14 +115,22 @@ fn to_canonical(value: BabyBear, field: &'static str, index: usize) -> Result<u3
     // reachable branch, kept so the encoder cannot silently emit a residue that
     // the decoder would then reject.
     if v >= (BabyBear::ORDER_U64 as u32) {
-        return Err(WireError::NonCanonical { field, index, value: v });
+        return Err(WireError::NonCanonical {
+            field,
+            index,
+            value: v,
+        });
     }
     Ok(v)
 }
 
 fn from_canonical(value: u32, field: &'static str, index: usize) -> Result<BabyBear, WireError> {
     if (value as u64) >= BabyBear::ORDER_U64 {
-        return Err(WireError::NonCanonical { field, index, value });
+        return Err(WireError::NonCanonical {
+            field,
+            index,
+            value,
+        });
     }
     Ok(BabyBear::from_u32(value))
 }
@@ -197,7 +211,11 @@ impl WireBoundProof {
             for (j, digest) in cap.roots().iter().enumerate() {
                 let mut cells = [0u32; DIGEST_ELEMS];
                 for (k, cell) in cells.iter_mut().enumerate() {
-                    *cell = to_canonical(digest[k], "roots", (i * DIGEST_ELEMS + j) * DIGEST_ELEMS + k)?;
+                    *cell = to_canonical(
+                        digest[k],
+                        "roots",
+                        (i * DIGEST_ELEMS + j) * DIGEST_ELEMS + k,
+                    )?;
                 }
                 digests.push(cells);
             }
@@ -247,8 +265,8 @@ impl WireBoundProof {
         required_queries: NonZeroUsize,
     ) -> Result<(DeepAliFriBoundOutput, usize), WireError> {
         let domain_size = len_to_usize(self.domain_size, "domain_size")?;
-        let domain =
-            canonical_two_adic_domain(domain_size).ok_or(WireError::BadDomainSize(self.domain_size))?;
+        let domain = canonical_two_adic_domain(domain_size)
+            .ok_or(WireError::BadDomainSize(self.domain_size))?;
 
         if self.proof.roots.is_empty() {
             return Err(WireError::EmptyProof);
@@ -261,13 +279,20 @@ impl WireBoundProof {
             // must never be able to trip an assertion in the server, so the
             // shape is validated here and reported as a wire error.
             if cap.is_empty() || !cap.len().is_power_of_two() {
-                return Err(WireError::BadCapShape { round: i, digests: cap.len() });
+                return Err(WireError::BadCapShape {
+                    round: i,
+                    digests: cap.len(),
+                });
             }
             let mut digests = Vec::with_capacity(cap.len());
             for (j, digest) in cap.iter().enumerate() {
                 let mut cells = [BabyBear::ZERO; DIGEST_ELEMS];
                 for (k, cell) in cells.iter_mut().enumerate() {
-                    *cell = from_canonical(digest[k], "roots", (i * DIGEST_ELEMS + j) * DIGEST_ELEMS + k)?;
+                    *cell = from_canonical(
+                        digest[k],
+                        "roots",
+                        (i * DIGEST_ELEMS + j) * DIGEST_ELEMS + k,
+                    )?;
                 }
                 digests.push(cells);
             }
@@ -284,7 +309,10 @@ impl WireBoundProof {
             return Err(WireError::VerifierQueryCountMismatch { required, declared });
         }
         if transported != required {
-            return Err(WireError::QueryCountMismatch { declared: required, transported });
+            return Err(WireError::QueryCountMismatch {
+                declared: required,
+                transported,
+            });
         }
         let transported_indices = self.proof.query_indices.len();
         if transported_indices != required {
@@ -297,7 +325,10 @@ impl WireBoundProof {
         let mut query_proofs = Vec::with_capacity(transported);
         for (q, round) in self.proof.query_proofs.iter().enumerate() {
             if round.len() != expected_rounds {
-                return Err(WireError::RoundCountMismatch { round: q, openings: round.len() });
+                return Err(WireError::RoundCountMismatch {
+                    round: q,
+                    openings: round.len(),
+                });
             }
             let mut rounds = Vec::with_capacity(round.len());
             for r in round {
@@ -313,7 +344,9 @@ impl WireBoundProof {
         let mut query_indices = Vec::with_capacity(self.proof.query_indices.len());
         for (i, &q) in self.proof.query_indices.iter().enumerate() {
             query_indices.push(len_to_usize(q, "query_indices").map_err(|_| {
-                WireError::LengthOverflow { field: "query_indices" }
+                WireError::LengthOverflow {
+                    field: "query_indices",
+                }
             })?);
             let _ = i;
         }
@@ -393,11 +426,15 @@ impl VerifyVerdict {
     /// malformed payload and a rejected proof are different facts and the
     /// caller should be able to tell them apart.
     pub fn from_wire(e: WireError) -> Self {
-        VerifyVerdict::Wire { error: e.to_string() }
+        VerifyVerdict::Wire {
+            error: e.to_string(),
+        }
     }
 
     pub fn from_bound(e: BoundError) -> Self {
-        VerifyVerdict::Rejected { error: e.to_string() }
+        VerifyVerdict::Rejected {
+            error: e.to_string(),
+        }
     }
 
     /// The fully bound path rejects in two layers too: a transport-level
@@ -406,7 +443,9 @@ impl VerifyVerdict {
     pub fn from_identity(e: crate::deep_ali_identity::IdentityError) -> Self {
         use crate::deep_ali_identity::IdentityError;
         match e {
-            IdentityError::Bound(_) => VerifyVerdict::Rejected { error: e.to_string() },
+            IdentityError::Bound(_) => VerifyVerdict::Rejected {
+                error: e.to_string(),
+            },
             IdentityError::DomainTraceMismatch { .. }
             | IdentityError::TraceWidth(_)
             | IdentityError::QueryAbsent
@@ -414,8 +453,12 @@ impl VerifyVerdict {
             | IdentityError::ColumnOutOfBounds { .. }
             | IdentityError::DeepEvalCount { .. }
             | IdentityError::OpeningCount { .. }
-            | IdentityError::OpeningShape { .. } => VerifyVerdict::Wire { error: e.to_string() },
-            _ => VerifyVerdict::Rejected { error: e.to_string() },
+            | IdentityError::OpeningShape { .. } => VerifyVerdict::Wire {
+                error: e.to_string(),
+            },
+            _ => VerifyVerdict::Rejected {
+                error: e.to_string(),
+            },
         }
     }
 }
@@ -425,8 +468,8 @@ mod wire_tests {
     use super::*;
     use crate::deep_ali_fri::{deep_ali_fri_prove_bound, deep_ali_fri_verify_bound};
     use oracle_layer::fri_protocol::Challenger;
-    use p3_field::{PrimeCharacteristicRing, PrimeField64};
     use p3_baby_bear::default_babybear_poseidon2_16;
+    use p3_field::{PrimeCharacteristicRing, PrimeField64};
 
     const OUT_OF_DOMAIN: u64 = 31;
 
@@ -462,7 +505,9 @@ mod wire_tests {
         let out = honest();
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.proof.query_proofs[0][0].x.leaf_value += 1;
-        let (decoded, num_queries) = wire.decode(NonZeroUsize::new(4).unwrap()).expect("still well formed");
+        let (decoded, num_queries) = wire
+            .decode(NonZeroUsize::new(4).unwrap())
+            .expect("still well formed");
         assert_eq!(
             deep_ali_fri_verify_bound(&decoded, &mut challenger(), num_queries),
             Err(BoundError::FriRejected)
@@ -476,7 +521,11 @@ mod wire_tests {
         wire.deep_points[0] = BabyBear::ORDER_U64 as u32; // exactly p
         assert!(matches!(
             wire.decode(NonZeroUsize::new(4).unwrap()),
-            Err(WireError::NonCanonical { field: "deep_points", index: 0, .. })
+            Err(WireError::NonCanonical {
+                field: "deep_points",
+                index: 0,
+                ..
+            })
         ));
     }
 
@@ -487,7 +536,9 @@ mod wire_tests {
         let out = honest();
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.deep_points[0] = 1; // 1 is in every subgroup
-        let (decoded, num_queries) = wire.decode(NonZeroUsize::new(4).unwrap()).expect("well formed");
+        let (decoded, num_queries) = wire
+            .decode(NonZeroUsize::new(4).unwrap())
+            .expect("well formed");
         assert_eq!(
             deep_ali_fri_verify_bound(&decoded, &mut challenger(), num_queries),
             Err(BoundError::PointInTraceDomain { index: 0 })
@@ -499,7 +550,10 @@ mod wire_tests {
         let out = honest();
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.domain_size = 6;
-        assert!(matches!(wire.decode(NonZeroUsize::new(4).unwrap()), Err(WireError::BadDomainSize(6))));
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::BadDomainSize(6))
+        ));
     }
 
     #[test]
@@ -509,7 +563,10 @@ mod wire_tests {
         wire.num_queries = 0;
         wire.proof.query_proofs.clear();
         wire.proof.query_indices.clear();
-        assert!(matches!(wire.decode(NonZeroUsize::new(4).unwrap()), Err(WireError::ZeroQueries)));
+        assert!(matches!(
+            wire.decode(NonZeroUsize::new(4).unwrap()),
+            Err(WireError::ZeroQueries)
+        ));
     }
 
     #[test]
@@ -519,7 +576,10 @@ mod wire_tests {
         wire.proof.query_proofs.pop();
         assert!(matches!(
             wire.decode(NonZeroUsize::new(4).unwrap()),
-            Err(WireError::QueryCountMismatch { declared: 4, transported: 3 })
+            Err(WireError::QueryCountMismatch {
+                declared: 4,
+                transported: 3
+            })
         ));
     }
 
@@ -541,14 +601,20 @@ mod wire_tests {
         lower.num_queries = 3;
         assert!(matches!(
             lower.decode(NonZeroUsize::new(4).unwrap()),
-            Err(WireError::VerifierQueryCountMismatch { required: 4, declared: 3 })
+            Err(WireError::VerifierQueryCountMismatch {
+                required: 4,
+                declared: 3
+            })
         ));
 
         let mut higher = WireBoundProof::encode(&out).expect("encode");
         higher.num_queries = 5;
         assert!(matches!(
             higher.decode(NonZeroUsize::new(4).unwrap()),
-            Err(WireError::VerifierQueryCountMismatch { required: 4, declared: 5 })
+            Err(WireError::VerifierQueryCountMismatch {
+                required: 4,
+                declared: 5
+            })
         ));
     }
 
