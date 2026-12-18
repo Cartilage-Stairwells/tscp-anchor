@@ -77,20 +77,50 @@ jobs:
         run: python3 scripts/check_plonky3_advisories.py
 
   audit:
-    name: Supply Chain (cargo audit)
+    name: Supply Chain (cargo audit; findings reported separately)
     runs-on: ubuntu-latest
+    outputs:
+      status: ${{ steps.audit.outputs.status }}
+      exit_code: ${{ steps.audit.outputs.exit_code }}
     steps:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@cargo-audit
-      - name: Run cargo audit
-        continue-on-error: true
-        run: cargo audit
+      - name: Run cargo audit (capture result without misreporting it as a pass)
+        id: audit
+        shell: bash
+        run: |
+          set +e
+          cargo audit 2>&1 | tee cargo-audit.txt
+          audit_exit=${PIPESTATUS[0]}
+          if [ "$audit_exit" -eq 0 ]; then
+            audit_status="CLEAN"
+          else
+            audit_status="FINDINGS_OR_ERROR"
+          fi
+          echo "status=$audit_status" >> "$GITHUB_OUTPUT"
+          echo "exit_code=$audit_exit" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Upload cargo audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-audit-report
+          path: cargo-audit.txt
       - name: Audit summary
         if: always()
+        env:
+          AUDIT_STATUS: ${{ steps.audit.outputs.status }}
+          AUDIT_EXIT_CODE: ${{ steps.audit.outputs.exit_code }}
         run: |
-          echo "cargo audit completed — known exceptions are tracked in SUPPLY_CHAIN_EXCEPTIONS.md"
-          echo "Enforcement is handled by the Supply Chain Governance workflow"
-          echo "TSCP AUDIT: PASS (non-blocking, exceptions tracked)"
+          if [ "$AUDIT_STATUS" = "CLEAN" ]; then
+            echo "TSCP CARGO AUDIT: CLEAN (exit $AUDIT_EXIT_CODE)"
+          elif [ "$AUDIT_STATUS" = "FINDINGS_OR_ERROR" ]; then
+            echo "::warning::TSCP CARGO AUDIT: FINDINGS_OR_ERROR (exit $AUDIT_EXIT_CODE)"
+            echo "This is not a clean security result. Review cargo-audit-report."
+          else
+            echo "::error::TSCP CARGO AUDIT: UNKNOWN — audit did not produce a status."
+            exit 1
+          fi
 
   verify:
     name: Verification Seal
@@ -98,17 +128,34 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Evaluate all gates
+      - name: Evaluate build gates and report security status separately
+        env:
+          FMT_RESULT: ${{ needs.fmt.result }}
+          CLIPPY_RESULT: ${{ needs.clippy.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          AUDIT_JOB_RESULT: ${{ needs.audit.result }}
+          AUDIT_STATUS: ${{ needs.audit.outputs.status }}
+          AUDIT_EXIT_CODE: ${{ needs.audit.outputs.exit_code }}
         run: |
-          echo "fmt: ${{ needs.fmt.result }}"
-          echo "clippy: ${{ needs.clippy.result }}"
-          echo "test: ${{ needs.test.result }}"
-          echo "audit: ${{ needs.audit.result }}"
-          if [ "${{ needs.fmt.result }}" = "success" ] && \
-             [ "${{ needs.clippy.result }}" = "success" ] && \
-             [ "${{ needs.test.result }}" = "success" ]; then
-            echo "TSCP VERIFICATION PREDICATE: PASS"
-            echo "Note: cargo audit is non-blocking (continue-on-error)"
+          echo "fmt: $FMT_RESULT"
+          echo "clippy: $CLIPPY_RESULT"
+          echo "test: $TEST_RESULT"
+          echo "audit job: $AUDIT_JOB_RESULT"
+          echo "cargo audit status: ${AUDIT_STATUS:-UNKNOWN} (exit ${AUDIT_EXIT_CODE:-unavailable})"
+
+          if [ "$AUDIT_JOB_RESULT" != "success" ] || [ "$AUDIT_STATUS" = "UNKNOWN" ] || [ -z "$AUDIT_STATUS" ]; then
+            echo "::error::SECURITY AUDIT STATUS: UNKNOWN — audit execution or reporting failed."
+          elif [ "$AUDIT_STATUS" = "FINDINGS_OR_ERROR" ]; then
+            echo "::warning::SECURITY AUDIT STATUS: FINDINGS_OR_ERROR — see cargo-audit-report artifact."
+          else
+            echo "SECURITY AUDIT STATUS: CLEAN"
+          fi
+
+          if [ "$FMT_RESULT" = "success" ] && [ "$CLIPPY_RESULT" = "success" ] && [ "$TEST_RESULT" = "success" ]; then
+            echo "TSCP VERIFICATION PREDICATE: PASS (format, lint, and test gates only)"
+            if [ "$AUDIT_STATUS" != "CLEAN" ] || [ "$AUDIT_JOB_RESULT" != "success" ]; then
+              echo "SECURITY CLEARANCE: NOT ESTABLISHED"
+            fi
           else
             echo "TSCP VERIFICATION PREDICATE: FAIL"
             exit 1
