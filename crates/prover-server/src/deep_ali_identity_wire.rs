@@ -383,7 +383,7 @@ mod wire_mutation_tests {
     //! mutant must either be refused at the wire layer or rejected by the
     //! verifier. None may panic, and none may be accepted.
     use super::*;
-    use crate::deep_ali_identity::{prove_identity_bound, verify_identity_bound, IdentityQuery};
+    use crate::deep_ali_identity::{prove_identity_bound, verify_identity_bound};
     use core::num::NonZeroUsize;
     use p3_baby_bear::default_babybear_poseidon2_16;
     use p3_field::PrimeCharacteristicRing;
@@ -403,12 +403,13 @@ mod wire_mutation_tests {
         let mut r = Lcg(0x0DA1);
         let vals: Vec<BabyBear> = (0..16).map(|_| BabyBear::from_u64(r.next() % 997)).collect();
         let trace = RowMajorMatrix::new(vals, 2);
-        let queries = vec![
-            IdentityQuery { point: BabyBear::from_u64(31), column: 0 },
-            IdentityQuery { point: BabyBear::from_u64(62), column: 1 },
-        ];
+        // The points are no longer prover-supplied: the prover names columns and
+        // the challenger stream derives each point out of domain. The seed must
+        // therefore be built the way an honest prover builds it, or the fuzz
+        // would be mutating a payload the current wire cannot produce.
+        let columns = vec![0usize, 1usize];
         let mut ch = Challenger::new(default_babybear_poseidon2_16());
-        let out = prove_identity_bound(&trace, &queries, &mut ch, 4).expect("honest proof");
+        let out = prove_identity_bound(&trace, &columns, &mut ch, 4).expect("honest proof");
         WireIdentityProof::encode(&out).expect("encode")
     }
 
