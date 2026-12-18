@@ -194,7 +194,10 @@ pub fn fri_verify(
     }
 
     let expected_rounds = initial_leaf_count.trailing_zeros() as usize;
-    if proof.commitment.roots.len() != expected_rounds + 1 {
+    if proof.commitment.roots.len() != expected_rounds + 1
+        || proof.query_indices.len() != num_queries
+        || proof.query_proofs.len() != num_queries
+    {
         return false;
     }
 
@@ -215,10 +218,6 @@ pub fn fri_verify(
     for _ in 0..expected_rounds {
         current_domain = fold_domain(&current_domain);
         domains.push(current_domain.clone());
-    }
-
-    if proof.query_indices.len() != num_queries || proof.query_proofs.len() != num_queries {
-        return false;
     }
 
     for q in 0..num_queries {
@@ -339,6 +338,18 @@ mod tests {
         let proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 0);
         let mut verifier_challenger = fresh_challenger();
         assert!(!fri_verify(&domain, &proof, &mut verifier_challenger, 0));
+    }
+
+    #[test]
+    fn verifier_requires_exact_query_count_below_exact_and_above() {
+        let domain = negation_closed_domain(omega8(), 8);
+        let evals = vec![F::ZERO; 8];
+        let mut prover_challenger = fresh_challenger();
+        let proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 4);
+
+        assert!(!fri_verify(&domain, &proof, &mut fresh_challenger(), 3));
+        assert!(fri_verify(&domain, &proof, &mut fresh_challenger(), 4));
+        assert!(!fri_verify(&domain, &proof, &mut fresh_challenger(), 5));
     }
 
     #[test]
