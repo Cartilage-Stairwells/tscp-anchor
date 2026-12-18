@@ -1359,4 +1359,50 @@ mod degree_bound_audit {
             );
         }
     }
+
+    /// ACCEPTANCE TESTS FOR THE C-DEG REPAIR (blocked until terminal-degree
+    /// enforcement lands). These are the inverse of the defect pin above: once
+    /// the verifier establishes the claimed bound, every one of these must
+    /// reject, and the positive control must still verify.
+    ///
+    /// Ignored rather than failing so the suite stays green while C-DEG is
+    /// open. Run them on demand with:
+    ///   cargo test -p prover-server --release -- --ignored
+    #[test]
+    #[ignore = "blocked on C-DEG: enable when terminal-degree enforcement lands"]
+    fn c_deg_repair_rejects_above_bound_degrees() {
+        for deg in [100usize, 300, 1000] {
+            let quotient = high_degree_poly(deg);
+            let points = vec![BabyBear::from_u64(31)];
+            let k = 4u32; // claim: degree < 16
+            let mut pch = challenger();
+            let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, k, &mut pch, 8)
+                .expect("produce");
+            let mut vch = challenger();
+            assert!(
+                deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8).is_err(),
+                "C-DEG: degree {deg} must be refused under a claim of degree < {}",
+                1u32 << k
+            );
+        }
+    }
+
+    /// Positive control for the C-DEG repair: an honest in-bound quotient must
+    /// keep verifying, so a repair cannot pass by rejecting everything.
+    #[test]
+    #[ignore = "blocked on C-DEG: enable when terminal-degree enforcement lands"]
+    fn c_deg_repair_keeps_the_in_bound_control() {
+        let quotient = high_degree_poly(9); // degree 9 < 16
+        let points = vec![BabyBear::from_u64(31)];
+        let k = 4u32;
+        let mut pch = challenger();
+        let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, k, &mut pch, 8)
+            .expect("produce");
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8),
+            Ok(()),
+            "positive control: an in-bound quotient must still verify"
+        );
+    }
 }
