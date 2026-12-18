@@ -93,6 +93,7 @@ async fn main() {
         fri_params,
     );
     let _ = &pcs; // PCS constructed for future opening/commitment phase; not yet used by prove_handler.
+
     // No implicit or proof-selected query count: deployment must supply the
     // verifier-owned protocol parameter explicitly. Startup fails closed if
     // it is absent, zero, or not a usize.
@@ -694,11 +695,13 @@ mod tests {
         let mut reduced = valid_wire.clone();
         reduced.num_queries = 3;
         let reduced_response = verify_deep_ali_handler(State(state.clone()), Json(reduced))
-            .await.into_response();
+            .await
+            .into_response();
         assert_eq!(reduced_response.status(), StatusCode::BAD_REQUEST);
 
         let exact_response = verify_deep_ali_handler(State(state), Json(valid_wire))
-            .await.into_response();
+            .await
+            .into_response();
         assert_eq!(exact_response.status(), StatusCode::OK);
     }
 
@@ -720,9 +723,8 @@ mod tests {
                 column: 1,
             },
         ];
-        let mut prover_challenger = oracle_layer::fri_protocol::Challenger::new(
-            default_babybear_poseidon2_16(),
-        );
+        let mut prover_challenger =
+            oracle_layer::fri_protocol::Challenger::new(default_babybear_poseidon2_16());
         let out = prove_identity_bound(&trace, &queries, &mut prover_challenger, 4)
             .expect("honest identity proof");
         let valid_wire = WireIdentityProof::encode(&out).expect("encode");
@@ -740,20 +742,22 @@ mod tests {
         zero.base.proof.query_indices.clear();
         zero.openings.clear();
         let zero_response = verify_deep_ali_full_handler(State(state.clone()), Json(zero))
-            .await.into_response();
+            .await
+            .into_response();
         assert_eq!(zero_response.status(), StatusCode::BAD_REQUEST);
 
         let mut reduced = valid_wire.clone();
         reduced.base.num_queries = 3;
         let reduced_response = verify_deep_ali_full_handler(State(state.clone()), Json(reduced))
-            .await.into_response();
+            .await
+            .into_response();
         assert_eq!(reduced_response.status(), StatusCode::BAD_REQUEST);
 
         let exact_response = verify_deep_ali_full_handler(State(state), Json(valid_wire))
-            .await.into_response();
+            .await
+            .into_response();
         assert_eq!(exact_response.status(), StatusCode::OK);
     }
-
 }
 
 #[cfg(test)]
