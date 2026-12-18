@@ -55,6 +55,8 @@ pub enum WireError {
     /// The number of openings in a round is not the round count implied by
     /// the commitment roots.
     RoundCountMismatch { round: usize, openings: usize },
+    /// DEEP point metadata arrays do not have one common cardinality.
+    DeepQueryArrayMismatch { points: usize, columns: usize, evaluations: usize },
     /// A commitment cap had a length that is not a positive power of two.
     /// Rejected here because `MerkleCap::new` would otherwise assert.
     BadCapShape { round: usize, digests: usize },
@@ -81,6 +83,10 @@ impl core::fmt::Display for WireError {
             WireError::RoundCountMismatch { round, openings } => write!(
                 f,
                 "query round {round} carries {openings} openings, which does not match the commitment"
+            ),
+            WireError::DeepQueryArrayMismatch { points, columns, evaluations } => write!(
+                f,
+                "DEEP query metadata lengths differ: {points} points, {columns} columns, {evaluations} evaluations"
             ),
             WireError::BadCapShape { round, digests } => write!(
                 f,
