@@ -481,7 +481,7 @@ mod wire_tests {
         wire.num_queries = 0;
         wire.proof.query_proofs.clear();
         wire.proof.query_indices.clear();
-        assert_eq!(wire.decode().unwrap_err(), WireError::ZeroQueries);
+        assert!(matches!(wire.decode(), Err(WireError::ZeroQueries)));
     }
 
     #[test]
