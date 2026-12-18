@@ -1,11 +1,16 @@
 ## Release A — formally verified NTT over BabyBear (2026-10-16)
 
+(Note: Release A is documented as a formal corpus milestone; there is no published GitHub Release for Release A — the latest published GitHub Release is `paper-v2.1`, and the newest tag is `reviewer-first-contact-2026-10-28`.)
+
 **The result:** an exact round-trip identity for the full NTT construct — the inverse
 transform composed with the forward transform is the identity, with the inverse built
 from `dif_butterfly_inv` in LIFO order (no external N^-1 factor) — machine-checked in
 Lean 4 under the pinned toolchain and kernel-audited: **101 theorems, zero project
-axioms, zero `sorryAx`** across 11 build roots (CI attestation run 38300810290 on this
-commit). See **[CLAIMS_STATEMENT.md](CLAIMS_STATEMENT.md)** for the full evidence
+axioms, zero `sorryAx`** across 11 build roots (CI attestation run 38300810290 (#16) was
+on commit `70e614f` on 2026-10-12; the latest passing attestation on `master` is run
+[50204305105](https://github.com/Cartilage-Stairwells/tscp-anchor/actions/runs/50204305105)
+(#18, commit `3fee345`, 2026-12-17: 11/11 build roots, 101 theorems, 0 project axioms,
+0 sorry-dependent)). See **[CLAIMS_STATEMENT.md](CLAIMS_STATEMENT.md)** for the full evidence
 binding and claim boundaries — what is proven, what is SMT-verified at the kernel level,
 what is differential test evidence on silicon, what is explicitly NOT claimed (no
 universal implementation equivalence, no `Core.ntt_map` correspondence, no performance
@@ -14,9 +19,10 @@ comparison vs Plonky3 (claim C4, Rev 2 2026-10-18).
 
 The September census at tag `formal-corpus-v2026-09-11` gives **87** declarations: 83 under
 `TSCP/Formal` plus 4 scaffold declarations outside every build root. An earlier figure of 88
-counted one line of comment prose as a declaration; it is corrected, with the composition of
-the 18-declaration delta to Release A, under "Corpus counts across tags" in
-[CLAIMS_STATEMENT.md](CLAIMS_STATEMENT.md).
+counted one line of comment prose as a declaration; it is corrected under "Corpus counts across tags" in
+[CLAIMS_STATEMENT.md](CLAIMS_STATEMENT.md). Only the build-root count increased by 18 (83 → 101);
+the September total of 87 includes 4 scaffold declarations outside the build roots, whereas Release A's
+101 does not (per `CLAIMS_STATEMENT.md`).
 
 **Companion implementation:** `avx512-butterfly` ([access restricted](#reviewer-access); public evidence at [avx512-butterfly-evidence](https://github.com/Cartilage-Stairwells/avx512-butterfly-evidence)) —
 AVX-512 engines with CI-enforced bit-exact parity against the scalar reference on native
@@ -110,7 +116,7 @@ The proving stack enforces the following soundness invariants, each covered by a
 
 **Baseline:** `tscp-freeze-0.6.1` (tag)
 
-The repository is frozen at Plonky3 0.6.1 pending availability of 0.6.2 on crates.io. All currently identified implementation soundness issues covered by the test suite have been addressed. The test suite passes cleanly with zero test failures.
+The repository is frozen at Plonky3 0.6.1 pending availability of 0.6.2 on crates.io. While the baseline tests pass, open soundness and hardening issues remain under active review (#86, #88, #96, #87, #84, #52) with draft PRs #89–#95 and #97. Note that while `tscp-anchor` remains pinned to Plonky3 0.6.1, companion repository `avx512-butterfly` claim C4 benchmarks against `p3-baby-bear` 0.6.3. The test suite passes cleanly with zero test failures.
 
 ```
 cargo test --workspace
@@ -136,6 +142,13 @@ Golden corpus artifacts for 0.6.1 are archived in `corpus/golden-0.6.1/` with SH
 | `batch-merkle` | Plonky3 BatchMerkle wrapper |
 | `commitment` | TSCP polynomial commitment scheme |
 | `prover-server` | HTTP proving service, sumcheck, ProofEnvelope |
+| `crates/tscp-cli` | Command-line interface for TSCP proving/verification workflows |
+| `crates/tscp-kernel` | Core kernel workspace crate |
+| `crates/tscp-protocol` | Protocol-level workspace crate |
+| `crates/tscp-wasm-smoke` | WebAssembly runtime smoke-test crate (`wasmtime`) |
+| `tscp-m83` | Top-level workspace crate (`tscp-m83`) |
+| `crates/tscp-backends` | `NttBackend` abstraction layer (scalar and AVX-512 backends) |
+| `crates/tscp-verifier` | Standalone verifier and canonical FRI proof serialization v1 |
 
 ---
 
@@ -249,9 +262,9 @@ This repository is suitable for research evaluation, technical due diligence, an
 
 | Component | Status |
 |---|---|
-| FRI prove/verify | Complete |
+| FRI prove/verify | In review / hardening (open issues #84, #86, #88) |
 | Sumcheck (full soundness) | Complete |
-| DEEP-ALI | Complete |
+| DEEP-ALI | In review / hardening (open issues #86, #87, #96; draft PRs #89–#95, #97) |
 | Poseidon2 Fiat-Shamir | Complete |
 | BatchMerkle | Complete (using Plonky3 primitives) |
 | OWSL daemon | Running |
@@ -265,7 +278,7 @@ This repository is suitable for research evaluation, technical due diligence, an
 
 - [TSCP Specification](tscp-docs/) — protocol governance documents
 - [Lean 4 scaffold](TraceCoreProver.lean) — formal semantics, outside the 11 audited build roots (4 theorems, 1 `axiom`, 12 `sorry` across `Kernel.lean`, `Element.lean` and `Verifier.lean`)
-- [Triune-Oracle](https://github.com/Triune-Oracle) — parent organization
+- [Triune-Oracle](https://github.com/Triune-Oracle) — legacy organization (billing-locked, CI non-functional); the canonical repository is [`Cartilage-Stairwells/tscp-anchor`](https://github.com/Cartilage-Stairwells/tscp-anchor)
 - `tscp-pl-phase1` — frozen Phase 1 AVX-512 research artifact ([access restricted](#reviewer-access))
 - `avx512-butterfly` — AVX-512 BabyBear NTT kernel benchmark artifact (access restricted; contact for access)
 - [PROJECT_FACTS.md](PROJECT_FACTS.md) — verified project facts, evidence boundaries, and reviewer reference
