@@ -622,7 +622,7 @@ pub fn build_two_x_trace_lde(trace: &RowMajorMatrix<BabyBear>) -> Option<RowMajo
     for column in 0..width {
         let mut evaluations = Vec::with_capacity(height);
         for row in 0..height {
-            evaluations.push(*trace.get(row, column)?);
+            evaluations.push(trace.get(row, column)?);
         }
 
         let mut coefficients = crate::deep_ali::interpolate_subgroup(&evaluations).ok()?;
@@ -1134,7 +1134,7 @@ mod two_x_lde_domain_tests {
 
         for column in 0..trace.width() {
             let evaluations: Vec<BabyBear> = (0..trace.height())
-                .map(|row| *trace.get(row, column).expect("in-bounds trace cell"))
+                .map(|row| trace.get(row, column).expect("in-bounds trace cell"))
                 .collect();
             let mut coefficients =
                 crate::deep_ali::interpolate_subgroup(&evaluations).expect("interpolation");
@@ -1144,14 +1144,14 @@ mod two_x_lde_domain_tests {
             for row in 0..lde.height() {
                 assert_eq!(
                     lde.get(row, column),
-                    Some(&expected[row]),
+                    Some(expected[row]),
                     "column {column}, LDE row {row}"
                 );
             }
             for row in 0..trace.height() {
                 assert_eq!(
                     lde.get(2 * row, column),
-                    trace.get(row, column),
+                    Some(trace.get(row, column).expect("in-bounds trace cell")),
                     "original row {row}, column {column} must map to LDE row {}",
                     2 * row
                 );
