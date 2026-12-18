@@ -107,6 +107,12 @@ pub enum IdentityError {
     TraceWidth(usize),
     ColumnOutOfBounds { query: usize, column: usize, width: usize },
     QueryAbsent,
+    FriQueryCountMismatch {
+        required: usize,
+        indices: usize,
+        proofs: usize,
+        openings: usize,
+    },
     DeepEvalCount { expected: usize, got: usize },
     OpeningCount { expected: usize, got: usize },
     OpeningIndexMismatch { position: usize, expected: usize, got: usize },
@@ -135,6 +141,10 @@ impl core::fmt::Display for IdentityError {
                 write!(f, "query {query} names column {column}, trace has {width}")
             }
             IdentityError::QueryAbsent => write!(f, "no DEEP query: nothing to bind"),
+            IdentityError::FriQueryCountMismatch { required, indices, proofs, openings } => write!(
+                f,
+                "verifier requires {required} FRI queries, proof carries {indices} indices, {proofs} query proofs, and {openings} trace openings"
+            ),
             IdentityError::DeepEvalCount { expected, got } => {
                 write!(f, "expected {expected} DEEP evaluations, got {got}")
             }
@@ -316,6 +326,18 @@ pub fn verify_identity_bound(
     challenger: &mut Challenger,
     num_queries: usize,
 ) -> Result<(), IdentityError> {
+    if num_queries == 0
+        || out.proof.query_indices.len() != num_queries
+        || out.proof.query_proofs.len() != num_queries
+        || out.openings.len() != num_queries
+    {
+        return Err(IdentityError::FriQueryCountMismatch {
+            required: num_queries,
+            indices: out.proof.query_indices.len(),
+            proofs: out.proof.query_proofs.len(),
+            openings: out.openings.len(),
+        });
+    }
     check_trace_height(out.trace_height)?;
     if out.trace_width == 0 {
         return Err(IdentityError::TraceWidth(0));
@@ -378,13 +400,6 @@ pub fn verify_identity_bound(
 
     if !fri_verify(&out.domain, &out.proof, challenger, num_queries) {
         return Err(IdentityError::Bound(BoundError::FriRejected));
-    }
-
-    if out.openings.len() != out.proof.query_indices.len() {
-        return Err(IdentityError::OpeningCount {
-            expected: out.proof.query_indices.len(),
-            got: out.openings.len(),
-        });
     }
 
     let mmcs = new_batch_merkle();
@@ -512,6 +527,37 @@ mod identity_tests {
         assert_eq!(out.openings.len(), out.proof.query_indices.len());
         let mut ch = challenger();
         assert_eq!(verify_identity_bound(&out, &mut ch, 4), Ok(()));
+    }
+
+    #[test]
+    fn identity_verifier_rejects_zero_fri_queries_before_transcript_work() {
+        let out = honest();
+        let mut ch = challenger();
+        assert!(matches!(
+            verify_identity_bound(&out, &mut ch, 0),
+            Err(IdentityError::FriQueryCountMismatch { required: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn identity_verifier_requires_exact_fri_query_and_opening_counts() {
+        let out = honest();
+        assert!(matches!(
+            verify_identity_bound(&out, &mut challenger(), 3),
+            Err(IdentityError::FriQueryCountMismatch { required: 3, .. })
+        ));
+        assert!(matches!(
+            verify_identity_bound(&out, &mut challenger(), 5),
+            Err(IdentityError::FriQueryCountMismatch { required: 5, .. })
+        ));
+
+        let mut missing_opening = honest();
+        missing_opening.openings.pop();
+        assert!(matches!(
+            verify_identity_bound(&missing_opening, &mut challenger(), 4),
+            Err(IdentityError::FriQueryCountMismatch { openings: 3, .. })
+        ));
+        assert_eq!(verify_identity_bound(&out, &mut challenger(), 4), Ok(()));
     }
 
     #[test]
