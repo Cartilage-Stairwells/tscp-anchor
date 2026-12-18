@@ -197,6 +197,8 @@ A single, fully specified transcript is still required. The current code uses se
 8. Prover supplies both terminal openings (indices 0 and 1) for each chain; verify them against the final trace and quotient roots. The terminal values are already bound by those roots; the opening paths themselves need not be transcript-absorbed.
 9. After both terminal roots are absorbed and their openings are validated, sample exactly the verifier-owned number of pair indices independently with replacement from [0,N/2), using unbiased rejection sampling.
 
+The pair-query count must be a distinct verifier-owned setting from the legacy raw-index query count used by the current FRI API. Do not silently reuse `TSCP_DEEP_ALI_FRI_QUERIES`, whose existing meaning is tied to the legacy proof path. A candidate new setting is `TSCP_DEEP_ALI_FRI_PAIR_QUERIES`; the name and production value remain NOT FROZEN. It must be positive, required at startup, and bound into the transcript.
+
 The quotient degree proof plus random identity checks is what must force each y_j to equal the evaluation of the committed low-degree trace polynomial at z_j; a transported y_j is not trusted merely because it was absorbed. The soundness proof must explicitly analyze the possibility of incorrect y_j values and cancellations in the alpha-weighted combined identity.
 
 At minimum, the final transcript contract must bind, in a canonical encoding:
@@ -300,7 +302,7 @@ No step should be represented as complete merely because a local helper test pas
 - **Column degree test:** conservative per-column FRI baseline; random-linear-combination batching is deferred until its soundness bound is formalized.
 - **DEEP query derivation:** verifier-sampled DEEP points/columns versus a separately committed public query statement. Current transported IdentityQuery metadata is not by itself a verifier-random challenge.
 - **Transcript unification:** exact challenger type, domain separation, observation order, and encoding.
-- **Parameter profile:** query count, blowup, FRI query soundness, grinding, and total error composition.
+- **Parameter profile:** pair-query count (separate from legacy raw-index count), blowup, FRI query soundness, grinding, and total error composition. Candidate setting name `TSCP_DEEP_ALI_FRI_PAIR_QUERIES` is not frozen.
 - **Field/domain edge:** confirm the implementation's maximum supported root and generator convention with executable tests before freezing H<=2^26.
 
 Until these decisions are closed and the theorem is reviewed, the protocol remains OPEN / UNFROZEN / UNPROVEN / UNIMPLEMENTED / UNPROMOTED.
