@@ -20,6 +20,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
+use deep_ali_wire::{VerifyVerdict, WireBoundProof};
 use oracle_layer::folded::FoldedOracleBuilder;
 use oracle_layer::oracle::MleOracle;
 use p3_baby_bear::Poseidon2BabyBear;
@@ -28,7 +29,6 @@ use p3_field::PrimeCharacteristicRing;
 use p3_field::PrimeField64;
 use serde::{Deserialize, Serialize};
 use tscp_protocol::proof_envelope::ProofEnvelope;
-use deep_ali_wire::{VerifyVerdict, WireBoundProof};
 
 type F = BabyBear;
 
