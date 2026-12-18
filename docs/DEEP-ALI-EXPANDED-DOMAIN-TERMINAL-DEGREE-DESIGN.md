@@ -125,33 +125,29 @@ If a higher-level protocol later supplies an independently fixed H-row trace roo
 
 The versioned p3-commit 0.6.1 MMCS interface was checked: Mmcs::commit accepts a vector of matrices, including different dimensions, and open_batch uses a global index with a documented bit-shift mapping for shorter matrices. This makes a shared multi-matrix commitment mechanically available, but does not by itself prove that two matrices encode the same polynomial. In particular, sampling a few even-index openings to compare H trace rows with LDE rows has only the mismatch-fraction soundness of spot checks; a degree-<H difference can be nonzero at just one of H subgroup points. Do not present that as a strong equality proof. See https://docs.rs/p3-commit/0.6.1/p3_commit/trait.Mmcs.html.
 
-### 5.2 Batched trace-column degree test
+### 5.2 Conservative per-column trace degree test
 
-A per-column FRI proof is the conservative conceptual baseline but can be expensive. A candidate batched method is:
+The first implementation should avoid a random-linear-combination batching lemma. Commit the complete N-by-width trace LDE matrix as one matrix. At each FRI round:
+1. For every trace column, fold its evaluation vector with the same beta and the same x/-x domain pairing.
+2. Place the folded columns into one matrix of height N/2^r and width W.
+3. Commit that folded matrix as the next trace-FRI layer root.
+4. At each sampled pair, open the two current trace rows and the next folded row. Verify the fold equation independently for every column.
 
-1. Commit the complete N-by-width trace LDE matrix.
-2. After that root is absorbed, sample a nonzero random coefficient vector rho from the verifier transcript.
-3. Form T[i] = sum_c rho_c * trace_lde[i,c].
-4. Prove T has degree at most H-1 using the degree-bounded FRI construction below.
-5. At each sampled FRI pair i and i+N/2, authenticate both trace-LDE rows and verify that their rho-weighted sums equal the corresponding T values in the FRI batch opening.
+This proves each trace column against the degree-at-most-H-1 target, rather than proving only one random linear combination of columns. The trace LDE matrix root is also the initial root of this trace-FRI chain, so no duplicate trace commitment or spot-check equality claim is needed.
 
-The random coefficients must be sampled after the complete trace-LDE matrix commitment. Otherwise the prover could tailor columns to the combination. A nonzero rho vector is required.
+A random-linear-combination optimization may be considered later: sample nonzero rho only after the trace-LDE root, form T[i]=sum_c rho_c*trace_lde[i,c], and FRI-test T. It requires a formal soundness lemma for the chance that an out-of-bound column matrix nevertheless produces an in-bound combination. It is not part of the conservative baseline.
 
-The FRI initial layer should batch two one-column matrices of height N under one MMCS root: T and the combined DEEP quotient Q. Every subsequent fold layer likewise commits the folded T and Q vectors together under one root. Both vectors use the same binary fold challenges and query pair indices. This is a multi-oracle FRI instance, not two unrelated single-oracle proofs.
-
-At each query pair, the FRI batch opening returns both T and Q values for x, -x, and the next folded position. The separate trace-LDE commitment is opened at x and -x; the verifier checks T against rho dot each authenticated trace row and checks the DEEP identity using Q. At the terminal two-leaf layer, each of the two MMCS openings returns both terminal values; the verifier requires T[0]=T[1] and Q[0]=Q[1].
-
-The random-linear-combination step needs a formal soundness argument for the probability that a matrix with one or more out-of-bound columns nevertheless yields an in-bound T. Until that lemma is supplied, per-column FRI remains the conservative alternative.
+The versioned p3-commit 0.6.1 MMCS API supports committing multiple matrices and opening their rows together. That capability does not remove the transcript-phase dependency: the trace root must be absorbed before DEEP challenges, while Q is not defined until after the DEEP evaluations and alpha challenges. A single joint trace-plus-Q root would therefore require a duplicate trace commitment and a separate consistency proof. The baseline keeps separate trace and quotient root chains, with shared fold challenges and query indices.
 
 ## 6. Quotient LDE and DEEP identity checks
 
 1. Construct Q(X) from the same interpolated trace polynomials and the same DEEP evaluations used in the identity.
 2. Reject unless the quotient coefficient vector has length at most H-1, corresponding to degree at most H-2. The verifier's target bound is protocol data, not a proof-declared quotient_len.
-3. Evaluate Q over the same N-point domain.
-4. Batch the N evaluations of T and Q as two one-column matrices under one degree-bounded FRI initial-layer MMCS commitment. The verifier knows the matrix order and dimensions.
-5. Fold both vectors with the same beta at every round and commit both next-layer vectors together under one MMCS root. Use one shared query pair-index schedule.
-6. At each sampled pair, authenticate the trace LDE rows at i and i+N/2, and obtain T(x), T(-x), Q(x), and Q(-x) from the FRI batch openings.
-7. Check T(x)=rho dot trace_row(x) and T(-x)=rho dot trace_row(-x). Check the cross-multiplied DEEP identity independently at both x and -x, using authenticated trace-row values and verifier-replayed alpha_j values.
+3. Evaluate Q over the same N-point domain and commit it as a separate quotient-FRI initial vector/root after the DEEP values and alpha coefficients are fixed.
+4. Keep the trace-LDE matrix root as the initial root of the trace-column FRI chain. Keep the quotient vector root as the initial root of the quotient FRI chain.
+5. For each fold round, sample one beta only after both current roots (trace and quotient) are absorbed. Fold every trace column and Q with that same beta; commit the next trace matrix and quotient vector under their respective roots; absorb both roots before the next beta.
+6. Use one shared pair-index query schedule for both chains. At each pair, authenticate the trace rows and quotient values at x and -x, plus the folded values in the next layer.
+7. Check every trace-column fold equation, the quotient fold equation, and the cross-multiplied DEEP identity independently at both x and -x, using authenticated trace-row values and verifier-replayed alpha_j values.
 
 Every DEEP point z_j must be outside the full N-point LDE domain, not merely outside the original H-point trace subgroup. Otherwise x-z_j can be zero at a queried LDE point and the quotient identity's denominator semantics are invalid.
 
