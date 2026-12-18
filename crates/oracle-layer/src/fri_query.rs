@@ -50,14 +50,10 @@ pub struct FriQueryRoundContext<'a> {
 
 /// Verifies one round's fold consistency and binds all authenticated leaves
 /// to the positions selected by the verifier's transcript.
-pub fn verify_fri_query_round(
-    context: &FriQueryRoundContext<'_>,
-    query: &FriQueryRound,
-) -> bool {
+pub fn verify_fri_query_round(context: &FriQueryRoundContext<'_>, query: &FriQueryRound) -> bool {
     let (root_current, root_next) = context.roots;
     let (current_leaf_count, next_leaf_count) = context.leaf_counts;
-    let [expected_x_index, expected_neg_x_index, expected_folded_index] =
-        context.expected_indices;
+    let [expected_x_index, expected_neg_x_index, expected_folded_index] = context.expected_indices;
 
     // Merkle authentication alone proves that an opening belongs to a
     // committed leaf; it does not prove that the leaf is the transcript-
@@ -424,15 +420,33 @@ mod tests {
 
         let mut wrong_x = fri_query_round(&current_tree, &next_tree, 0);
         wrong_x.opening_x = current_tree.open(1);
-        assert!(!verify_one_round(&root_current, &root_next, x, beta, &wrong_x));
+        assert!(!verify_one_round(
+            &root_current,
+            &root_next,
+            x,
+            beta,
+            &wrong_x
+        ));
 
         let mut wrong_neg_x = fri_query_round(&current_tree, &next_tree, 0);
         wrong_neg_x.opening_neg_x = current_tree.open(5);
-        assert!(!verify_one_round(&root_current, &root_next, x, beta, &wrong_neg_x));
+        assert!(!verify_one_round(
+            &root_current,
+            &root_next,
+            x,
+            beta,
+            &wrong_neg_x
+        ));
 
         let mut wrong_folded = fri_query_round(&current_tree, &next_tree, 0);
         wrong_folded.opening_folded = next_tree.open(1);
-        assert!(!verify_one_round(&root_current, &root_next, x, beta, &wrong_folded));
+        assert!(!verify_one_round(
+            &root_current,
+            &root_next,
+            x,
+            beta,
+            &wrong_folded
+        ));
     }
 
     #[test]
