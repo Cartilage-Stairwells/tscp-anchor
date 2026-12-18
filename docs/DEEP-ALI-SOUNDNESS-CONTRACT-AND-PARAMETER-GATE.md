@@ -76,16 +76,15 @@ The specification must choose and justify one of the following models (or define
 
 - Trace coefficients, DEEP points, DEEP values, quotient evaluations, and FRI folding challenges all live in the base field F_p.
 - The exact modulus p, generator convention, two-adicity, and supported domain sizes are protocol constants.
-- The analysis must account for the finite challenge space and for rejection sampling outside the LDE domain.
-- The fact that BabyBear is approximately 31 bits is a field-size fact, **not** a proof that total protocol security is capped at exactly 31 bits, nor a proof that a chosen query count reaches a target. The complete theorem determines the error.
+- The analysis must account separately for every challenge-sampling error and for rejection sampling outside the LDE domain. Additional FRI queries can reduce the proximity-testing error for a transcript whose challenges are already fixed; they do not reduce a bad-challenge event caused by a single DEEP point or fold challenge sampled from the base field.
+- For a nonzero degree-d polynomial tested at a uniformly sampled point from an eligible set S, the elementary root bound is at most d/|S|. For a base-field DEEP point sampled outside D_N, the eligible set has size p−|D_N| (subject to the exact sampler), so the relevant term can be as large as d/(p−|D_N|), not simply 1/p. Fold-challenge degeneracy has its own theorem-dependent bound and must be stated separately.
+- The fact that BabyBear is approximately 31 bits is a field-size fact, **not** a proof that total protocol security is capped at exactly 31 bits, nor a proof that a chosen query count reaches a target. However, a base-field challenge-space term can dominate the total error even when many FRI queries are used. The complete theorem determines the error.
 
 ### Fk — Extension-field challenge/evaluation protocol
 
 - Specify the exact extension F_(p^k), irreducible polynomial/basis, canonical encoding, and all operations used.
 - State separately which objects remain in F_p and which are in F_(p^k): DEEP points, y_j, alpha_j, quotient evaluations, FRI fold challenges, and terminal values.
 - If z_j is outside the base field, then t_c(z_j), q_j(x), and generally Q(x) are extension-field elements even when x is in the base-field LDE domain. The commitment/MMCS, Merkle leaf encoding, wire format, and verifier arithmetic must support those extension elements. A base-field-only commitment cannot be assumed to commit them without a separately proved encoding construction.
-- State whether FRI folding challenges are also extension-field challenges and prove that the fold/domain equations remain valid under the chosen mixed-field model.
-- Include the cost and security effects of extension arithmetic and hashing.
 - State whether FRI folding challenges are also extension-field challenges and prove that the fold/domain equations remain valid under the chosen mixed-field model.
 - Include the cost and security effects of extension arithmetic and hashing.
 
@@ -105,9 +104,10 @@ Candidate geometry:
 For b = 2, the original trace subgroup is embedded at even LDE indices. This permits the row mapping j ↦ 2j, provided the actual FFT output order is tested.
 
 Consequences:
-- The DEEP points must be sampled outside the entire D_N, not merely outside T_H.
+- For a DEEP quotient whose only denominator is X−z_j, sample each z_j outside the entire D_N. This prevents X−z_j from vanishing at any queried LDE point; an unshifted subgroup is sufficient for this operation.
 - The trace rows and expanded LDE evaluations share the subgroup geometry.
 - The evaluation domain is not disjoint from the original trace subgroup.
+- If the protocol also divides by the trace vanishing polynomial Z_H(X) while evaluating on D_N, then points in T_H make that denominator zero. That operation requires a domain avoiding T_H (for example, a suitable shifted coset) or a reformulation that does not divide by Z_H on those points.
 
 ### Dγ — Shifted coset
 
@@ -123,7 +123,9 @@ Consequences:
 - Alternatively, the protocol may define the committed shifted LDE polynomial as authoritative and specify how all public inputs, trace semantics, and AIR/transition constraints are evaluated against it. That is a protocol-level semantic choice, not an implementation detail.
 - The fold map must be specified on the coset. Since (-1) is in an even-order multiplicative subgroup, the intended pair remains (x,-x), but the successive squared cosets and terminal points must be derived explicitly.
 
-**Decision required:** choose D0 or Dγ and state why. “Coset shifts are conventional” is not a proof; “no shift is automatically unsound” is also not a proof. The relevant question is which binding and algebraic properties this protocol needs.
+**Denominator inventory required before this decision:** list every polynomial denominator used by DEEP composition, AIR/constraint quotient construction, and verifier evaluation; state the exact domain on which it is evaluated and prove nonvanishing there. In particular, X−z_j only requires z_j∉D_N. A denominator Z_H(X)=∏_{h∈T_H}(X−h) evaluated on D_N requires D_N∩T_H=∅, unless the construction avoids evaluating at its roots by another proved method.
+
+**Decision required:** choose D0 or Dγ only after that inventory. A coset shift is not required merely because the DEEP quotient contains X−z_j; it may be required by a separate division by Z_H(X). “Coset shifts are conventional” is not a proof; “no shift is automatically unsound” is also not a proof. The relevant question is which binding and algebraic properties this protocol needs.
 
 ## 6. Blowup, degree bounds, and terminal layer
 
