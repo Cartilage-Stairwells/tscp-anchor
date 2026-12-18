@@ -239,7 +239,7 @@ fn _mmcs_name(_: &BatchMerkle) {}
 #[cfg(test)]
 mod identity_wire_tests {
     use super::*;
-    use crate::deep_ali_identity::{prove_identity_bound, verify_identity_bound, IdentityQuery};
+    use crate::deep_ali_identity::{prove_identity_bound, verify_identity_bound};
     use crate::deep_ali_wire::VerifyVerdict;
     use oracle_layer::fri_protocol::Challenger;
     use p3_baby_bear::default_babybear_poseidon2_16;
@@ -259,18 +259,11 @@ mod identity_wire_tests {
             values.push(BabyBear::from_u64((state >> 33) % 2013265921));
         }
         let trace = RowMajorMatrix::new(values, 2);
-        let queries = vec![
-            IdentityQuery {
-                point: BabyBear::from_u64(31),
-                column: 0,
-            },
-            IdentityQuery {
-                point: BabyBear::from_u64(38),
-                column: 1,
-            },
-        ];
+        // The DEEP points are derived inside the prover now, so the caller
+        // supplies columns only.
+        let columns = vec![0usize, 1];
         let mut ch = challenger();
-        prove_identity_bound(&trace, &queries, &mut ch, 4).expect("produce")
+        prove_identity_bound(&trace, &columns, &mut ch, 4).expect("produce")
     }
 
     #[test]

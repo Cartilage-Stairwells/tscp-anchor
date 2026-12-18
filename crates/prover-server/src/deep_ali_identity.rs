@@ -43,13 +43,20 @@ use p3_matrix::{Dimensions, Matrix};
 
 use crate::deep_ali::interpolate_subgroup;
 use crate::deep_ali_fri::{
-    check_points_out_of_domain, check_trace_height, two_adic_domain, BoundError,
+    check_points_out_of_domain, check_trace_height, trace_domain_contains, two_adic_domain,
+    BoundError,
 };
 
 pub type TraceCommitment = <BatchMerkle as Mmcs<BabyBear>>::Commitment;
 pub type TraceOpeningProof = <BatchMerkle as Mmcs<BabyBear>>::Proof;
 
-/// One DEEP query: the out-of-domain point and the trace column it is drawn from.
+/// One DEEP query: the trace column and the out-of-domain point the verifier
+/// derived for it.
+///
+/// `point` is **verifier-owned**. It is drawn from the challenger stream after
+/// the trace commitment, never chosen by the prover. The field is carried in the
+/// output so a verifier can re-derive and compare it; a transported value that
+/// differs from the derived one is refused (`DeepPointNotDerived`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IdentityQuery {
     pub point: BabyBear,
@@ -128,6 +135,12 @@ pub enum IdentityError {
         i: usize,
         j: usize,
     },
+    /// The transported DEEP point is not the point the verifier derives from
+    /// the transcript. The point set is verifier-owned, so a supplied value is
+    /// only admissible when it equals the derived one.
+    DeepPointNotDerived {
+        index: usize,
+    },
     OpeningCount {
         expected: usize,
         got: usize,
@@ -184,6 +197,10 @@ impl core::fmt::Display for IdentityError {
             IdentityError::DuplicateDeepPoint { i, j } => write!(
                 f,
                 "queries {i} and {j} name the same DEEP point; distinctness is required"
+            ),
+            IdentityError::DeepPointNotDerived { index } => write!(
+                f,
+                "query {index} carries a DEEP point the transcript does not derive"
             ),
             IdentityError::OpeningCount { expected, got } => {
                 write!(f, "expected {expected} trace openings, got {got}")
@@ -250,9 +267,29 @@ fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear
 
 /// Produce a fully bound output: trace committed, weights and FRI challenges
 /// from one stream, quotient built from the trace itself.
+/// Draw a DEEP point from the challenger stream, outside the trace domain.
+///
+/// A prover that could choose `z` after seeing the trace could place it at a
+/// root of its own error polynomial, which satisfies the identity at `z` with a
+/// trace that is not low-degree. Deriving `z` from the stream removes that
+/// choice. Rejection keeps `PROD_k (x - z_k)` non-zero at every domain point and
+/// makes the draw unpredictable; the rejection probability is
+/// `trace_height / |F|`, so a single draw almost always suffices.
+fn sample_out_of_domain<C: FieldChallenger<BabyBear>>(
+    challenger: &mut C,
+    trace_height: usize,
+) -> BabyBear {
+    loop {
+        let z: BabyBear = challenger.sample();
+        if !trace_domain_contains(z, trace_height) {
+            return z;
+        }
+    }
+}
+
 pub fn prove_identity_bound(
     trace: &RowMajorMatrix<BabyBear>,
-    queries: &[IdentityQuery],
+    columns: &[usize],
     challenger: &mut Challenger,
     num_queries: usize,
 ) -> Result<IdentityBoundOutput, IdentityError> {
@@ -262,25 +299,16 @@ pub fn prove_identity_bound(
     if width == 0 {
         return Err(IdentityError::TraceWidth(width));
     }
-    if queries.is_empty() {
+    if columns.is_empty() {
         return Err(IdentityError::QueryAbsent);
     }
-    for (i, q) in queries.iter().enumerate() {
-        if q.column >= width {
+    for (i, &column) in columns.iter().enumerate() {
+        if column >= width {
             return Err(IdentityError::ColumnOutOfBounds {
                 query: i,
-                column: q.column,
+                column,
                 width,
             });
-        }
-    }
-    let points: Vec<BabyBear> = queries.iter().map(|q| q.point).collect();
-    check_points_out_of_domain(&points, height)?;
-    for i in 0..points.len() {
-        for j in (i + 1)..points.len() {
-            if points[i] == points[j] {
-                return Err(IdentityError::DuplicateDeepPoint { i, j });
-            }
         }
     }
 
@@ -291,10 +319,17 @@ pub fn prove_identity_bound(
         challenger.observe(*digest);
     }
 
-    // Step 2: the public query metadata.
-    for q in queries {
-        challenger.observe(q.point);
-        challenger.observe(BabyBear::from_u64(q.column as u64));
+    // Step 2: the query metadata, and the DEEP points drawn from the stream.
+    // The prover does not choose the points. Columns are observed first, then
+    // each point is sampled out of domain and observed, so the draw is
+    // unpredictable to anyone holding the trace and the point set is bound into
+    // every later challenge.
+    let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
+    for &column in columns {
+        challenger.observe(BabyBear::from_u64(column as u64));
+        let point = sample_out_of_domain(challenger, height);
+        challenger.observe(point);
+        queries.push(IdentityQuery { point, column });
     }
 
     // Step 3: the claimed evaluations, computed and bound BEFORE any
@@ -302,7 +337,7 @@ pub fn prove_identity_bound(
     // seeing alpha controls the identity sum.
     let mut cols: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
     let mut deep_evals: Vec<BabyBear> = Vec::with_capacity(queries.len());
-    for q in queries {
+    for q in &queries {
         let col = column_evals(trace, q.column);
         let coeffs = interpolate_subgroup(&col).expect("column interpolation");
         deep_evals.push(horner(&coeffs, q.point));
@@ -315,7 +350,7 @@ pub fn prove_identity_bound(
     // Step 4: the combination weights, from the same stream. A zero weight
     // would drop a query from the sum, so zero draws are rejected.
     let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
-    for _ in queries {
+    for _ in 0..queries.len() {
         let mut a: BabyBear = challenger.sample();
         while a == BabyBear::ZERO {
             a = challenger.sample();
@@ -371,7 +406,7 @@ pub fn prove_identity_bound(
         trace_height: height,
         trace_width: width,
         trace_commitment: commitment,
-        queries: queries.to_vec(),
+        queries,
         deep_evals,
         openings,
     })
@@ -418,8 +453,6 @@ where
             });
         }
     }
-    let points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
-    check_points_out_of_domain(&points, out.trace_height)?;
     if out.deep_evals.len() != out.queries.len() {
         return Err(IdentityError::DeepEvalCount {
             expected: out.queries.len(),
@@ -450,14 +483,24 @@ where
         });
     }
 
-    // Replay the stream: commitment, query metadata, weights.
+    // Replay the stream: commitment, then the DEEP points, which are drawn
+    // here rather than accepted from the prover. A transported point that is
+    // not the derived one is refused before any evaluation or weight is
+    // consumed.
     for digest in out.trace_commitment.roots() {
         challenger.observe(*digest);
     }
-    for q in &out.queries {
-        challenger.observe(q.point);
+    let mut points: Vec<BabyBear> = Vec::with_capacity(out.queries.len());
+    for (i, q) in out.queries.iter().enumerate() {
         challenger.observe(BabyBear::from_u64(q.column as u64));
+        let derived = sample_out_of_domain(challenger, out.trace_height);
+        if q.point != derived {
+            return Err(IdentityError::DeepPointNotDerived { index: i });
+        }
+        challenger.observe(derived);
+        points.push(derived);
     }
+    check_points_out_of_domain(&points, out.trace_height)?;
 
     // Bind the claimed evaluations before any weight is drawn; the prover
     // does the same, so an adaptive choice of deep_evals is refused.
@@ -574,11 +617,6 @@ mod identity_tests {
     use p3_baby_bear::default_babybear_poseidon2_16;
     use p3_field::PrimeCharacteristicRing;
 
-    /// 31 generates F_p^* (order p-1 = 2^27 * 15), so it lies in no proper
-    /// two-adic subgroup: a point the verifier must refuse as in-domain is
-    /// derived independently of the code under test.
-    const OUT_OF_DOMAIN: u64 = 31;
-
     fn challenger() -> Challenger {
         Challenger::new(default_babybear_poseidon2_16())
     }
@@ -595,23 +633,14 @@ mod identity_tests {
         RowMajorMatrix::new(values, width)
     }
 
-    fn queries() -> Vec<IdentityQuery> {
-        vec![
-            IdentityQuery {
-                point: BabyBear::from_u64(OUT_OF_DOMAIN),
-                column: 0,
-            },
-            IdentityQuery {
-                point: BabyBear::from_u64(OUT_OF_DOMAIN + 7),
-                column: 1,
-            },
-        ]
+    fn columns() -> Vec<usize> {
+        vec![0, 1]
     }
 
     pub(super) fn honest() -> IdentityBoundOutput {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
-        prove_identity_bound(&t, &queries(), &mut ch, 4).expect("honest production")
+        prove_identity_bound(&t, &columns(), &mut ch, 4).expect("honest production")
     }
 
     #[test]
@@ -681,9 +710,12 @@ mod identity_tests {
         let (other_cap, _) = mmcs.commit_matrix(other);
         out.trace_commitment = other_cap;
         let mut ch = challenger();
+        // The DEEP points are drawn from the stream after the commitment, so a
+        // substituted commitment now moves the derived points and is refused
+        // before FRI is reached. Earlier refusal, same verdict.
         assert!(matches!(
             verify_identity_bound(&out, &mut ch, 4),
-            Err(IdentityError::Bound(BoundError::FriRejected))
+            Err(IdentityError::DeepPointNotDerived { .. })
         ));
     }
 
@@ -711,28 +743,25 @@ mod identity_tests {
     }
 
     #[test]
-    fn in_domain_point_is_refused() {
-        let t = trace(8, 2, 0xC0FFEE);
-        let mut ch = challenger();
+    fn transported_in_domain_point_is_refused() {
+        // The prover can no longer be handed an in-domain point: the point set is
+        // derived. What remains is the transported case — an output that carries
+        // an in-domain point in place of the derived one.
+        let mut out = honest();
         // 1 is a member of every two-adic subgroup, so it is in-domain.
-        let bad = vec![IdentityQuery {
-            point: BabyBear::ONE,
-            column: 0,
-        }];
-        assert!(matches!(
-            prove_identity_bound(&t, &bad, &mut ch, 4),
-            Err(IdentityError::Bound(BoundError::PointInTraceDomain { .. }))
-        ));
+        out.queries[0].point = BabyBear::ONE;
+        let mut ch = challenger();
+        assert_eq!(
+            verify_identity_bound(&out, &mut ch, 4),
+            Err(IdentityError::DeepPointNotDerived { index: 0 })
+        );
     }
 
     #[test]
     fn column_out_of_bounds_is_refused() {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
-        let bad = vec![IdentityQuery {
-            point: BabyBear::from_u64(OUT_OF_DOMAIN),
-            column: 9,
-        }];
+        let bad = vec![9usize];
         assert!(matches!(
             prove_identity_bound(&t, &bad, &mut ch, 4),
             Err(IdentityError::ColumnOutOfBounds { .. })
@@ -763,11 +792,8 @@ mod binding_repair_tests {
         RowMajorMatrix::new(values, 2)
     }
 
-    fn distinct() -> Vec<IdentityQuery> {
-        vec![
-            IdentityQuery { point: BabyBear::from_u64(31), column: 0 },
-            IdentityQuery { point: BabyBear::from_u64(38), column: 1 },
-        ]
+    fn distinct() -> Vec<usize> {
+        vec![0, 1]
     }
 
     /// Negative control: the duplicate guard must not reject valid input.
@@ -777,17 +803,59 @@ mod binding_repair_tests {
         assert!(prove_identity_bound(&trace(), &distinct(), &mut ch, 4).is_ok());
     }
 
-    /// Criterion 3: two queries naming the same point are refused.
+    /// Criterion 3, restated after the points became verifier-owned: a
+    /// transported duplicate cannot be substituted for the derived pair. The
+    /// derivation check fires first, so the duplicate never reaches the
+    /// distinctness guard.
     #[test]
-    fn duplicate_points_rejected() {
-        let queries = vec![
-            IdentityQuery { point: BabyBear::from_u64(31), column: 0 },
-            IdentityQuery { point: BabyBear::from_u64(31), column: 1 },
-        ];
+    fn transported_duplicate_point_rejected() {
+        let mut ch = challenger();
+        let mut out = prove_identity_bound(&trace(), &distinct(), &mut ch, 4).expect("prove");
+        out.queries[1].point = out.queries[0].point;
         let mut ch = challenger();
         assert_eq!(
-            prove_identity_bound(&trace(), &queries, &mut ch, 4).err(),
-            Some(IdentityError::DuplicateDeepPoint { i: 0, j: 1 })
+            verify_identity_bound(&out, &mut ch, 4).err(),
+            Some(IdentityError::DeepPointNotDerived { index: 1 })
+        );
+    }
+
+    /// Criterion B: the point set is drawn from the stream, so it is out of
+    /// domain and distinct by construction, and it does not depend on any value
+    /// the caller could have supplied.
+    #[test]
+    fn derived_points_are_out_of_domain_and_distinct() {
+        let mut ch = challenger();
+        let out = prove_identity_bound(&trace(), &distinct(), &mut ch, 4).expect("prove");
+        assert!(check_points_out_of_domain(
+            &out.queries.iter().map(|q| q.point).collect::<Vec<_>>(),
+            out.trace_height
+        )
+        .is_ok());
+        assert_ne!(out.queries[0].point, out.queries[1].point);
+    }
+
+    /// The derived point depends on the transcript, not on the caller: two
+    /// different traces under the same challenger seed produce different points
+    /// for the same columns, and the same trace reproduces them exactly.
+    #[test]
+    fn points_follow_the_transcript_not_the_caller() {
+        let mut a = challenger();
+        let out_a = prove_identity_bound(&trace(), &distinct(), &mut a, 4).expect("prove a");
+        let mut b = challenger();
+        let out_b = prove_identity_bound(&trace(), &distinct(), &mut b, 4).expect("prove b");
+        assert_eq!(
+            out_a.queries.iter().map(|q| q.point).collect::<Vec<_>>(),
+            out_b.queries.iter().map(|q| q.point).collect::<Vec<_>>(),
+            "same trace and seed must reproduce the same derived points"
+        );
+
+        let mut other = trace();
+        other.values[0] += BabyBear::ONE;
+        let mut c = challenger();
+        let out_c = prove_identity_bound(&other, &distinct(), &mut c, 4).expect("prove c");
+        assert_ne!(
+            out_a.queries[0].point, out_c.queries[0].point,
+            "a different trace commitment must move the derived point"
         );
     }
 
@@ -799,7 +867,7 @@ mod binding_repair_tests {
     fn tampered_eval_rejected() {
         let mut ch = challenger();
         let mut out = prove_identity_bound(&trace(), &distinct(), &mut ch, 4).expect("prove");
-        out.deep_evals[0] = out.deep_evals[0] + BabyBear::ONE;
+        out.deep_evals[0] += BabyBear::ONE;
         let mut vch = challenger();
         let e = verify_identity_bound(&out, &mut vch, 4).err();
         println!("PATCHED substituted-eval error: {e:?}");
@@ -809,10 +877,10 @@ mod binding_repair_tests {
 
 #[cfg(test)]
 mod zero_alpha_tests {
+    use super::identity_tests::honest;
     use super::*;
     use p3_baby_bear::default_babybear_poseidon2_16;
     use p3_challenger::CanSampleBits;
-    use super::identity_tests::honest;
     use p3_symmetric::MerkleCap;
 
     /// A challenger wrapper that can inject zero draws into `sample()` WITHOUT
@@ -833,11 +901,21 @@ mod zero_alpha_tests {
         zeros_left: usize,
         injected: usize,
         samples: usize,
+        /// Draws to pass through before arming the zero injection. The DEEP
+        /// points are now drawn from this stream too, so a test that wants to
+        /// hit an alpha position must skip the point draws first.
+        arm_after: usize,
     }
 
     impl ZeroInjectingChallenger {
-        fn new(inner: Challenger, zeros: usize) -> Self {
-            Self { inner, zeros_left: zeros, injected: 0, samples: 0 }
+        fn armed_after(inner: Challenger, zeros: usize, arm_after: usize) -> Self {
+            Self {
+                inner,
+                zeros_left: zeros,
+                injected: 0,
+                samples: 0,
+                arm_after,
+            }
         }
     }
 
@@ -862,6 +940,10 @@ mod zero_alpha_tests {
     impl CanSample<BabyBear> for ZeroInjectingChallenger {
         fn sample(&mut self) -> BabyBear {
             self.samples += 1;
+            if self.arm_after > 0 {
+                self.arm_after -= 1;
+                return self.inner.sample();
+            }
             if self.zeros_left > 0 {
                 self.zeros_left -= 1;
                 self.injected += 1;
@@ -885,7 +967,12 @@ mod zero_alpha_tests {
     #[test]
     fn zero_alpha_draw_is_discarded_and_resampled() {
         let out = honest();
-        let mut ch = ZeroInjectingChallenger::new(Challenger::new(default_babybear_poseidon2_16()), 1);
+        // Two point draws precede the four alpha draws in the honest fixture.
+        let mut ch = ZeroInjectingChallenger::armed_after(
+            Challenger::new(default_babybear_poseidon2_16()),
+            1,
+            2,
+        );
 
         // The honest proof must still verify: a zero alpha is discarded, not used.
         assert_eq!(
@@ -910,8 +997,11 @@ mod zero_alpha_tests {
         // future refactor that hoists the loop cannot silently pass.
         for zeros in 1..=4usize {
             let out = honest();
-            let mut ch =
-                ZeroInjectingChallenger::new(Challenger::new(default_babybear_poseidon2_16()), zeros);
+            let mut ch = ZeroInjectingChallenger::armed_after(
+                Challenger::new(default_babybear_poseidon2_16()),
+                zeros,
+                2,
+            );
             assert_eq!(
                 verify_identity_bound(&out, &mut ch, 4),
                 Ok(()),
@@ -928,7 +1018,11 @@ mod zero_alpha_tests {
         // draw does.
         let mut out = honest();
         out.deep_evals[0] += BabyBear::ONE;
-        let mut ch = ZeroInjectingChallenger::new(Challenger::new(default_babybear_poseidon2_16()), 1);
+        let mut ch = ZeroInjectingChallenger::armed_after(
+            Challenger::new(default_babybear_poseidon2_16()),
+            1,
+            2,
+        );
         match verify_identity_bound(&out, &mut ch, 4) {
             Err(IdentityError::IdentityMismatch { .. }) => {}
             Err(IdentityError::Bound(BoundError::FriRejected)) => {}
