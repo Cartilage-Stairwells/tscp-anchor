@@ -312,7 +312,18 @@ pub fn prove_identity_bound(
         }
     }
 
-    // Stream order, step 1: the trace commitment.
+    // Stream order, step 1: the statement geometry, then the trace commitment.
+    //
+    // The shape has to be absorbed, not merely checked against the payload. A
+    // Merkle root does not distinguish a width-w matrix from its zero-padded
+    // width-w' image: PaddingFreeSponge pads a partial final block with the
+    // previous permutation output, so rows `[a]` and `[a,0,...,0]` reach the same
+    // leaf digest and therefore the same root (demonstrated in
+    // `batch-merkle/tests/width_binding.rs`). Putting (height, width) in the
+    // stream makes the declared shape part of the statement that every later
+    // challenge depends on, without changing the commitment format.
+    challenger.observe(BabyBear::from_u64(height as u64));
+    challenger.observe(BabyBear::from_u64(width as u64));
     let mmcs = new_batch_merkle();
     let (commitment, prover_data) = mmcs.commit_matrix(trace.clone());
     for digest in commitment.roots() {
@@ -487,6 +498,10 @@ where
     // here rather than accepted from the prover. A transported point that is
     // not the derived one is refused before any evaluation or weight is
     // consumed.
+    // Same statement geometry the prover absorbed, in the same order: the root
+    // alone does not pin the shape, so the shape is part of the stream.
+    challenger.observe(BabyBear::from_u64(out.trace_height as u64));
+    challenger.observe(BabyBear::from_u64(out.trace_width as u64));
     for digest in out.trace_commitment.roots() {
         challenger.observe(*digest);
     }
@@ -1028,5 +1043,60 @@ mod zero_alpha_tests {
             Err(IdentityError::Bound(BoundError::FriRejected)) => {}
             other => panic!("substituted DEEP eval must be rejected, got {other:?}"),
         }
+    }
+}
+
+/// The statement shape is part of the Fiat-Shamir stream.
+///
+/// A Merkle root does not pin the matrix shape it was built over: the sponge
+/// pads a partial final block with the previous permutation output, so a row
+/// `[a]` and its zero-padded image `[a,0,...,0]` share a leaf digest and hence a
+/// root (`batch-merkle/tests/width_binding.rs`). The shape is therefore absorbed
+/// explicitly, before the roots, on both sides. These tests hold that decision
+/// in place.
+#[cfg(test)]
+mod shape_binding_tests {
+    use super::identity_tests::honest;
+    use super::*;
+    use p3_baby_bear::default_babybear_poseidon2_16;
+    use p3_challenger::CanSample;
+
+    #[test]
+    fn declared_shape_is_absorbed_before_the_commitment() {
+        // Same root, different declared shape: the stream must diverge.
+        let root: [BabyBear; 8] = core::array::from_fn(|i| BabyBear::from_u64(i as u64 + 1));
+        let draw = |width: u64| -> BabyBear {
+            let mut ch = Challenger::new(default_babybear_poseidon2_16());
+            ch.observe(BabyBear::from_u64(8)); // trace height
+            ch.observe(BabyBear::from_u64(width)); // trace width
+            ch.observe(root);
+            ch.sample()
+        };
+        assert_ne!(
+            draw(2),
+            draw(3),
+            "the declared width must change the challenge stream, or the shape \
+             is only checked against the payload and never bound by it"
+        );
+    }
+
+    #[test]
+    fn padded_width_claim_is_refused_by_the_stream_not_by_row_lengths() {
+        // Forge a wider statement: pad each opened row so the claimed width is
+        // consistent with the payload, leaving the commitment untouched. The
+        // leaf digests are unchanged by the padding, so the opening still
+        // authenticates; what has to catch this is the transcript.
+        let mut out = honest();
+        out.trace_width = 3;
+        for opening in out.openings.iter_mut() {
+            opening.row.push(BabyBear::from_u64(0));
+        }
+        let mut ch = Challenger::new(default_babybear_poseidon2_16());
+        let err = verify_identity_bound(&out, &mut ch, 4)
+            .expect_err("a width claim the commitment never made must be refused");
+        assert!(
+            matches!(err, IdentityError::DeepPointNotDerived { .. }),
+            "expected the derived-point check to catch the shape change, got {err:?}"
+        );
     }
 }
