@@ -1,3 +1,4 @@
+use crate::fft::Radix2Interpolator;
 use crate::fri::{fold_domain, fri_fold_step};
 use crate::fri_protocol::{Challenger, FriCommitment};
 use crate::merkle::{verify_opening, Commitment, MerkleOpening, MerkleTree};
@@ -924,6 +925,12 @@ pub struct BoundedFriProof {
     pub roots: Vec<Commitment>,
     /// Leaf count of the terminal layer, `2^k`.
     pub terminal_len: usize,
+    /// Coefficients of the terminal polynomial, low to high. The prover
+    /// supplies this so the verifier can recompute the whole terminal layer
+    /// from it; it must have at most `terminal_coeff_bound(degree_bound,
+    /// rounds)` entries, and its evaluations over the terminal domain must
+    /// reproduce the committed terminal root exactly.
+    pub terminal_coeffs: Vec<BabyBear>,
     /// `query_proofs[q][r]` is fold round `r` for query `q`.
     pub query_proofs: Vec<Vec<FriQueryRound>>,
     pub query_indices: Vec<usize>,
@@ -935,12 +942,28 @@ pub struct BoundedFriProof {
 /// including the terminal one. The terminal layer is a complete evaluation set
 /// over a domain of size `terminal_len`, so the proof's claim is "the committed
 /// polynomial is close to one of degree `< terminal_len`".
+/// Maximum coefficient count of the terminal polynomial for a claim of
+/// `deg < degree_bound` after `rounds` binary folds:
+/// `floor((degree_bound - 1) / 2^rounds) + 1`.
+///
+/// This is the terminal *polynomial* length. It is **not** the terminal
+/// *evaluation* length (`domain.len() >> rounds`); the two coincide only in
+/// the degenerate no-fold case, and treating them as the same quantity is what
+/// leaves the degree claim unenforced.
+pub fn terminal_coeff_bound(degree_bound: usize, rounds: usize) -> usize {
+    if degree_bound == 0 {
+        return 0;
+    }
+    ((degree_bound - 1) >> rounds) + 1
+}
+
 pub fn fri_prove_bounded(
     evals: Vec<BabyBear>,
     domain: Vec<BabyBear>,
     challenger: &mut Challenger,
     num_queries: usize,
     terminal_len: usize,
+    degree_bound: usize,
 ) -> BoundedFriProof {
     let n = evals.len();
     assert!(
@@ -952,8 +975,13 @@ pub fn fri_prove_bounded(
         terminal_len.is_power_of_two() && terminal_len >= 2 && terminal_len <= n,
         "terminal layer must be a power of two, at least 2, and no larger than the domain"
     );
+    assert!(
+        degree_bound >= 1 && degree_bound <= n,
+        "the claimed degree bound must be at least 1 and no larger than the domain"
+    );
 
     let rounds = n.trailing_zeros() as usize - terminal_len.trailing_zeros() as usize;
+    let max_terminal_coeffs = terminal_coeff_bound(degree_bound, rounds);
 
     let mut current_evals = evals;
     let mut current_domain = domain;
@@ -984,6 +1012,16 @@ pub fn fri_prove_bounded(
         "the fold chain must end at the claimed terminal layer"
     );
 
+    // Terminal polynomial: interpolate the terminal layer and keep only the
+    // coefficients the verifier's degree bound allows. An in-bound input has
+    // zero coefficients above that bound, so truncation is lossless and the
+    // verifier's recomputation reproduces the committed terminal layer. An
+    // out-of-bound input loses its high coefficients here, and the verifier's
+    // recomputation then cannot reproduce the committed terminal root.
+    let terminal_omega = current_domain[1];
+    let mut terminal_coeffs = Radix2Interpolator::ifft(&current_evals, terminal_omega);
+    terminal_coeffs.truncate(max_terminal_coeffs);
+
     let initial_leaf_count = trees[0].leaves.len();
     let mut query_indices = Vec::with_capacity(num_queries);
     let mut query_proofs = Vec::with_capacity(num_queries);
@@ -1001,6 +1039,7 @@ pub fn fri_prove_bounded(
     BoundedFriProof {
         roots,
         terminal_len,
+        terminal_coeffs,
         query_proofs,
         query_indices,
     }
@@ -1017,6 +1056,7 @@ pub fn fri_verify_bounded<C>(
     challenger: &mut C,
     num_queries: usize,
     terminal_len: usize,
+    degree_bound: usize,
 ) -> bool
 where
     C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
@@ -1033,8 +1073,16 @@ where
         return false;
     }
 
+    if degree_bound == 0 || degree_bound > initial_leaf_count {
+        return false;
+    }
+
     let rounds =
         initial_leaf_count.trailing_zeros() as usize - terminal_len.trailing_zeros() as usize;
+    let max_terminal_coeffs = terminal_coeff_bound(degree_bound, rounds);
+    if max_terminal_coeffs == 0 || proof.terminal_coeffs.len() > max_terminal_coeffs {
+        return false;
+    }
     if proof.roots.len() != rounds + 1
         || proof.query_indices.len() != num_queries
         || proof.query_proofs.len() != num_queries
@@ -1059,6 +1107,22 @@ where
     }
     if domains[rounds].len() != terminal_len {
         return false;
+    }
+
+    // Condition D — terminal degree binding. The terminal layer must be
+    // exactly the evaluation of a polynomial whose coefficient count the
+    // verifier bounds. Recomputing the whole terminal vector and comparing
+    // roots makes this a deterministic check rather than a sampled one: a
+    // terminal layer that is not low-degree cannot reproduce the committed
+    // root, whatever the prover claims.
+    {
+        let terminal_domain = &domains[rounds];
+        let mut padded = proof.terminal_coeffs.clone();
+        padded.resize(terminal_len, BabyBear::ZERO);
+        let recomputed = Radix2Interpolator::fft(&padded, terminal_domain[1]);
+        if MerkleTree::build(recomputed).root() != proof.roots[rounds] {
+            return false;
+        }
     }
 
     for q in 0..num_queries {
@@ -1133,7 +1197,7 @@ mod bounded_tests {
         for (n, terminal) in [(16usize, 2usize), (16, 4), (16, 8), (32, 4), (64, 8)] {
             let (evals, domain) = evals_of(3, n);
             let mut pch = challenger();
-            let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, terminal);
+            let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, terminal, terminal);
             assert_eq!(
                 proof.roots.len(),
                 n.trailing_zeros() as usize - terminal.trailing_zeros() as usize + 1,
@@ -1141,7 +1205,7 @@ mod bounded_tests {
             );
             let mut vch = challenger();
             assert!(
-                fri_verify_bounded(&domain, &proof, &mut vch, 8, terminal),
+                fri_verify_bounded(&domain, &proof, &mut vch, 8, terminal, terminal),
                 "honest bounded proof rejected at n={n} terminal={terminal}"
             );
         }
@@ -1152,11 +1216,11 @@ mod bounded_tests {
         let (evals, domain) = evals_of(3, 16);
         let mut pch = challenger();
         // Prover folds to a single leaf, claiming a degree bound of 1.
-        let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 2);
+        let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 2, 2);
         let mut vch = challenger();
         // Verifier demands a terminal layer of 4: the shape no longer matches.
         assert!(
-            !fri_verify_bounded(&domain, &proof, &mut vch, 8, 4),
+            !fri_verify_bounded(&domain, &proof, &mut vch, 8, 4, 4),
             "a proof folded past the claimed bound must be refused"
         );
     }
@@ -1165,17 +1229,17 @@ mod bounded_tests {
     fn verifier_rejects_a_tampered_terminal_len_field() {
         let (evals, domain) = evals_of(3, 16);
         let mut pch = challenger();
-        let mut proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 4);
+        let mut proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 4, 4);
         proof.terminal_len = 2;
         let mut vch = challenger();
-        assert!(!fri_verify_bounded(&domain, &proof, &mut vch, 8, 4));
+        assert!(!fri_verify_bounded(&domain, &proof, &mut vch, 8, 4, 4));
     }
 
     #[test]
     fn verifier_rejects_a_tampered_terminal_root() {
         let (evals, domain) = evals_of(3, 16);
         let mut pch = challenger();
-        let mut proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 4);
+        let mut proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 4, 4);
         let last = proof.roots.len() - 1;
         let mut other_leaves = vec![BabyBear::from_u64(7); 4];
         other_leaves[0] += BabyBear::ONE;
@@ -1183,7 +1247,7 @@ mod bounded_tests {
         proof.roots[last] = other_tree.root();
         let mut vch = challenger();
         assert!(
-            !fri_verify_bounded(&domain, &proof, &mut vch, 8, 4),
+            !fri_verify_bounded(&domain, &proof, &mut vch, 8, 4, 4),
             "a substituted terminal root must break verification"
         );
     }
@@ -1192,13 +1256,132 @@ mod bounded_tests {
     fn verifier_rejects_an_out_of_range_terminal_len() {
         let (evals, domain) = evals_of(3, 16);
         let mut pch = challenger();
-        let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 4);
+        let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 4, 4);
         for bad in [0usize, 1, 3, 32] {
             let mut vch = challenger();
             assert!(
-                !fri_verify_bounded(&domain, &proof, &mut vch, 8, bad),
+                !fri_verify_bounded(&domain, &proof, &mut vch, 8, bad, 4),
                 "terminal_len={bad} must be refused"
             );
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Condition D: terminal degree binding.
+    //
+    // The obligation these tests encode: the terminal *evaluation* length is
+    // not the terminal *polynomial* length, and the verifier must bound the
+    // latter from its own degree parameter and then check the committed
+    // terminal layer against it.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn terminal_polynomial_length_is_not_terminal_evaluation_length() {
+        // Adjudicated example: N = 128, claim deg < 16, 3 folds.
+        assert_eq!(terminal_coeff_bound(16, 3), 2);
+        assert_ne!(terminal_coeff_bound(16, 3), 16);
+        // The two coincide only in the degenerate no-fold case.
+        assert_eq!(terminal_coeff_bound(16, 0), 16);
+        // Monotone in the fold count, and never zero for a live bound.
+        assert!(terminal_coeff_bound(16, 5) <= terminal_coeff_bound(16, 3));
+        assert_eq!(terminal_coeff_bound(1, 4), 1);
+        assert_eq!(terminal_coeff_bound(0, 4), 0);
+    }
+
+    #[test]
+    fn honest_boundary_degree_is_accepted() {
+        // deg == D - 1 sits exactly on the claimed bound.
+        for (n, d, terminal) in [(128usize, 15usize, 16usize), (64, 7, 8), (32, 3, 4)] {
+            let (evals, domain) = evals_of(d, n);
+            let mut pch = challenger();
+            let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, terminal, d + 1);
+            let mut vch = challenger();
+            assert!(
+                fri_verify_bounded(&domain, &proof, &mut vch, 8, terminal, d + 1),
+                "deg {d} under a claim of deg < {} must verify",
+                d + 1
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_binding_rejects_a_quotient_above_the_bound() {
+        // Degrees 100 / 300 / 1000 under a claim of deg < 16. Before the
+        // terminal binding these were all accepted; the fold-consistency
+        // checks alone cannot see the degree.
+        for (n, d) in [(128usize, 100usize), (512, 300), (1024, 1000)] {
+            let (evals, domain) = evals_of(d, n);
+            let mut pch = challenger();
+            let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 16, 16);
+            let mut vch = challenger();
+            assert!(
+                !fri_verify_bounded(&domain, &proof, &mut vch, 8, 16, 16),
+                "deg {d} at n={n} must be refused under a claim of deg < 16"
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_binding_rejects_a_tampered_terminal_polynomial() {
+        let (evals, domain) = evals_of(15, 128);
+        let mut pch = challenger();
+        let mut proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 16, 16);
+        assert!(!proof.terminal_coeffs.is_empty());
+        proof.terminal_coeffs[0] += BabyBear::ONE;
+        let mut vch = challenger();
+        assert!(
+            !fri_verify_bounded(&domain, &proof, &mut vch, 8, 16, 16),
+            "a mutated terminal coefficient must break the terminal root"
+        );
+    }
+
+    #[test]
+    fn terminal_binding_rejects_an_over_long_terminal_polynomial() {
+        let (evals, domain) = evals_of(15, 128);
+        let mut pch = challenger();
+        let mut proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 16, 16);
+        // The verifier's bound is 2 coefficients at this shape; a third
+        // coefficient is a claim the verifier never granted.
+        while proof.terminal_coeffs.len() < 3 {
+            proof.terminal_coeffs.push(BabyBear::ZERO);
+        }
+        let mut vch = challenger();
+        assert!(
+            !fri_verify_bounded(&domain, &proof, &mut vch, 8, 16, 16),
+            "a terminal polynomial longer than the verifier's bound must be refused"
+        );
+    }
+
+    #[test]
+    fn terminal_binding_refuses_a_vacuous_degree_bound() {
+        let (evals, domain) = evals_of(3, 16);
+        let mut pch = challenger();
+        let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 4, 4);
+        for bad in [0usize, 17, 1_000] {
+            let mut vch = challenger();
+            assert!(
+                !fri_verify_bounded(&domain, &proof, &mut vch, 8, 4, bad),
+                "degree_bound={bad} must be refused at n=16"
+            );
+        }
+    }
+
+    #[test]
+    fn prover_and_verifier_agree_on_the_terminal_shape() {
+        // Both sides derive the fold count, the terminal layer length and the
+        // terminal polynomial length from verifier-owned (n, degree_bound).
+        for (n, db) in [(16usize, 16usize), (128, 16), (128, 128), (1024, 16)] {
+            let (evals, domain) = evals_of(3, n);
+            let terminal = (1usize << db.trailing_zeros()).min(n);
+            let mut pch = challenger();
+            let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, terminal, db);
+            let rounds = n.trailing_zeros() as usize - terminal.trailing_zeros() as usize;
+            assert_eq!(proof.roots.len(), rounds + 1);
+            assert!(proof.terminal_coeffs.len() <= terminal_coeff_bound(db, rounds));
+            let mut vch = challenger();
+            assert!(fri_verify_bounded(
+                &domain, &proof, &mut vch, 8, terminal, db
+            ));
         }
     }
 }

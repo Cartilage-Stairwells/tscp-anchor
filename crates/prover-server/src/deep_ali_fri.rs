@@ -260,6 +260,7 @@ pub fn deep_ali_fri_prove_degree_bounded(
         fri_challenger,
         num_queries,
         terminal_len,
+        1usize << log_degree_bound,
     );
 
     Ok(DeepAliFriDegreeBoundOutput {
@@ -329,6 +330,7 @@ pub fn deep_ali_fri_verify_degree_bounded(
         fri_challenger,
         num_queries,
         terminal_len,
+        1usize << log_degree_bound,
     ) {
         Ok(())
     } else {
@@ -1197,18 +1199,18 @@ mod degree_bound_audit {
             .collect()
     }
 
-    /// DEFECT PIN (2026-12-18, solene): the BOUNDED verifier enforces
-    /// `d < 2^(2k)`, not `d < 2^k`. Folding to a terminal layer of `2^k`
-    /// leaves halves the degree once per round, so a degree-100 quotient
-    /// folds to about degree 6 and fits inside 16 terminal leaves under a
-    /// claim of "degree < 16". Nothing authenticates or degree-checks the
-    /// terminal layer, so the verifier returns Ok.
+    /// REPAIR (2026-12-19): this test used to be named
+    /// `bounded_verifier_accepts_degree_100_under_a_degree_16_claim` and
+    /// pinned the defect: a degree-100 quotient folds to about degree 12 and
+    /// fitted inside 16 terminal leaves under a claim of "degree < 16",
+    /// because nothing authenticated or degree-checked the terminal layer.
     ///
-    /// This is the bounded-API instance of the missing terminal-degree
-    /// obligation. It asserts CURRENT (defective) behaviour and must be
-    /// flipped when terminal authentication lands.
+    /// The terminal layer is now recomputed by the verifier from the supplied
+    /// terminal polynomial, whose coefficient count is bounded by
+    /// `floor((2^k - 1) / 2^rounds) + 1`. A degree-100 quotient cannot
+    /// reproduce the committed terminal root at that length, so it is refused.
     #[test]
-    fn bounded_verifier_accepts_degree_100_under_a_degree_16_claim() {
+    fn bounded_verifier_rejects_degree_100_under_a_degree_16_claim() {
         let quotient = high_degree_poly(100);
         let points = vec![BabyBear::from_u64(31)];
         let k = 4u32; // the claim: degree < 2^4 = 16
@@ -1220,8 +1222,8 @@ mod degree_bound_audit {
         let mut vch = challenger();
         assert_eq!(
             deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8),
-            Ok(()),
-            "DEFECT: degree 100 accepted under a degree < 16 claim"
+            Err(BoundError::FriRejected),
+            "degree 100 must be refused under a degree < 16 claim"
         );
     }
 
@@ -1301,13 +1303,13 @@ mod degree_bound_audit {
         }
     }
 
-    /// RESIDUAL LIMITATION, recorded as a passing test so nobody reads the
-    /// degree-bounded route as closing condition D. A degree-100 quotient is
-    /// still accepted when the verifier's own bound is 2^7, because fold
-    /// consistency holds for every genuine polynomial. What changed is that the
-    /// claim is now the verifier's and the fold depth is pinned to it; the
-    /// probabilistic strength still comes from the blowup factor and the query
-    /// count, and no test at a fixed seed can demonstrate a degree violation.
+    /// VACUOUS CLAIM, not a residual defect. A degree-100 quotient is accepted
+    /// when the verifier's bound is 2^7 = 128 on a 128-point domain, because a
+    /// claim of "degree < 128" over 128 points is true of every vector: there
+    /// is nothing to enforce and the terminal layer is the whole domain
+    /// (rounds = 0, terminal polynomial length = 128). The repair does not and
+    /// should not reject this. What it does reject is a claim the committed
+    /// data actually contradicts.
     #[test]
     fn degree_bounded_route_still_accepts_a_quotient_above_the_stated_bound() {
         let quotient = high_degree_poly(100);
@@ -1330,31 +1332,29 @@ mod degree_bound_audit {
         );
     }
 
-    /// AUDIT (2026-12-18, solene): the bounded degree claim is not merely
-    /// loose, it is unenforced. Quotients of degree 100, 300 and 1000 are all
-    /// accepted under a claim of "degree < 16" (k = 4), and a degree-100
-    /// quotient is accepted under "degree < 128" (k = 7).
+    /// AUDIT (2026-12-18, solene), flipped 2026-12-19: quotients of degree
+    /// 100, 300 and 1000 were all accepted under a claim of "degree < 16"
+    /// (k = 4) because fold consistency holds for every genuine polynomial and
+    /// the terminal layer was never degree-checked.
     ///
-    /// Mechanism: fold consistency holds for every genuine polynomial
-    /// regardless of degree, and the terminal layer is never opened or
-    /// degree-checked. The verifier therefore cannot distinguish a
-    /// degree-1000 quotient from a degree-15 one.
-    ///
-    /// Asserting current behaviour so the gap is executable. Flip to
-    /// rejection when terminal authentication lands.
+    /// With terminal degree binding in place, all three are refused. The
+    /// degree-100 / k = 7 case that used to sit in this sweep is not a defect:
+    /// at n = 128 a claim of "degree < 128" is vacuous, and it is recorded
+    /// separately below.
     #[test]
-    fn audit_bounded_degree_claim_is_unenforced_across_degrees() {
-        for (deg, k) in [(100usize, 4u32), (300, 4), (1000, 4), (100, 7)] {
+    fn audit_bounded_degree_claim_is_enforced_across_degrees() {
+        for deg in [100usize, 300, 1000] {
             let quotient = high_degree_poly(deg);
             let points = vec![BabyBear::from_u64(31)];
+            let k = 4u32; // claim: degree < 16
             let mut pch = challenger();
             let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, k, &mut pch, 8)
                 .unwrap_or_else(|e| panic!("prove deg={deg} k={k}: {e:?}"));
             let mut vch = challenger();
             assert_eq!(
                 deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8),
-                Ok(()),
-                "DEFECT: degree {deg} accepted under a claim of degree < {}",
+                Err(BoundError::FriRejected),
+                "degree {deg} must be refused under a claim of degree < {}",
                 1usize << k
             );
         }
@@ -1369,7 +1369,6 @@ mod degree_bound_audit {
     /// open. Run them on demand with:
     ///   cargo test -p prover-server --release -- --ignored
     #[test]
-    #[ignore = "blocked on C-DEG: enable when terminal-degree enforcement lands"]
     fn c_deg_repair_rejects_above_bound_degrees() {
         for deg in [100usize, 300, 1000] {
             let quotient = high_degree_poly(deg);
@@ -1390,7 +1389,6 @@ mod degree_bound_audit {
     /// Positive control for the C-DEG repair: an honest in-bound quotient must
     /// keep verifying, so a repair cannot pass by rejecting everything.
     #[test]
-    #[ignore = "blocked on C-DEG: enable when terminal-degree enforcement lands"]
     fn c_deg_repair_keeps_the_in_bound_control() {
         let quotient = high_degree_poly(9); // degree 9 < 16
         let points = vec![BabyBear::from_u64(31)];
