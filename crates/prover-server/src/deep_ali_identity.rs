@@ -470,12 +470,12 @@ pub fn prove_identity_degree_bounded(
             log_degree_bound,
         )));
     }
-    let degree_bound = 1usize.checked_shl(log_degree_bound).ok_or_else(|| {
-        IdentityError::Bound(BoundError::DegreeBound(log_degree_bound))
-    })?;
-    let n = degree_bound.checked_mul(2).ok_or_else(|| {
-        IdentityError::Bound(BoundError::DegreeBound(log_degree_bound))
-    })?;
+    let degree_bound = 1usize
+        .checked_shl(log_degree_bound)
+        .ok_or_else(|| IdentityError::Bound(BoundError::DegreeBound(log_degree_bound)))?;
+    let n = degree_bound
+        .checked_mul(2)
+        .ok_or_else(|| IdentityError::Bound(BoundError::DegreeBound(log_degree_bound)))?;
 
     // The codeword domain is `2 * 2^k`, fixed by the verifier-owned bound and
     // therefore known before any combination weight is drawn. The committed
