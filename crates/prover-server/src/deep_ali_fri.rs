@@ -1596,6 +1596,22 @@ mod bound_tests {
     // ── Round trip ──────────────────────────────────────────────────────
 
     #[test]
+    fn raw_deep_ali_transcript_binds_statement_profile() {
+        let mut k3 = challenger();
+        observe_deep_ali_fri_profile(&mut k3, true, 8, 4, 16, 3, 4, 1);
+        let k3_challenge: BabyBear = k3.sample();
+
+        let mut k4 = challenger();
+        observe_deep_ali_fri_profile(&mut k4, true, 8, 4, 16, 4, 4, 1);
+        let k4_challenge: BabyBear = k4.sample();
+
+        assert_ne!(
+            k3_challenge, k4_challenge,
+            "different degree-bound profiles must not share the same transcript prefix"
+        );
+    }
+
+    #[test]
     fn duplicate_deep_points_are_rejected() {
         assert_eq!(
             check_points_distinct(&[point(31), point(31)]),
