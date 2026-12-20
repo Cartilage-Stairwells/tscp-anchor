@@ -370,6 +370,9 @@ pub fn prove_identity_bound(
     let height = trace.height();
     let width = trace.width();
     check_trace_height(height)?;
+    if num_queries == 0 {
+        return Err(IdentityError::Bound(BoundError::ZeroQueries));
+    }
     if width == 0 {
         return Err(IdentityError::TraceWidth(width));
     }
