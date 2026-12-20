@@ -219,16 +219,44 @@ pub fn fri_prove(
     challenger: &mut Challenger,
     num_queries: usize,
 ) -> FriProof {
+    fri_prove_inner(evals, domain, challenger, num_queries, true, true)
+}
+
+/// Compatibility-only reproduction of the pre-profile FRI v1 transcript.
+///
+/// This path deliberately preserves historical arbitrary-domain behavior for
+/// frozen oracle-bridge fixtures. It omits the v2 transcript profile and does
+/// not establish a sound FRI statement for noncanonical domains. New protocol
+/// code must use `fri_prove` or the bounded prover.
+pub fn fri_prove_legacy_v1_unchecked_domain(
+    evals: Vec<BabyBear>,
+    domain: Vec<BabyBear>,
+    challenger: &mut Challenger,
+    num_queries: usize,
+) -> FriProof {
+    fri_prove_inner(evals, domain, challenger, num_queries, false, false)
+}
+
+fn fri_prove_inner(
+    evals: Vec<BabyBear>,
+    domain: Vec<BabyBear>,
+    challenger: &mut Challenger,
+    num_queries: usize,
+    bind_profile: bool,
+    require_canonical_domain: bool,
+) -> FriProof {
     let n = evals.len();
     assert!(
         n >= 2 && n.is_power_of_two(),
         "initial evaluation count must be a power of two of size at least two"
     );
     assert_eq!(domain.len(), n, "domain length must equal evaluation count");
-    assert!(
-        is_canonical_domain(&domain),
-        "FRI prover requires the canonical natural-order two-adic domain"
-    );
+    if require_canonical_domain {
+        assert!(
+            is_canonical_domain(&domain),
+            "FRI prover requires the canonical natural-order two-adic domain"
+        );
+    }
     let expected_rounds = n.trailing_zeros() as usize;
 
     let mut current_evals = evals;
@@ -236,7 +264,9 @@ pub fn fri_prove(
     let mut roots = Vec::with_capacity(expected_rounds + 1);
     let mut trees = Vec::with_capacity(expected_rounds + 1);
 
-    observe_fri_profile(challenger, false, &current_domain, 1, 0, num_queries);
+    if bind_profile {
+        observe_fri_profile(challenger, false, &current_domain, 1, 0, num_queries);
+    }
     let initial_tree = MerkleTree::build(current_evals.clone());
     let initial_root = initial_tree.root();
     challenger.observe(initial_root.clone());
@@ -307,11 +337,42 @@ pub fn fri_verify<C>(
 where
     C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
 {
+    fri_verify_inner(domain, proof, challenger, num_queries, true, true)
+}
+
+/// Compatibility-only verifier for the pre-profile FRI v1 transcript.
+///
+/// This deliberately retains the historical arbitrary-domain behavior needed
+/// by frozen oracle-bridge fixtures. It is not a soundness claim for arbitrary
+/// domains and must not be used by new protocol verification paths.
+pub fn fri_verify_legacy_v1_unchecked_domain<C>(
+    domain: &[BabyBear],
+    proof: &FriProof,
+    challenger: &mut C,
+    num_queries: usize,
+) -> bool
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
+    fri_verify_inner(domain, proof, challenger, num_queries, false, false)
+}
+
+fn fri_verify_inner<C>(
+    domain: &[BabyBear],
+    proof: &FriProof,
+    challenger: &mut C,
+    num_queries: usize,
+    bind_profile: bool,
+    require_canonical_domain: bool,
+) -> bool
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
     let initial_leaf_count = domain.len();
     if num_queries == 0
         || initial_leaf_count < 2
         || !initial_leaf_count.is_power_of_two()
-        || !is_canonical_domain(domain)
+        || (require_canonical_domain && !is_canonical_domain(domain))
     {
         return false;
     }
@@ -325,7 +386,9 @@ where
     }
 
     // Re-derive the same FRI profile before the commitment root.
-    observe_fri_profile(challenger, false, domain, 1, 0, num_queries);
+    if bind_profile {
+        observe_fri_profile(challenger, false, domain, 1, 0, num_queries);
+    }
     // Re-derive betas the same way the prover did, observing the same
     // roots in the same order.
     challenger.observe(proof.commitment.roots[0].clone());
