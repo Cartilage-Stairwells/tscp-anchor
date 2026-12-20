@@ -1,0 +1,107 @@
+manifest_version = 1
+historical_fixture_count = 12
+new_fixture_count = 1
+baseline_commit = "3fee345dedd73d9ea3d9f7103dc49170ff8ac54f"
+
+[[fixtures]]
+path = "existing_avx512_receipt.json"
+kind = "historical"
+expected_disposition = "HOLD"
+expected_reason_codes = ["E_EVIDENCE_NOT_FOUND"]
+sha256 = "bb9f7a61c55b67ada43be2e4d42f92e6e2544784f6b6b91d60958245e00b6e95"
+baseline_git_blob_sha1 = "23144e5b8109c121352aaf5f9d85907e912357ee"
+
+[[fixtures]]
+path = "existing_avx512_receipt_aligned.json"
+kind = "historical"
+expected_disposition = "HOLD"
+expected_reason_codes = ["E_EVIDENCE_NOT_FOUND"]
+sha256 = "1aa1791073ec8f87380cd028bb36f77617fe183a9f5e02f34d9fd356f4fd32d9"
+baseline_git_blob_sha1 = "930f30a4b4fdf62683d79c1225f10e66a0fcf97d"
+
+[[fixtures]]
+path = "existing_avx512_receipt_closed.json"
+kind = "historical"
+expected_disposition = "HOLD"
+expected_reason_codes = ["E_EVIDENCE_NOT_FOUND"]
+sha256 = "9e8846577d127b0a367ed821858c987db97024477a75f3b925c650a43d950864"
+baseline_git_blob_sha1 = "03004ddfb76cf6af1c2a670b4ffb2f3777996175"
+
+[[fixtures]]
+path = "historical_receipt_0205722.json"
+kind = "historical"
+expected_disposition = "FAILED"
+expected_reason_codes = ["E_FALLBACK_USED", "E_HARDWARE_CONTRADICTION", "E_SCOPE_CONTRADICTION", "E_EVIDENCE_NOT_FOUND"]
+sha256 = "21743a5349d4df2b38c85d58e3f7ae5bd541bd901aa1aa5bf7b5039a234c1e38"
+baseline_git_blob_sha1 = "2d0611ac16b49d8fd77684f56c939caa79f9f567"
+
+[[fixtures]]
+path = "issue27_authority_confusion.json"
+kind = "historical"
+expected_disposition = "FAILED"
+expected_reason_codes = ["E_AUTHORITY_CLAIMED", "E_EVIDENCE_NOT_FOUND"]
+sha256 = "39d858e68768c51f8dd07a35dbc3cbc1297972a92ddfe9e5288f8715fb9777c9"
+baseline_git_blob_sha1 = "01cbad113e630b0bc71e62426598ca8667061216"
+
+[[fixtures]]
+path = "issue27_build_mismatch.json"
+kind = "historical"
+expected_disposition = "FAILED"
+expected_reason_codes = ["E_BUILD_HASH_INVALID", "E_BUILD_HASH_MISMATCH", "E_EVIDENCE_NOT_FOUND"]
+sha256 = "91af71f503f85fbb8056b458eae7988e2985f51cf75e047fd8fe07025372e938"
+baseline_git_blob_sha1 = "de54f2cba9aedc4cae4dc0cc18d8a3ee2ed8e2c2"
+
+[[fixtures]]
+path = "issue27_fallback_injection.json"
+kind = "historical"
+expected_disposition = "FAILED"
+expected_reason_codes = ["E_FALLBACK_USED", "E_HARDWARE_CONTRADICTION", "E_ZERO_CASE_PASS", "E_EVIDENCE_NOT_FOUND"]
+sha256 = "c6bc07908163e5b5e110d1bf9ab820cf90eaebb8e756a58b0db2242b8c477bb7"
+baseline_git_blob_sha1 = "20a2ca65b5966eaa2545a74586263fc4fea08af9"
+
+[[fixtures]]
+path = "issue27_missing_hardware.json"
+kind = "historical"
+expected_disposition = "FAILED"
+expected_reason_codes = ["E_FALLBACK_USED", "E_HARDWARE_CONTRADICTION", "E_ZERO_CASE_PASS", "E_SCOPE_CONTRADICTION", "E_EVIDENCE_NOT_FOUND"]
+sha256 = "2d29df89d2adbb482dbad90dc7b078b1443f670a002723185310e0a91a1aa7eb"
+baseline_git_blob_sha1 = "d1c9f3deff5ac07d9b8543b12ca7c6efc5f4ee05"
+
+[[fixtures]]
+path = "issue27_observer_coupling.json"
+kind = "historical"
+expected_disposition = "FAILED"
+expected_reason_codes = ["E_OBSERVER_COUPLED", "E_EVIDENCE_NOT_FOUND"]
+sha256 = "6eae5f9bbc91040f9997626c86e5ed0d38f56c53b56e4ba6b04eada501e8752d"
+baseline_git_blob_sha1 = "cfeb8f7920a8d080ee3527f49fbf74ea59c549c1"
+
+[[fixtures]]
+path = "issue27_scope_violation.json"
+kind = "historical"
+expected_disposition = "FAILED"
+expected_reason_codes = ["E_SCOPE_CONTRADICTION", "E_EVIDENCE_NOT_FOUND"]
+sha256 = "ea711ea2e096ac15fa3a6076dde77648dc4abdf3bf5213451b731a4716f214d0"
+baseline_git_blob_sha1 = "f6fe29a463cf7684dd57cd5b4f6d9db6d4e68482"
+
+[[fixtures]]
+path = "issue27_symbol_identity_trap.json"
+kind = "historical"
+expected_disposition = "FAILED"
+expected_reason_codes = ["E_FALLBACK_USED", "E_EVIDENCE_NOT_FOUND"]
+sha256 = "ecd5f1edce2e4efb9bf3e27e9fbda37155905386d6dd16b88aca130146d03f4f"
+baseline_git_blob_sha1 = "6ba9d077755752c27f15fef6279d1bfd938a80cd"
+
+[[fixtures]]
+path = "valid_avx512_receipt.json"
+kind = "historical"
+expected_disposition = "HOLD"
+expected_reason_codes = ["E_EVIDENCE_NOT_FOUND"]
+sha256 = "8fc65b7afb4860fbc9b2c6ef9ce5148e6d52253cec660d6ba78afcb1f8a6da15"
+baseline_git_blob_sha1 = "791c586c9669d11120c538600856fb7f7935b812"
+
+[[fixtures]]
+path = "fixtures/v2/receipts/synthetic_limited.json"
+kind = "synthetic_v2_positive_control"
+expected_disposition = "LIMITED"
+expected_reason_codes = ["W_AUTHENTICITY_UNVERIFIED"]
+sha256 = "d63a283672a711d12042b0e187f82e7ace3abb241dae7a7dd98e72517d12762d"
