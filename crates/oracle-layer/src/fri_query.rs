@@ -725,6 +725,7 @@ mod transcript_binding_tests {
     struct RecordingChallenger {
         inner: Challenger,
         samples: Vec<BabyBear>,
+        uniform_samples: Vec<usize>,
     }
 
     impl RecordingChallenger {
@@ -732,6 +733,7 @@ mod transcript_binding_tests {
             Self {
                 inner: Challenger::new(default_babybear_poseidon2_16()),
                 samples: Vec::new(),
+                uniform_samples: Vec::new(),
             }
         }
     }
@@ -765,6 +767,17 @@ mod transcript_binding_tests {
     impl CanSampleBits<usize> for RecordingChallenger {
         fn sample_bits(&mut self, bits: usize) -> usize {
             self.inner.sample_bits(bits)
+        }
+    }
+
+    impl CanSampleUniformBits<BabyBear> for RecordingChallenger {
+        fn sample_uniform_bits<const RESAMPLE: bool>(
+            &mut self,
+            bits: usize,
+        ) -> Result<usize, ResamplingError> {
+            let index = self.inner.sample_uniform_bits::<RESAMPLE>(bits)?;
+            self.uniform_samples.push(index);
+            Ok(index)
         }
     }
 
@@ -885,6 +898,46 @@ mod transcript_binding_tests {
             &rec2.samples[tail_start..],
             &baseline[tail_start..],
             "query-index draws must depend on the final root"
+        );
+    }
+
+    #[test]
+    fn bounded_query_indices_use_rejection_backed_uniform_bits() {
+        let n = 16usize;
+        let omega = {
+            let g = BabyBear::from_u64(31);
+            g.exp_u64((BabyBear::ORDER_U64 - 1) / n as u64)
+        };
+        let mut coeffs = vec![
+            BabyBear::ONE,
+            BabyBear::from_u64(2),
+            BabyBear::from_u64(3),
+            BabyBear::from_u64(4),
+        ];
+        coeffs.resize(n, BabyBear::ZERO);
+        let evals = Radix2Interpolator::fft(&coeffs, omega);
+        let domain: Vec<BabyBear> = (0..n as u64).map(|i| omega.exp_u64(i)).collect();
+
+        let mut prover = Challenger::new(default_babybear_poseidon2_16());
+        let proof = fri_prove_bounded(evals, domain.clone(), &mut prover, 8, 8, 8);
+
+        let mut verifier = RecordingChallenger::new();
+        assert!(fri_verify_bounded(
+            &domain,
+            &proof,
+            &mut verifier,
+            8,
+            8,
+            8,
+        ));
+        assert_eq!(
+            verifier.uniform_samples,
+            proof.query_indices,
+            "bounded verifier must derive each index through sample_uniform_bits"
+        );
+        assert!(
+            verifier.uniform_samples.iter().all(|&i| i < n),
+            "uniform bit sampling must stay inside the power-of-two query domain"
         );
     }
 
