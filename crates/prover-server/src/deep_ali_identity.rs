@@ -312,6 +312,52 @@ fn sample_out_of_domain<C: FieldChallenger<BabyBear>>(
     }
 }
 
+/// Bind the identity statement and its verifier-owned profile before the trace
+/// commitment root. Numeric IDs are draft protocol identifiers, not a frozen
+/// production profile.
+fn observe_identity_profile<C: CanObserve<BabyBear>>(
+    challenger: &mut C,
+    bounded: bool,
+    trace_height: usize,
+    trace_width: usize,
+    codeword_domain_size: usize,
+    log_degree_bound: u32,
+    num_fri_queries: usize,
+    num_identity_queries: usize,
+) {
+    let values = [
+        0x54534350u64, // TSCP
+        0x4445414c,    // DEEP
+        0x4944454e,    // IDEN
+        0x54495459,    // TITY
+        1,             // transcript profile version
+        if bounded { 2 } else { 1 },
+        1,             // BabyBear field identifier
+        1,             // BatchMerkle commitment identifier
+        0,             // unshifted two-adic subgroup/coset identifier
+        1,             // Poseidon2/BabyBear field-challenge profile
+        1,             // distinct DEEP rejection sampler
+        1,             // nonzero alpha sampler
+        1,             // FRI query-index rejection sampler
+        1,             // FRI queries sampled with replacement
+        u64::try_from(trace_height).expect("trace height fits u64"),
+        u64::try_from(trace_width).expect("trace width fits u64"),
+        u64::try_from(codeword_domain_size).expect("codeword domain fits u64"),
+        u64::from(log_degree_bound),
+        u64::try_from(num_fri_queries).expect("FRI query count fits u64"),
+        u64::try_from(num_identity_queries).expect("identity query count fits u64"),
+    ];
+    for value in values {
+        assert!(
+            value < BabyBear::ORDER_U64,
+            "identity transcript profile values must be canonical BabyBear elements"
+        );
+        challenger.observe(BabyBear::from_u64(value));
+    }
+    challenger.observe(crate::deep_ali_fri::primitive_root(trace_height));
+    challenger.observe(crate::deep_ali_fri::primitive_root(codeword_domain_size));
+}
+
 pub fn prove_identity_bound(
     trace: &RowMajorMatrix<BabyBear>,
     columns: &[usize],
@@ -336,6 +382,11 @@ pub fn prove_identity_bound(
             });
         }
     }
+
+    // Bind the protocol profile before the trace commitment root.
+    observe_identity_profile(
+        challenger, false, height, width, height, 0, num_queries, columns.len(),
+    );
 
     // Stream order, step 1: the trace commitment.
     let mmcs = new_batch_merkle();
@@ -497,6 +548,18 @@ pub fn prove_identity_degree_bounded(
             trace_height: height,
         });
     }
+    // Bind the bounded identity profile before the trace commitment root.
+    observe_identity_profile(
+        challenger,
+        true,
+        height,
+        width,
+        n,
+        log_degree_bound,
+        num_queries,
+        columns.len(),
+    );
+
     let omega = crate::deep_ali_fri::primitive_root(n);
     let mut ext_cols: Vec<Vec<BabyBear>> = Vec::with_capacity(width);
     for c in 0..width {
@@ -661,6 +724,9 @@ fn verify_identity_core<C, F>(
     quotient_len: usize,
     domain_size: usize,
     num_queries: usize,
+    bounded_profile: bool,
+    profile_domain_size: usize,
+    log_degree_bound: u32,
     query_indices: &[usize],
     query_proofs: &[Vec<FriQueryRound>],
     challenger: &mut C,
@@ -735,6 +801,18 @@ where
             trace_height,
         });
     }
+
+    // Replay the same statement/profile before observing the trace root.
+    observe_identity_profile(
+        challenger,
+        bounded_profile,
+        trace_height,
+        trace_width,
+        profile_domain_size,
+        log_degree_bound,
+        num_queries,
+        queries.len(),
+    );
 
     // Replay the stream: commitment, then the DEEP points, which are drawn
     // here rather than accepted from the prover. A transported point that is
@@ -908,6 +986,9 @@ where
         out.quotient_len,
         out.domain_size,
         num_queries,
+        false,
+        out.trace_height,
+        0,
         &out.proof.query_indices,
         &out.proof.query_proofs,
         challenger,
@@ -1001,6 +1082,9 @@ where
         out.quotient_len,
         out.domain_size,
         num_queries,
+        true,
+        out.domain_size,
+        log_degree_bound,
         &out.proof.query_indices,
         &out.proof.query_proofs,
         challenger,
