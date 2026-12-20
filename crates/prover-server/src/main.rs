@@ -1150,8 +1150,7 @@ mod tests {
         );
 
         let mut bad_deep_point = valid_wire.clone();
-        bad_deep_point.base.deep_points[0] =
-            (bad_deep_point.base.deep_points[0] + 1) % 2013265921;
+        bad_deep_point.base.deep_points[0] = (bad_deep_point.base.deep_points[0] + 1) % 2013265921;
         assert_eq!(
             post_full_identity(state.clone(), &bad_deep_point).await,
             StatusCode::UNPROCESSABLE_ENTITY
