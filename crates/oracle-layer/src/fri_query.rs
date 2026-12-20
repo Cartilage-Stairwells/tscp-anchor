@@ -17,7 +17,7 @@ fn uniform_index_from_field_sample(raw: BabyBear, domain_size: usize) -> Option<
         return None;
     }
     let domain_size = u64::try_from(domain_size).ok()?;
-    let modulus = BabyBear::ORDER_U64;
+    let modulus = u64::from(BabyBear::ORDER_U32);
     if domain_size > modulus {
         return None;
     }
@@ -29,14 +29,11 @@ fn uniform_index_from_field_sample(raw: BabyBear, domain_size: usize) -> Option<
 /// Sample an unbiased FRI query index, rejecting the incomplete modulo tail.
 /// Queries are sampled independently (with replacement); the soundness
 /// calculation must use that exact query model.
-fn sample_uniform_index_with(
-    domain_size: usize,
-    mut sample: impl FnMut() -> BabyBear,
-) -> usize {
+fn sample_uniform_index_with(domain_size: usize, mut sample: impl FnMut() -> BabyBear) -> usize {
     assert!(
         domain_size >= 2
             && domain_size.is_power_of_two()
-            && u64::try_from(domain_size).is_ok_and(|size| size <= BabyBear::ORDER_U64),
+            && u64::try_from(domain_size).is_ok_and(|size| size <= u64::from(BabyBear::ORDER_U32)),
         "FRI query domain must be a power of two between 2 and the field order"
     );
     loop {
@@ -51,6 +48,82 @@ fn sample_uniform_index<C: FieldChallenger<BabyBear>>(
     domain_size: usize,
 ) -> usize {
     sample_uniform_index_with(domain_size, || challenger.sample())
+}
+
+/// Historical v1 query mapping. Kept only for byte/transcript compatibility
+/// with proofs produced before rejection sampling was introduced.
+fn legacy_index_from_field_sample(raw: BabyBear, domain_size: usize) -> usize {
+    debug_assert!(domain_size >= 2 && domain_size.is_power_of_two());
+    (raw.as_canonical_u32() as usize) % domain_size
+}
+
+fn sample_legacy_index<C: FieldChallenger<BabyBear>>(
+    challenger: &mut C,
+    domain_size: usize,
+) -> usize {
+    legacy_index_from_field_sample(challenger.sample(), domain_size)
+}
+
+/// Check that the supplied domain is the canonical natural-order
+/// unshifted two-adic subgroup expected by the fold map.
+fn is_canonical_domain(domain: &[BabyBear]) -> bool {
+    let n = domain.len();
+    if n < 2 || !n.is_power_of_two() || domain[0] != BabyBear::ONE {
+        return false;
+    }
+    let omega = domain[1];
+    if omega.exp_u64(n as u64) != BabyBear::ONE || omega.exp_u64((n / 2) as u64) != -BabyBear::ONE {
+        return false;
+    }
+    let mut expected = BabyBear::ONE;
+    for &actual in domain {
+        if actual != expected {
+            return false;
+        }
+        expected *= omega;
+    }
+    true
+}
+
+/// Bind the FRI profile before observing its first commitment root. The
+/// descriptor fixes the field, commitment, domain generator/coset, terminal
+/// schedule, query sampler, and with-replacement query model for this draft.
+fn observe_fri_profile<C: CanObserve<BabyBear>>(
+    challenger: &mut C,
+    bounded: bool,
+    domain: &[BabyBear],
+    terminal_len: usize,
+    degree_bound: usize,
+    num_queries: usize,
+) {
+    assert!(domain.len() >= 2 && domain.len().is_power_of_two());
+    let values = [
+        0x54534350u64, // TSCP
+        0x46524931,    // FRI1
+        1,             // profile version
+        if bounded { 1 } else { 0 },
+        1, // BabyBear field identifier
+        1, // DuplexChallenger<BabyBear, Poseidon2BabyBear<16>, 16, 8>
+        1, // Merkle commitment identifier
+        0, // unshifted two-adic subgroup/coset identifier
+        1, // maximum-exact-fold terminal schedule
+        1, // rejection-sampled query-index distribution
+        1, // independent query indices, with replacement
+        u64::try_from(domain.len()).expect("domain length fits u64"),
+        u64::try_from(terminal_len).expect("terminal length fits u64"),
+        u64::try_from(degree_bound).expect("degree bound fits u64"),
+        u64::try_from(num_queries).expect("query count fits u64"),
+        0, // no grinding is applied in this profile
+    ];
+    for value in values {
+        assert!(
+            value < u64::from(BabyBear::ORDER_U32),
+            "FRI transcript profile values must be canonical BabyBear elements"
+        );
+        challenger.observe(BabyBear::from_u64(value));
+    }
+    challenger.observe(domain[0]);
+    challenger.observe(domain[1]);
 }
 
 /// Everything needed to check one round's fold consistency at a single
@@ -160,11 +233,44 @@ pub fn fri_prove(
     challenger: &mut Challenger,
     num_queries: usize,
 ) -> FriProof {
+    fri_prove_inner(evals, domain, challenger, num_queries, true, true)
+}
+
+/// Compatibility-only reproduction of the pre-profile FRI v1 transcript.
+///
+/// This path deliberately preserves historical arbitrary-domain behavior for
+/// frozen oracle-bridge fixtures. It omits the v2 transcript profile and does
+/// not establish a sound FRI statement for noncanonical domains. New protocol
+/// code must use `fri_prove` or the bounded prover.
+pub fn fri_prove_legacy_v1_unchecked_domain(
+    evals: Vec<BabyBear>,
+    domain: Vec<BabyBear>,
+    challenger: &mut Challenger,
+    num_queries: usize,
+) -> FriProof {
+    fri_prove_inner(evals, domain, challenger, num_queries, false, false)
+}
+
+fn fri_prove_inner(
+    evals: Vec<BabyBear>,
+    domain: Vec<BabyBear>,
+    challenger: &mut Challenger,
+    num_queries: usize,
+    bind_profile: bool,
+    require_canonical_domain: bool,
+) -> FriProof {
     let n = evals.len();
     assert!(
-        n.is_power_of_two(),
-        "initial evaluation count must be a power of two"
+        n >= 2 && n.is_power_of_two(),
+        "initial evaluation count must be a power of two of size at least two"
     );
+    assert_eq!(domain.len(), n, "domain length must equal evaluation count");
+    if require_canonical_domain {
+        assert!(
+            is_canonical_domain(&domain),
+            "FRI prover requires the canonical natural-order two-adic domain"
+        );
+    }
     let expected_rounds = n.trailing_zeros() as usize;
 
     let mut current_evals = evals;
@@ -172,9 +278,13 @@ pub fn fri_prove(
     let mut roots = Vec::with_capacity(expected_rounds + 1);
     let mut trees = Vec::with_capacity(expected_rounds + 1);
 
+    if bind_profile {
+        observe_fri_profile(challenger, false, &current_domain, 1, 0, num_queries);
+    }
     let initial_tree = MerkleTree::build(current_evals.clone());
     let initial_root = initial_tree.root();
     challenger.observe(initial_root.clone());
+
     roots.push(initial_root);
     trees.push(initial_tree);
 
@@ -207,7 +317,11 @@ pub fn fri_prove(
     let mut query_proofs = Vec::with_capacity(num_queries);
 
     for _ in 0..num_queries {
-        let index = sample_uniform_index(challenger, initial_leaf_count);
+        let index = if bind_profile {
+            sample_uniform_index(challenger, initial_leaf_count)
+        } else {
+            sample_legacy_index(challenger, initial_leaf_count)
+        };
         query_indices.push(index);
 
         let mut rounds_for_this_query = Vec::with_capacity(expected_rounds);
@@ -241,8 +355,43 @@ pub fn fri_verify<C>(
 where
     C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
 {
+    fri_verify_inner(domain, proof, challenger, num_queries, true, true)
+}
+
+/// Compatibility-only verifier for the pre-profile FRI v1 transcript.
+///
+/// This deliberately retains the historical arbitrary-domain behavior needed
+/// by frozen oracle-bridge fixtures. It is not a soundness claim for arbitrary
+/// domains and must not be used by new protocol verification paths.
+pub fn fri_verify_legacy_v1_unchecked_domain<C>(
+    domain: &[BabyBear],
+    proof: &FriProof,
+    challenger: &mut C,
+    num_queries: usize,
+) -> bool
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
+    fri_verify_inner(domain, proof, challenger, num_queries, false, false)
+}
+
+fn fri_verify_inner<C>(
+    domain: &[BabyBear],
+    proof: &FriProof,
+    challenger: &mut C,
+    num_queries: usize,
+    bind_profile: bool,
+    require_canonical_domain: bool,
+) -> bool
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
     let initial_leaf_count = domain.len();
-    if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
+    if num_queries == 0
+        || initial_leaf_count < 2
+        || !initial_leaf_count.is_power_of_two()
+        || (require_canonical_domain && !is_canonical_domain(domain))
+    {
         return false;
     }
 
@@ -254,6 +403,10 @@ where
         return false;
     }
 
+    // Re-derive the same FRI profile before the commitment root.
+    if bind_profile {
+        observe_fri_profile(challenger, false, domain, 1, 0, num_queries);
+    }
     // Re-derive betas the same way the prover did, observing the same
     // roots in the same order.
     challenger.observe(proof.commitment.roots[0].clone());
@@ -274,7 +427,11 @@ where
     }
 
     for q in 0..num_queries {
-        let expected_index = sample_uniform_index(challenger, initial_leaf_count);
+        let expected_index = if bind_profile {
+            sample_uniform_index(challenger, initial_leaf_count)
+        } else {
+            sample_legacy_index(challenger, initial_leaf_count)
+        };
         if proof.query_indices[q] != expected_index {
             return false;
         }
@@ -813,7 +970,7 @@ mod transcript_binding_tests {
         let log_n = n.trailing_zeros() as usize;
         let w = {
             let g = BabyBear::from_u64(31);
-            g.exp_u64((BabyBear::ORDER_U64 - 1) / n as u64)
+            g.exp_u64((u64::from(BabyBear::ORDER_U32) - 1) / n as u64)
         };
         let mut domain: Vec<BabyBear> = (0..(n / 2) as u64).map(|i| w.exp_u64(i)).collect();
         let negs: Vec<BabyBear> = domain.iter().map(|&x| BabyBear::ZERO - x).collect();
@@ -1136,6 +1293,10 @@ pub fn fri_prove_bounded(
     );
     assert_eq!(domain.len(), n, "domain length must equal evaluation count");
     assert!(
+        is_canonical_domain(&domain),
+        "bounded FRI prover requires the canonical natural-order two-adic domain"
+    );
+    assert!(
         terminal_len.is_power_of_two() && terminal_len >= 2 && terminal_len <= n,
         "terminal layer must be a power of two, at least 2, and no larger than the domain"
     );
@@ -1160,9 +1321,18 @@ pub fn fri_prove_bounded(
     let mut roots = Vec::with_capacity(rounds + 1);
     let mut trees = Vec::with_capacity(rounds + 1);
 
+    observe_fri_profile(
+        challenger,
+        true,
+        &current_domain,
+        terminal_len,
+        degree_bound,
+        num_queries,
+    );
     let initial_tree = MerkleTree::build(current_evals.clone());
     let initial_root = initial_tree.root();
     challenger.observe(initial_root.clone());
+
     roots.push(initial_root);
     trees.push(initial_tree);
 
@@ -1238,7 +1408,11 @@ where
     C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
 {
     let initial_leaf_count = domain.len();
-    if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
+    if num_queries == 0
+        || initial_leaf_count < 2
+        || !initial_leaf_count.is_power_of_two()
+        || !is_canonical_domain(domain)
+    {
         return None;
     }
     if !terminal_len.is_power_of_two()
@@ -1272,6 +1446,14 @@ where
         return None;
     }
 
+    observe_fri_profile(
+        challenger,
+        true,
+        domain,
+        terminal_len,
+        degree_bound,
+        num_queries,
+    );
     challenger.observe(proof.roots[0].clone());
     let mut betas = Vec::with_capacity(rounds);
     for r in 0..rounds {
@@ -1381,7 +1563,7 @@ mod bounded_tests {
 
     fn root_of_unity(n: usize) -> BabyBear {
         let g = BabyBear::from_u64(31);
-        g.exp_u64((BabyBear::ORDER_U64 - 1) / n as u64)
+        g.exp_u64((u64::from(BabyBear::ORDER_U32) - 1) / n as u64)
     }
 
     /// Evaluations of a degree-`deg` polynomial over an `n`-point two-adic
@@ -1445,9 +1627,54 @@ mod bounded_tests {
     }
 
     #[test]
+    fn fri_rejects_a_noncanonical_domain_order() {
+        let (_, mut domain) = evals_of(3, 16);
+        domain.swap(1, 2);
+        assert!(!is_canonical_domain(&domain));
+    }
+
+    #[test]
+    fn fri_verifier_refuses_a_noncanonical_domain_order() {
+        let (evals, domain) = evals_of(3, 16);
+        let mut pch = challenger();
+        let proof = fri_prove(evals, domain.clone(), &mut pch, 4);
+        let mut shuffled = domain;
+        shuffled.swap(1, 2);
+        let mut vch = challenger();
+        assert!(!fri_verify(&shuffled, &proof, &mut vch, 4));
+    }
+
+    #[test]
+    fn bounded_fri_transcript_binds_the_degree_bound() {
+        let (evals, domain) = evals_of(3, 16);
+        let mut pch = challenger();
+        let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 4, 2, 8);
+
+        let mut vch = challenger();
+        assert!(
+            !fri_verify_bounded(&domain, &proof, &mut vch, 4, 2, 16),
+            "a proof for degree < 8 must not replay under the degree < 16 profile"
+        );
+    }
+
+    #[test]
+    fn legacy_v1_query_mapping_preserves_historical_modulo_transcript() {
+        let n = 16usize;
+        let modulus = u64::from(BabyBear::ORDER_U32);
+        let accepted_range = modulus - (modulus % n as u64);
+        let first_rejected = BabyBear::from_u64(accepted_range);
+        assert_eq!(legacy_index_from_field_sample(first_rejected, n), 0);
+        assert_eq!(
+            uniform_index_from_field_sample(first_rejected, n),
+            None,
+            "the profile-bound sampler rejects this value and consumes another challenge"
+        );
+    }
+
+    #[test]
     fn query_index_sampler_rejects_the_incomplete_modulo_tail() {
         let n = 16usize;
-        let modulus = BabyBear::ORDER_U64;
+        let modulus = u64::from(BabyBear::ORDER_U32);
         let accepted_range = modulus - (modulus % n as u64);
         assert_eq!(
             uniform_index_from_field_sample(BabyBear::from_u64(accepted_range - 1), n),
@@ -1471,7 +1698,9 @@ mod bounded_tests {
         ]
         .into_iter();
         let index = sample_uniform_index_with(n, || {
-            candidates.next().expect("the rejection sampler consumes two candidates")
+            candidates
+                .next()
+                .expect("the rejection sampler consumes two candidates")
         });
         assert_eq!(index, n - 1);
         assert!(candidates.next().is_none());

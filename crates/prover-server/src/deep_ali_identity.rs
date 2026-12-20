@@ -40,7 +40,7 @@ use oracle_layer::merkle::Commitment;
 use p3_baby_bear::BabyBear;
 use p3_challenger::{CanObserve, CanSample, FieldChallenger};
 use p3_commit::{BatchOpeningRef, Mmcs};
-use p3_field::PrimeCharacteristicRing;
+use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::{Dimensions, Matrix};
 
@@ -312,6 +312,64 @@ fn sample_out_of_domain<C: FieldChallenger<BabyBear>>(
     }
 }
 
+/// Bind the identity statement and its verifier-owned profile before the trace
+/// commitment root. Numeric IDs are draft protocol identifiers, not a frozen
+/// production profile.
+#[derive(Clone, Copy)]
+struct IdentityTranscriptProfile {
+    bounded: bool,
+    trace_height: usize,
+    trace_width: usize,
+    trace_commitment_domain_size: usize,
+    log_degree_bound: u32,
+    num_fri_queries: usize,
+    num_identity_queries: usize,
+}
+
+/// Bind the identity statement and its verifier-owned profile before the trace
+/// commitment root. Numeric IDs are draft protocol identifiers, not a frozen
+/// production profile.
+fn observe_identity_profile<C: CanObserve<BabyBear>>(
+    challenger: &mut C,
+    profile: IdentityTranscriptProfile,
+) {
+    let values = [
+        0x54534350u64, // TSCP
+        0x4445414c,    // DEEP
+        0x4944454e,    // IDEN
+        0x54495459,    // TITY
+        1,             // transcript profile version
+        if profile.bounded { 2 } else { 1 },
+        1, // BabyBear field identifier
+        1, // BatchMerkle commitment identifier
+        0, // unshifted two-adic subgroup/coset identifier
+        1, // DuplexChallenger<BabyBear, Poseidon2BabyBear<16>, 16, 8>
+        1, // distinct DEEP rejection sampler
+        1, // nonzero alpha sampler
+        1, // FRI query-index rejection sampler
+        1, // FRI queries sampled with replacement
+        u64::try_from(profile.trace_height).expect("trace height fits u64"),
+        u64::try_from(profile.trace_width).expect("trace width fits u64"),
+        u64::try_from(profile.trace_commitment_domain_size)
+            .expect("trace commitment domain fits u64"),
+        u64::from(profile.log_degree_bound),
+        u64::try_from(profile.num_fri_queries).expect("FRI query count fits u64"),
+        u64::try_from(profile.num_identity_queries).expect("identity query count fits u64"),
+        0, // no grinding is applied in this profile
+    ];
+    for value in values {
+        assert!(
+            value < u64::from(BabyBear::ORDER_U32),
+            "identity transcript profile values must be canonical BabyBear elements"
+        );
+        challenger.observe(BabyBear::from_u64(value));
+    }
+    challenger.observe(crate::deep_ali_fri::primitive_root(profile.trace_height));
+    challenger.observe(crate::deep_ali_fri::primitive_root(
+        profile.trace_commitment_domain_size,
+    ));
+}
+
 pub fn prove_identity_bound(
     trace: &RowMajorMatrix<BabyBear>,
     columns: &[usize],
@@ -321,6 +379,9 @@ pub fn prove_identity_bound(
     let height = trace.height();
     let width = trace.width();
     check_trace_height(height)?;
+    if num_queries == 0 {
+        return Err(IdentityError::Bound(BoundError::ZeroQueries));
+    }
     if width == 0 {
         return Err(IdentityError::TraceWidth(width));
     }
@@ -336,6 +397,20 @@ pub fn prove_identity_bound(
             });
         }
     }
+
+    // Bind the protocol profile before the trace commitment root.
+    observe_identity_profile(
+        challenger,
+        IdentityTranscriptProfile {
+            bounded: false,
+            trace_height: height,
+            trace_width: width,
+            trace_commitment_domain_size: height,
+            log_degree_bound: 0,
+            num_fri_queries: num_queries,
+            num_identity_queries: columns.len(),
+        },
+    );
 
     // Stream order, step 1: the trace commitment.
     let mmcs = new_batch_merkle();
@@ -497,6 +572,20 @@ pub fn prove_identity_degree_bounded(
             trace_height: height,
         });
     }
+    // Bind the bounded identity profile before the trace commitment root.
+    observe_identity_profile(
+        challenger,
+        IdentityTranscriptProfile {
+            bounded: true,
+            trace_height: height,
+            trace_width: width,
+            trace_commitment_domain_size: n,
+            log_degree_bound,
+            num_fri_queries: num_queries,
+            num_identity_queries: columns.len(),
+        },
+    );
+
     let omega = crate::deep_ali_fri::primitive_root(n);
     let mut ext_cols: Vec<Vec<BabyBear>> = Vec::with_capacity(width);
     for c in 0..width {
@@ -661,6 +750,9 @@ fn verify_identity_core<C, F>(
     quotient_len: usize,
     domain_size: usize,
     num_queries: usize,
+    bounded_profile: bool,
+    profile_domain_size: usize,
+    log_degree_bound: u32,
     query_indices: &[usize],
     query_proofs: &[Vec<FriQueryRound>],
     challenger: &mut C,
@@ -735,6 +827,20 @@ where
             trace_height,
         });
     }
+
+    // Replay the same statement/profile before observing the trace root.
+    observe_identity_profile(
+        challenger,
+        IdentityTranscriptProfile {
+            bounded: bounded_profile,
+            trace_height,
+            trace_width,
+            trace_commitment_domain_size: profile_domain_size,
+            log_degree_bound,
+            num_fri_queries: num_queries,
+            num_identity_queries: queries.len(),
+        },
+    );
 
     // Replay the stream: commitment, then the DEEP points, which are drawn
     // here rather than accepted from the prover. A transported point that is
@@ -908,6 +1014,9 @@ where
         out.quotient_len,
         out.domain_size,
         num_queries,
+        false,
+        out.trace_height,
+        0,
         &out.proof.query_indices,
         &out.proof.query_proofs,
         challenger,
@@ -1001,6 +1110,9 @@ where
         out.quotient_len,
         out.domain_size,
         num_queries,
+        true,
+        out.domain_size,
+        log_degree_bound,
         &out.proof.query_indices,
         &out.proof.query_proofs,
         challenger,
@@ -1025,6 +1137,7 @@ where
 mod identity_tests {
     use super::*;
     use p3_baby_bear::default_babybear_poseidon2_16;
+    use p3_challenger::CanSample;
     use p3_field::PrimeCharacteristicRing;
 
     fn challenger() -> Challenger {
@@ -1161,6 +1274,44 @@ mod identity_tests {
         assert!(
             !codeword_domain_contains(next, n),
             "the replacement point must remain outside the full codeword domain"
+        );
+    }
+
+    #[test]
+    fn identity_transcript_binds_degree_and_domain_profile() {
+        let mut k3 = challenger();
+        observe_identity_profile(
+            &mut k3,
+            IdentityTranscriptProfile {
+                bounded: true,
+                trace_height: 8,
+                trace_width: 2,
+                trace_commitment_domain_size: 16,
+                log_degree_bound: 3,
+                num_fri_queries: 4,
+                num_identity_queries: 2,
+            },
+        );
+        let k3_challenge: BabyBear = k3.sample();
+
+        let mut k4 = challenger();
+        observe_identity_profile(
+            &mut k4,
+            IdentityTranscriptProfile {
+                bounded: true,
+                trace_height: 8,
+                trace_width: 2,
+                trace_commitment_domain_size: 16,
+                log_degree_bound: 4,
+                num_fri_queries: 4,
+                num_identity_queries: 2,
+            },
+        );
+        let k4_challenge: BabyBear = k4.sample();
+
+        assert_ne!(
+            k3_challenge, k4_challenge,
+            "different verifier-owned degree bounds must produce different transcript challenges"
         );
     }
 

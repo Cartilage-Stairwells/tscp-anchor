@@ -52,7 +52,7 @@ use oracle_layer::fri_protocol::Challenger;
 use oracle_layer::fri_query::{fri_prove, fri_verify, FriProof};
 use p3_baby_bear::BabyBear;
 use p3_challenger::CanObserve;
-use p3_field::{PrimeCharacteristicRing, PrimeField64};
+use p3_field::{PrimeCharacteristicRing, PrimeField32};
 
 /// Errors of the DEEP-ALI → FRI pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +107,7 @@ pub struct DeepAliFriOutput {
 pub(crate) fn primitive_root(n: usize) -> BabyBear {
     debug_assert!(n.is_power_of_two() && n >= 2);
     let g = BabyBear::from_u64(31);
-    let exp = (BabyBear::ORDER_U64 - 1) / n as u64;
+    let exp = (u64::from(BabyBear::ORDER_U32) - 1) / n as u64;
     g.exp_u64(exp)
 }
 
@@ -237,6 +237,9 @@ pub fn deep_ali_fri_prove_degree_bounded(
     if quotient_coeffs.is_empty() {
         return Err(BoundError::QuotientAbsent);
     }
+    if num_queries == 0 {
+        return Err(BoundError::ZeroQueries);
+    }
     if !(1..=MAX_TWO_ADICITY).contains(&log_degree_bound) {
         return Err(BoundError::DegreeBound(log_degree_bound));
     }
@@ -247,6 +250,19 @@ pub fn deep_ali_fri_prove_degree_bounded(
     let n = codeword_domain_for(quotient_coeffs.len(), log_degree_bound)
         .ok_or(BoundError::DegreeBound(log_degree_bound))?;
     check_points_outside_codeword_domain(deep_points, n)?;
+    check_points_distinct(deep_points)?;
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        DeepAliFriTranscriptProfile {
+            bounded: true,
+            trace_height,
+            quotient_len: quotient_coeffs.len(),
+            domain_size: n,
+            log_degree_bound,
+            num_queries,
+            deep_point_count: deep_points.len(),
+        },
+    );
 
     for &z in deep_points {
         fri_challenger.observe(z);
@@ -350,6 +366,19 @@ pub fn deep_ali_fri_verify_degree_bounded(
     }
 
     check_points_outside_codeword_domain(&out.deep_points, out.domain_size)?;
+    check_points_distinct(&out.deep_points)?;
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        DeepAliFriTranscriptProfile {
+            bounded: true,
+            trace_height: out.trace_height,
+            quotient_len: out.quotient_len,
+            domain_size: out.domain_size,
+            log_degree_bound,
+            num_queries,
+            deep_point_count: out.deep_points.len(),
+        },
+    );
     for &z in &out.deep_points {
         fri_challenger.observe(z);
     }
@@ -713,6 +742,8 @@ pub enum BoundError {
     PointInTraceDomain { index: usize },
     /// A DEEP point lies inside the full FRI codeword subgroup.
     PointInCodewordDomain { index: usize },
+    /// Two DEEP queries use the same point, collapsing the product denominator.
+    DuplicateDeepPoint { first: usize, second: usize },
     /// The claimed domain size is not the next power of two above the claimed
     /// quotient length (minimum 2), or the domain vector length disagrees.
     DomainMismatch {
@@ -760,6 +791,9 @@ impl core::fmt::Display for BoundError {
             }
             BoundError::PointInCodewordDomain { index } => {
                 write!(f, "DEEP point {index} lies in the FRI codeword domain")
+            }
+            BoundError::DuplicateDeepPoint { first, second } => {
+                write!(f, "DEEP points {first} and {second} are duplicates")
             }
             BoundError::DomainMismatch { claimed_size, expected_size, domain_len } => write!(
                 f,
@@ -1253,6 +1287,74 @@ pub(crate) fn check_points_out_of_domain(
 /// Reject DEEP points in the full FRI evaluation domain, not merely in the
 /// smaller trace subgroup. The identity denominator is evaluated at FRI query
 /// points, so every point in the codeword subgroup must be excluded.
+pub(crate) fn check_points_distinct(points: &[BabyBear]) -> Result<(), BoundError> {
+    for (i, first) in points.iter().enumerate() {
+        for (j, second) in points.iter().enumerate().skip(i + 1) {
+            if first == second {
+                return Err(BoundError::DuplicateDeepPoint {
+                    first: i,
+                    second: j,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bind the statement inputs for the quotient-only DEEP-ALI route before
+/// observing its externally supplied DEEP points. Numeric IDs are draft
+/// protocol identifiers, not a frozen production profile.
+#[derive(Clone, Copy)]
+struct DeepAliFriTranscriptProfile {
+    bounded: bool,
+    trace_height: usize,
+    quotient_len: usize,
+    domain_size: usize,
+    log_degree_bound: u32,
+    num_queries: usize,
+    deep_point_count: usize,
+}
+
+/// Bind the statement inputs for the quotient-only DEEP-ALI route before
+/// observing its externally supplied DEEP points. Numeric IDs are draft
+/// protocol identifiers, not a frozen production profile.
+fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
+    challenger: &mut C,
+    profile: DeepAliFriTranscriptProfile,
+) {
+    let values = [
+        0x54534350u64, // TSCP
+        0x4445414c,    // DEEP
+        0x46524931,    // FRI1
+        0x52415731,    // RAW1: caller-supplied DEEP statement points
+        1,             // transcript profile version
+        if profile.bounded { 2 } else { 1 },
+        1, // BabyBear field identifier
+        1, // DuplexChallenger<BabyBear, Poseidon2BabyBear<16>, 16, 8>
+        1, // Merkle commitment identifier
+        0, // unshifted two-adic subgroup/coset identifier
+        1, // caller-supplied point statement encoding
+        1, // rejection-sampled FRI query indices
+        1, // FRI queries with replacement
+        u64::try_from(profile.trace_height).expect("trace height fits u64"),
+        u64::try_from(profile.quotient_len).expect("quotient length fits u64"),
+        u64::try_from(profile.domain_size).expect("domain size fits u64"),
+        u64::from(profile.log_degree_bound),
+        u64::try_from(profile.num_queries).expect("query count fits u64"),
+        u64::try_from(profile.deep_point_count).expect("DEEP point count fits u64"),
+        0, // no grinding is applied in this profile
+    ];
+    for value in values {
+        assert!(
+            value < u64::from(BabyBear::ORDER_U32),
+            "DEEP-ALI transcript profile values must be canonical BabyBear elements"
+        );
+        challenger.observe(BabyBear::from_u64(value));
+    }
+    challenger.observe(primitive_root(profile.trace_height));
+    challenger.observe(primitive_root(profile.domain_size));
+}
+
 pub(crate) fn check_points_outside_codeword_domain(
     points: &[BabyBear],
     codeword_domain_size: usize,
@@ -1292,7 +1394,25 @@ pub fn deep_ali_fri_prove_bound(
     if quotient_coeffs.is_empty() {
         return Err(BoundError::QuotientAbsent);
     }
+    if num_queries == 0 {
+        return Err(BoundError::ZeroQueries);
+    }
     check_points_out_of_domain(deep_points, trace_height)?;
+    check_points_distinct(deep_points)?;
+
+    let n = quotient_coeffs.len().next_power_of_two().max(2);
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        DeepAliFriTranscriptProfile {
+            bounded: false,
+            trace_height,
+            quotient_len: quotient_coeffs.len(),
+            domain_size: n,
+            log_degree_bound: 0,
+            num_queries,
+            deep_point_count: deep_points.len(),
+        },
+    );
 
     // Binding step: the points enter the transcript BEFORE the commitment, so
     // the betas and query indices depend on them and a substituted point set
@@ -1301,7 +1421,6 @@ pub fn deep_ali_fri_prove_bound(
         fri_challenger.observe(z);
     }
 
-    let n = quotient_coeffs.len().next_power_of_two().max(2);
     let mut padded = quotient_coeffs.to_vec();
     padded.resize(n, BabyBear::ZERO);
 
@@ -1364,6 +1483,19 @@ pub fn deep_ali_fri_verify_bound(
     }
 
     check_points_out_of_domain(&out.deep_points, out.trace_height)?;
+    check_points_distinct(&out.deep_points)?;
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        DeepAliFriTranscriptProfile {
+            bounded: false,
+            trace_height: out.trace_height,
+            quotient_len: out.quotient_len,
+            domain_size: out.domain_size,
+            log_degree_bound: 0,
+            num_queries,
+            deep_point_count: out.deep_points.len(),
+        },
+    );
 
     for &z in &out.deep_points {
         fri_challenger.observe(z);
@@ -1380,6 +1512,7 @@ pub fn deep_ali_fri_verify_bound(
 mod bound_tests {
     use super::*;
     use p3_baby_bear::default_babybear_poseidon2_16;
+    use p3_challenger::CanSample;
 
     /// Out-of-domain witness: 31 generates `F_p^*` (order `p - 1 = 2^27 * 15`),
     /// so it lies in no proper two-adic subgroup of this field. Using it keeps
@@ -1486,6 +1619,69 @@ mod bound_tests {
     }
 
     // ── Round trip ──────────────────────────────────────────────────────
+
+    #[test]
+    fn raw_deep_ali_transcript_binds_statement_profile() {
+        let mut k3 = challenger();
+        observe_deep_ali_fri_profile(
+            &mut k3,
+            DeepAliFriTranscriptProfile {
+                bounded: true,
+                trace_height: 8,
+                quotient_len: 4,
+                domain_size: 16,
+                log_degree_bound: 3,
+                num_queries: 4,
+                deep_point_count: 1,
+            },
+        );
+        let k3_challenge: BabyBear = k3.sample();
+
+        let mut k4 = challenger();
+        observe_deep_ali_fri_profile(
+            &mut k4,
+            DeepAliFriTranscriptProfile {
+                bounded: true,
+                trace_height: 8,
+                quotient_len: 4,
+                domain_size: 16,
+                log_degree_bound: 4,
+                num_queries: 4,
+                deep_point_count: 1,
+            },
+        );
+        let k4_challenge: BabyBear = k4.sample();
+
+        assert_ne!(
+            k3_challenge, k4_challenge,
+            "different degree-bound profiles must not share the same transcript prefix"
+        );
+    }
+
+    #[test]
+    fn duplicate_deep_points_are_rejected() {
+        assert_eq!(
+            check_points_distinct(&[point(31), point(31)]),
+            Err(BoundError::DuplicateDeepPoint {
+                first: 0,
+                second: 1
+            })
+        );
+        assert_eq!(check_points_distinct(&[point(31), point(37)]), Ok(()));
+    }
+
+    #[test]
+    fn bounded_prover_rejects_duplicate_deep_points() {
+        let points = [point(31), point(31)];
+        let mut ch = challenger();
+        assert_eq!(
+            deep_ali_fri_prove_degree_bounded(&quotient(), &points, 8, 3, &mut ch, 4).err(),
+            Some(BoundError::DuplicateDeepPoint {
+                first: 0,
+                second: 1
+            })
+        );
+    }
 
     #[test]
     fn bounded_prover_rejects_a_point_in_codeword_domain_but_outside_trace_domain() {
@@ -1711,6 +1907,34 @@ mod degree_bound_audit {
         assert_eq!(
             deep_ali_fri_verify_degree_bounded(&out, 3, &mut vch, 4, TEST_LIMITS),
             Err(BoundError::PointInCodewordDomain { index: 0 })
+        );
+    }
+
+    #[test]
+    fn bounded_verifier_rejects_duplicate_deep_points() {
+        let first = BabyBear::from_u64(31);
+        let second = (32u64..)
+            .map(BabyBear::from_u64)
+            .find(|z| *z != first && !codeword_domain_contains(*z, 16))
+            .expect("find a second point outside the codeword subgroup");
+        let points = [first, second];
+        let quotient = vec![
+            BabyBear::ONE,
+            BabyBear::from_u64(2),
+            BabyBear::from_u64(3),
+            BabyBear::from_u64(4),
+        ];
+        let mut pch = challenger();
+        let mut out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 8, 3, &mut pch, 4)
+            .expect("produce an honest bounded proof");
+        out.deep_points[1] = out.deep_points[0];
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, 3, &mut vch, 4, TEST_LIMITS),
+            Err(BoundError::DuplicateDeepPoint {
+                first: 0,
+                second: 1
+            })
         );
     }
 

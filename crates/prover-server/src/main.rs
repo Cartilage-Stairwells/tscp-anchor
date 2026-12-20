@@ -61,6 +61,23 @@ fn required_positive_usize(var: &str) -> usize {
     parse_positive_usize(var, &raw).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// Parse the verifier-owned FRI query count. The current FRI transcript profile
+/// encodes this count as one BabyBear element, so it must be below the field
+/// order. This is an encoding ceiling, not a distinct-query requirement:
+/// queries are sampled independently with replacement.
+fn parse_fri_query_count(raw: &str) -> Result<NonZeroUsize, String> {
+    let count = parse_positive_usize("TSCP_DEEP_ALI_FRI_QUERIES", raw)?;
+    let encoded = u64::try_from(count)
+        .map_err(|_| "TSCP_DEEP_ALI_FRI_QUERIES does not fit u64".to_string())?;
+    if encoded >= BabyBear::ORDER_U64 {
+        return Err(format!(
+            "TSCP_DEEP_ALI_FRI_QUERIES must be below the BabyBear field order ({}) because the current FRI transcript profile encodes it as one field element; this is not a distinct-query requirement",
+            BabyBear::ORDER_U64
+        ));
+    }
+    Ok(NonZeroUsize::new(count).expect("parse_positive_usize rejects zero"))
+}
+
 /// Parse the verifier-owned identity column list. The order is protocol-significant
 /// because columns are absorbed into the Fiat-Shamir transcript in that order.
 fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<Vec<u32>, String> {
@@ -183,12 +200,10 @@ async fn main() {
     // No implicit or proof-selected query count: deployment must supply the
     // verifier-owned protocol parameter explicitly. Startup fails closed if
     // it is absent, zero, or not a usize.
-    let deep_ali_fri_queries = std::env::var("TSCP_DEEP_ALI_FRI_QUERIES")
-        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be set by the verifier operator")
-        .parse::<usize>()
-        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be a positive usize");
-    let deep_ali_fri_queries = NonZeroUsize::new(deep_ali_fri_queries)
-        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be greater than zero");
+    let raw_deep_ali_fri_queries = std::env::var("TSCP_DEEP_ALI_FRI_QUERIES")
+        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be set by the verifier operator");
+    let deep_ali_fri_queries =
+        parse_fri_query_count(&raw_deep_ali_fri_queries).unwrap_or_else(|e| panic!("{e}"));
 
     // Resource admission policy. Same discipline as the query count: the
     // mechanism is implemented, the values are the operator's, and startup
@@ -259,7 +274,12 @@ async fn main() {
     axum::serve(listener, app).await.expect("Server failed");
 }
 
-/// `POST /verify/deep-ali` — verify a bound DEEP-ALI to FRI proof.
+/// `POST /verify/deep-ali` — verify the bounded quotient-FRI subprotocol.
+///
+/// This route checks the supplied DEEP-point statement and its bounded FRI
+/// degree proof. It does **not** authenticate trace openings or evaluate the
+/// full DEEP-ALI identity equation; that end-to-end check is
+/// `POST /verify/deep-ali/full`.
 ///
 /// The route exists because the DEEP point membership obligation and the
 /// transcript binding are only meaningful if a *verifier* can be reached that
@@ -1470,6 +1490,24 @@ mod golden_check {
         assert!(parse_required_identity_columns("0,0", 2).is_err());
         assert!(parse_required_identity_columns("2", 2).is_err());
         assert!(parse_required_identity_columns("not-a-column", 2).is_err());
+    }
+
+    #[test]
+    fn fri_query_count_enforces_the_profile_encoding_ceiling() {
+        let field_order = usize::try_from(BabyBear::ORDER_U64).expect("field order fits usize");
+        assert_eq!(
+            parse_fri_query_count("1"),
+            Ok(NonZeroUsize::new(1).unwrap())
+        );
+        assert_eq!(
+            parse_fri_query_count(&(field_order - 1).to_string()),
+            Ok(NonZeroUsize::new(field_order - 1).unwrap())
+        );
+        assert!(parse_fri_query_count(&field_order.to_string())
+            .unwrap_err()
+            .contains("not a distinct-query requirement"));
+        assert!(parse_fri_query_count("0").is_err());
+        assert!(parse_fri_query_count("not-a-number").is_err());
     }
 
     #[test]
