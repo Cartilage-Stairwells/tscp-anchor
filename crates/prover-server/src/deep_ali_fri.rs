@@ -879,7 +879,41 @@ pub fn test_context() -> VerificationContext {
     }
 }
 
+/// Verifier-owned policy for identity-query allocation.
+///
+/// Deliberately separate from `VerifierLimits`. The FRI query count and the number
+/// of DEEP identity columns are different quantities: one bounds transcript
+/// sampling, the other bounds how many trace rows a payload may demand openings
+/// for. Reusing the FRI count as a stand-in would let one policy silently govern
+/// the other, so they are named and enforced separately.
+#[derive(Clone, Copy, Debug)]
+pub struct IdentityLimits {
+    /// Largest number of identity queries a payload may declare.
+    pub max_identity_queries: usize,
+    /// Largest trace width a payload may declare.
+    pub max_trace_width: usize,
+}
+
+impl IdentityLimits {
+    /// A ceiling of zero would admit nothing and is treated as inadmissible
+    /// policy rather than as a very strict one.
+    pub fn admit(&self) -> Result<(), &'static str> {
+        if self.max_identity_queries == 0 {
+            return Err("max_identity_queries must be greater than zero");
+        }
+        if self.max_trace_width == 0 {
+            return Err("max_trace_width must be greater than zero");
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
+pub(crate) const TEST_IDENTITY_LIMITS: IdentityLimits = IdentityLimits {
+    max_identity_queries: 64,
+    max_trace_width: 256,
+};
+
 pub(crate) const TEST_LIMITS: VerifierLimits = VerifierLimits {
     max_domain_size: 1 << 20,
     max_terminal_layer: 1 << 20,

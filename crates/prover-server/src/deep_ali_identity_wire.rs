@@ -77,10 +77,23 @@ impl WireIdentityProof {
             trace_commitment.push(cells);
         }
 
+        // Cardinality is checked before indexing. Indexing first would panic on a
+        // mismatch instead of reporting it.
+        if out.deep_evals.len() != out.queries.len() {
+            return Err(WireError::QueryCountMismatch {
+                declared: out.queries.len(),
+                transported: out.deep_evals.len(),
+            });
+        }
         let mut columns = Vec::with_capacity(out.queries.len());
         let mut deep_evals = Vec::with_capacity(out.deep_evals.len());
         for (i, q) in out.queries.iter().enumerate() {
-            columns.push(q.column as u32);
+            // Checked: a column index that does not fit the wire type is an error,
+            // not a silent truncation.
+            columns.push(
+                u32::try_from(q.column)
+                    .map_err(|_| WireError::LengthOverflow { field: "columns" })?,
+            );
             deep_evals.push(canonical(out.deep_evals[i], "deep_evals", i)?);
         }
 
@@ -99,7 +112,9 @@ impl WireIdentityProof {
                 proof_digests.push(cells);
             }
             openings.push(WireTraceOpening {
-                index: opening.index as u64,
+                index: u64::try_from(opening.index).map_err(|_| WireError::LengthOverflow {
+                    field: "opening_index",
+                })?,
                 row,
                 proof_digests,
             });
@@ -107,7 +122,9 @@ impl WireIdentityProof {
 
         Ok(Self {
             base,
-            trace_width: out.trace_width as u64,
+            trace_width: u64::try_from(out.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace_width",
+            })?,
             trace_commitment,
             columns,
             deep_evals,
@@ -205,7 +222,9 @@ impl WireIdentityProof {
                 proof_digests.push(cells);
             }
             openings.push(TraceRowOpening {
-                index: w.index as usize,
+                index: usize::try_from(w.index).map_err(|_| WireError::LengthOverflow {
+                    field: "opening_index",
+                })?,
                 row,
                 proof: proof_digests,
             });
@@ -503,19 +522,98 @@ impl WireIdentityDegreeBound {
     pub fn decode(
         &self,
         required_queries: NonZeroUsize,
-        limits: crate::deep_ali_fri::VerifierLimits,
+        fri_limits: crate::deep_ali_fri::VerifierLimits,
+        identity_limits: &crate::deep_ali_fri::IdentityLimits,
+        trusted_log_degree_bound: u32,
     ) -> Result<(IdentityDegreeBoundOutput, usize), WireError> {
-        // Inherits the base decoder's admission-before-allocation gate, its
-        // codeword-domain derivation and its terminal-layer checks.
-        let (base, num_queries) =
-            self.base
-                .decode_bounded(required_queries, limits, self.log_degree_bound)?;
+        // The trusted exponent wins. A payload may not select its own degree
+        // bound, so a disagreement is refused before any admission work.
+        if self.log_degree_bound != trusted_log_degree_bound {
+            return Err(WireError::DegreeBoundMismatch {
+                transported: self.log_degree_bound,
+                trusted: trusted_log_degree_bound,
+            });
+        }
 
+        // Verifier-owned identity policy, enforced before allocation. The FRI
+        // query count is a different quantity and is not reused as a stand-in.
+        for (field, declared) in [
+            ("identity_queries", self.columns.len()),
+            ("deep_evals", self.deep_evals.len()),
+        ] {
+            if declared > identity_limits.max_identity_queries {
+                return Err(WireError::IdentityPolicyExceeded {
+                    field,
+                    declared,
+                    max: identity_limits.max_identity_queries,
+                });
+            }
+        }
+        let trace_width =
+            usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace_width",
+            })?;
+        if trace_width == 0 || trace_width > identity_limits.max_trace_width {
+            return Err(WireError::IdentityPolicyExceeded {
+                field: "trace_width",
+                declared: trace_width,
+                max: identity_limits.max_trace_width,
+            });
+        }
+        // Openings are one per FRI query index, so they are bounded by the FRI
+        // query count. Columns and DEEP evaluations are one per DEEP point, a
+        // different quantity bounded by the identity ceiling above.
         if self.openings.len() != required_queries.get() {
             return Err(WireError::QueryCountMismatch {
                 declared: required_queries.get(),
                 transported: self.openings.len(),
             });
+        }
+
+        // Root count and row width, still before any allocation.
+        if self.trace_commitment.len() != 1 {
+            return Err(WireError::IdentityShapeMismatch {
+                field: "trace_commitment_roots",
+                declared: self.trace_commitment.len(),
+                expected: 1,
+            });
+        }
+        for w in &self.openings {
+            if w.row.len() != trace_width {
+                return Err(WireError::IdentityShapeMismatch {
+                    field: "opening_row_width",
+                    declared: w.row.len(),
+                    expected: trace_width,
+                });
+            }
+        }
+
+        // Inherits the base decoder's admission-before-allocation gate, its
+        // codeword-domain derivation and its terminal-layer checks.
+        let (base, num_queries) =
+            self.base
+                .decode_bounded(required_queries, fri_limits, trusted_log_degree_bound)?;
+
+        // Merkle path depth and opening index, against the admitted domain.
+        let expected_depth = base.domain_size.trailing_zeros() as usize;
+        for w in &self.openings {
+            if w.proof_digests.len() != expected_depth {
+                return Err(WireError::IdentityShapeMismatch {
+                    field: "proof_digests_depth",
+                    declared: w.proof_digests.len(),
+                    expected: expected_depth,
+                });
+            }
+            let index = usize::try_from(w.index).map_err(|_| WireError::LengthOverflow {
+                field: "opening_index",
+            })?;
+            if index >= base.domain_size {
+                return Err(WireError::IdentityShapeMismatch {
+                    field: "opening_index",
+                    declared: index,
+                    expected: base.domain_size,
+                });
+            }
         }
 
         let order = BabyBear::ORDER_U64 as u32;
@@ -633,6 +731,10 @@ mod bounded_identity_wire_tests {
         NonZeroUsize::new(4).expect("nonzero")
     }
 
+    fn identity_limits() -> crate::deep_ali_fri::IdentityLimits {
+        crate::deep_ali_fri::TEST_IDENTITY_LIMITS
+    }
+
     /// An honest bounded identity proof survives transport unchanged.
     ///
     /// This is transport fidelity only. It does not claim the decoded proof
@@ -641,7 +743,9 @@ mod bounded_identity_wire_tests {
     fn bounded_identity_wire_round_trips() {
         let out = honest_bounded_identity();
         let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
-        let (back, num_queries) = wire.decode(queries(), limits()).expect("decode");
+        let (back, num_queries) = wire
+            .decode(queries(), limits(), &identity_limits(), 3)
+            .expect("decode");
 
         assert_eq!(back.domain_size, out.domain_size, "domain size");
         assert_eq!(back.trace_height, out.trace_height, "trace height");
@@ -661,6 +765,85 @@ mod bounded_identity_wire_tests {
         assert_eq!(num_queries, 4, "the derived query count is returned");
     }
 
+    /// The payload may not choose its own degree bound.
+    #[test]
+    fn a_transported_degree_bound_that_disagrees_is_refused() {
+        let out = honest_bounded_identity();
+        let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        assert!(
+            matches!(
+                wire.decode(queries(), limits(), &identity_limits(), 4),
+                Err(WireError::DegreeBoundMismatch {
+                    transported: 3,
+                    trusted: 4
+                })
+            ),
+            "a transported exponent that disagrees with the trusted one must be refused"
+        );
+    }
+
+    /// The identity-query ceiling is verifier-owned and enforced before allocation.
+    #[test]
+    fn an_identity_query_ceiling_is_enforced() {
+        let out = honest_bounded_identity();
+        let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        let tight = crate::deep_ali_fri::IdentityLimits {
+            max_identity_queries: 1,
+            max_trace_width: 256,
+        };
+        assert!(
+            matches!(
+                wire.decode(queries(), limits(), &tight, 3),
+                Err(WireError::IdentityPolicyExceeded {
+                    field: "identity_queries",
+                    ..
+                })
+            ),
+            "a payload declaring more identity queries than the ceiling allows must be refused"
+        );
+    }
+
+    /// A trace width above the operator ceiling is refused, not treated as an
+    /// allocation request.
+    #[test]
+    fn a_trace_width_above_the_ceiling_is_refused() {
+        let out = honest_bounded_identity();
+        let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        let narrow = crate::deep_ali_fri::IdentityLimits {
+            max_identity_queries: 64,
+            max_trace_width: 1,
+        };
+        assert!(
+            matches!(
+                wire.decode(queries(), limits(), &narrow, 3),
+                Err(WireError::IdentityPolicyExceeded {
+                    field: "trace_width",
+                    ..
+                })
+            ),
+            "a trace width above the ceiling must be refused"
+        );
+    }
+
+    /// An opening index outside the admitted domain is refused.
+    #[test]
+    fn an_opening_index_outside_the_domain_is_refused() {
+        let out = honest_bounded_identity();
+        let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        let domain_size = out.domain_size;
+        wire.openings[0].index = domain_size as u64;
+        assert!(
+            matches!(
+                wire.decode(queries(), limits(), &identity_limits(), 3),
+                Err(WireError::IdentityShapeMismatch {
+                    field: "opening_index",
+                    ..
+                })
+            ),
+            "an opening index at the domain size must be refused"
+        );
+    }
+
     /// A non-canonical residue in the trace commitment is refused at decode.
     #[test]
     fn a_non_canonical_trace_commitment_is_refused() {
@@ -669,7 +852,7 @@ mod bounded_identity_wire_tests {
         wire.trace_commitment[0][0] = u32::MAX;
         assert!(
             matches!(
-                wire.decode(queries(), limits()),
+                wire.decode(queries(), limits(), &identity_limits(), 3),
                 Err(WireError::NonCanonical {
                     field: "trace_commitment",
                     ..
@@ -688,7 +871,7 @@ mod bounded_identity_wire_tests {
         wire.openings.pop();
         assert!(
             matches!(
-                wire.decode(queries(), limits()),
+                wire.decode(queries(), limits(), &identity_limits(), 3),
                 Err(WireError::QueryCountMismatch { .. })
             ),
             "an opening count that disagrees with the query count must be refused"

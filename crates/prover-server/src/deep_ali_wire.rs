@@ -41,6 +41,21 @@ pub const PROOF_NODE_ELEMS: usize = 8;
 /// Why a wire payload was refused. Nothing was verified.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WireError {
+    /// A verifier-owned identity policy ceiling was exceeded.
+    IdentityPolicyExceeded {
+        field: &'static str,
+        declared: usize,
+        max: usize,
+    },
+    /// An identity payload's shape disagreed with the trusted geometry.
+    IdentityShapeMismatch {
+        field: &'static str,
+        declared: usize,
+        expected: usize,
+    },
+    /// The transported degree exponent disagreed with the verifier's.
+    DegreeBoundMismatch { transported: u32, trusted: u32 },
+
     /// A residue was not canonical (`>= p`). Rejected, never reduced.
     NonCanonical {
         field: &'static str,
@@ -102,6 +117,29 @@ pub enum WireError {
 impl core::fmt::Display for WireError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
+            WireError::IdentityPolicyExceeded {
+                field,
+                declared,
+                max,
+            } => write!(
+                f,
+                "{field} {declared} exceeds the verifier's identity ceiling of {max}"
+            ),
+            WireError::IdentityShapeMismatch {
+                field,
+                declared,
+                expected,
+            } => write!(
+                f,
+                "{field} {declared} does not match the trusted geometry ({expected})"
+            ),
+            WireError::DegreeBoundMismatch {
+                transported,
+                trusted,
+            } => write!(
+                f,
+                "transported degree bound 2^{transported} disagrees with the verifier's 2^{trusted}"
+            ),
             WireError::NonCanonical { field, index, value } => write!(
                 f,
                 "non-canonical residue in {field} at {index}: {value} (must be < p)"
