@@ -1,0 +1,25 @@
+[package]
+name = "prover-server-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+prover-server = { path = "../crates/prover-server" }
+oracle-layer = { path = "../crates/oracle-layer" }
+p3-baby-bear = "0.6.1"
+serde_json = "1.0"
+
+[[bin]]
+name = "identity_wire"
+path = "fuzz_targets/identity_wire.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
