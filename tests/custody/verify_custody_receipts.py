@@ -130,6 +130,10 @@ def _enforce_json_nesting_limit(raw: bytes, max_depth: int = MAX_JSON_NESTING_DE
 
     Do not rely on the interpreter's recursion limit: JSON decoder behavior can
     vary by Python release. Brackets inside quoted strings are ignored.
+
+    The budget includes the root container: a document is rejected when total
+    container depth exceeds max_depth, i.e. root + max_depth-1 nested
+    containers are accepted (root + 255 for the default 256).
     """
     depth = 0
     in_string = False

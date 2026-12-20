@@ -725,6 +725,15 @@ The v2.1 verifier rejects duplicate object keys recursively in both receipt and 
 
 Strict parsing also rejects the non-standard JSON numeric constants NaN, Infinity, and -Infinity in receipts and evidence; these values are not accepted as JSON numbers.
 
+### Nesting-budget semantics
+
+The explicit JSON nesting limit is 256 containers, **including the root object**: a
+receipt or evidence file is rejected when total container depth exceeds 256, so at
+most root + 255 nested containers are accepted. Real receipts are ~5 containers deep;
+the budget exists to make rejection of adversarial depth portable across Python
+releases rather than to bound legitimate input. (Clarified 2026-12-20 following the
+post-merge depth-limit evaluator review, PR #114.)
+
 ### v2.2 hardening addendum
 
 Independent evaluator review (2026-12-20) identified three adversarial gaps in the v2.1 verifier; all are closed in v2.2 with regression tests:
