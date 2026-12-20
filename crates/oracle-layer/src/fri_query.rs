@@ -1548,6 +1548,17 @@ mod bounded_tests {
     }
 
     #[test]
+    fn fri_verifier_refuses_a_noncanonical_domain_order() {
+        let (evals, domain) = evals_of(3, 16);
+        let mut pch = challenger();
+        let proof = fri_prove(evals, domain.clone(), &mut pch, 4);
+        let mut shuffled = domain;
+        shuffled.swap(1, 2);
+        let mut vch = challenger();
+        assert!(!fri_verify(&shuffled, &proof, &mut vch, 4));
+    }
+
+    #[test]
     fn bounded_fri_transcript_binds_the_degree_bound() {
         let (evals, domain) = evals_of(3, 16);
         let mut pch = challenger();
