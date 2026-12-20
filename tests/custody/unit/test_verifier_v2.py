@@ -372,6 +372,15 @@ class StrictVerifierTests(unittest.TestCase):
         self.assertEqual(result.disposition, "FAILED")
         self.assertIn("E_RECEIPT_UNREADABLE", result.reason_codes)
 
+    def test_brackets_inside_json_strings_do_not_count_as_nesting(self):
+        self.path, _ = make_case(
+            self.root,
+            lambda receipt: receipt.update(note="[" * 300 + "]" * 300),
+        )
+        result = self.verify()
+        self.assertEqual(result.disposition, "LIMITED")
+        self.assertIn("W_AUTHENTICITY_UNVERIFIED", result.reason_codes)
+
     def test_hardware_backend_cannot_route_through_weak_class(self):
         def patch(receipt):
             receipt["execution"].update(requested_backend="avx512", executed_backend="avx512")
