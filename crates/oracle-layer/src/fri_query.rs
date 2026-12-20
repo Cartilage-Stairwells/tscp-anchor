@@ -18,6 +18,9 @@ fn uniform_index_from_field_sample(raw: BabyBear, domain_size: usize) -> Option<
     }
     let domain_size = u64::try_from(domain_size).ok()?;
     let modulus = BabyBear::ORDER_U64;
+    if domain_size > modulus {
+        return None;
+    }
     let accepted_range = modulus - (modulus % domain_size);
     let candidate = raw.as_canonical_u64();
     (candidate < accepted_range).then_some((candidate % domain_size) as usize)
@@ -31,8 +34,11 @@ fn sample_uniform_index<C: FieldChallenger<BabyBear>>(
     domain_size: usize,
 ) -> usize {
     assert!(
-        domain_size >= 2 && domain_size.is_power_of_two(),
-        "FRI query domain must be a power of two of size at least two"
+        domain_size >= 2
+            && domain_size.is_power_of_two()
+            && u64::try_from(domain_size)
+                .is_ok_and(|size| size <= BabyBear::ORDER_U64),
+        "FRI query domain must be a power of two between 2 and the field order"
     );
     loop {
         let raw: BabyBear = challenger.sample();
@@ -1448,6 +1454,11 @@ mod bounded_tests {
             "the incomplete tail must be rejected, not reduced modulo n"
         );
         assert_eq!(uniform_index_from_field_sample(BabyBear::ZERO, n), Some(0));
+        assert_eq!(
+            uniform_index_from_field_sample(BabyBear::ZERO, 1usize << (usize::BITS - 1)),
+            None,
+            "a domain larger than the field must not create an empty rejection range"
+        );
     }
 
     #[test]
