@@ -1257,6 +1257,9 @@ mod identity_tests {
             0,
             "the trace domain must remain a subgroup of the codeword domain"
         );
+        assert!(out.queries.iter().all(|q| {
+            identity_point_outside_domains(q.point, out.trace_height, out.domain_size)
+        }), "every bounded DEEP point must be outside the full codeword domain");
         assert_eq!(
             out.quotient_len,
             out.trace_height - 1,
@@ -1595,11 +1598,9 @@ mod binding_repair_tests {
     fn derived_points_are_out_of_domain_and_distinct() {
         let mut ch = challenger();
         let out = prove_identity_bound(&trace(), &distinct(), &mut ch, 4).expect("prove");
-        assert!(check_points_out_of_domain(
-            &out.queries.iter().map(|q| q.point).collect::<Vec<_>>(),
-            out.trace_height
-        )
-        .is_ok());
+        assert!(out.queries.iter().all(|q| {
+            identity_point_outside_domains(q.point, out.trace_height, out.domain_size)
+        }));
         assert_ne!(out.queries[0].point, out.queries[1].point);
     }
 
