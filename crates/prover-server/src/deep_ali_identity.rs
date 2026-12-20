@@ -332,14 +332,14 @@ fn observe_identity_profile<C: CanObserve<BabyBear>>(
         0x54495459,    // TITY
         1,             // transcript profile version
         if bounded { 2 } else { 1 },
-        1,             // BabyBear field identifier
-        1,             // BatchMerkle commitment identifier
-        0,             // unshifted two-adic subgroup/coset identifier
-        1,             // Poseidon2/BabyBear field-challenge profile
-        1,             // distinct DEEP rejection sampler
-        1,             // nonzero alpha sampler
-        1,             // FRI query-index rejection sampler
-        1,             // FRI queries sampled with replacement
+        1, // BabyBear field identifier
+        1, // BatchMerkle commitment identifier
+        0, // unshifted two-adic subgroup/coset identifier
+        1, // Poseidon2/BabyBear field-challenge profile
+        1, // distinct DEEP rejection sampler
+        1, // nonzero alpha sampler
+        1, // FRI query-index rejection sampler
+        1, // FRI queries sampled with replacement
         u64::try_from(trace_height).expect("trace height fits u64"),
         u64::try_from(trace_width).expect("trace width fits u64"),
         u64::try_from(codeword_domain_size).expect("codeword domain fits u64"),
@@ -386,7 +386,14 @@ pub fn prove_identity_bound(
 
     // Bind the protocol profile before the trace commitment root.
     observe_identity_profile(
-        challenger, false, height, width, height, 0, num_queries, columns.len(),
+        challenger,
+        false,
+        height,
+        width,
+        height,
+        0,
+        num_queries,
+        columns.len(),
     );
 
     // Stream order, step 1: the trace commitment.
