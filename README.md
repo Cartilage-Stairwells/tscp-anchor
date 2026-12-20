@@ -116,7 +116,7 @@ The proving stack enforces the following soundness invariants, each covered by a
 
 **Baseline:** `tscp-freeze-0.6.1` (tag)
 
-The repository is frozen at Plonky3 0.6.1 pending availability of 0.6.2 on crates.io. While the baseline tests pass, open soundness and hardening issues remain under active review (#86, #88, #96, #87, #84, #52) with draft PRs #89–#95 and #97. Note that while `tscp-anchor` remains pinned to Plonky3 0.6.1, companion repository `avx512-butterfly` claim C4 benchmarks against `p3-baby-bear` 0.6.3. The test suite passes cleanly with zero test failures.
+The repository remains pinned to Plonky3 0.6.1. Baseline build and test gates pass, but soundness and hardening work remains open: Condition D / service-boundary enforcement (#102), FRI and DEEP-ALI soundness issues (#86, #88, #96, #87, #84, #52). Related implementation and design PRs remain drafts, not soundness closure (#89–#98, #100–#101, #103–#110). Security dependency triage is tracked separately in #85: the current master cargo-audit run reports 7 vulnerabilities and 8 allowed warnings (FINDINGS_OR_ERROR, exit 1); security clearance is NOT ESTABLISHED. The test suite passes cleanly with zero test failures. Companion repository `avx512-butterfly` claim C4 benchmarks against `p3-baby-bear` 0.6.3.
 
 ```
 cargo test --workspace
@@ -262,9 +262,9 @@ This repository is suitable for research evaluation, technical due diligence, an
 
 | Component | Status |
 |---|---|
-| FRI prove/verify | In review / hardening (open issues #84, #86, #88) |
+| FRI prove/verify | In review / hardening (open issues #84, #86, #88, #102) |
 | Sumcheck (full soundness) | Complete |
-| DEEP-ALI | In review / hardening (open issues #86, #87, #96; draft PRs #89–#95, #97) |
+| DEEP-ALI | In review / hardening (open issues #86, #87, #96, #102; draft PRs #89–#98, #100–#101, #103–#110) |
 | Poseidon2 Fiat-Shamir | Complete |
 | BatchMerkle | Complete (using Plonky3 primitives) |
 | OWSL daemon | Running |
