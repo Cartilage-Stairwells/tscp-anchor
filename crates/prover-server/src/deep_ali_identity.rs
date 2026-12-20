@@ -335,7 +335,7 @@ fn observe_identity_profile<C: CanObserve<BabyBear>>(
         1, // BabyBear field identifier
         1, // BatchMerkle commitment identifier
         0, // unshifted two-adic subgroup/coset identifier
-        1, // Poseidon2/BabyBear field-challenge profile
+        1, // DuplexChallenger<BabyBear, Poseidon2BabyBear<16>, 16, 8>
         1, // distinct DEEP rejection sampler
         1, // nonzero alpha sampler
         1, // FRI query-index rejection sampler
