@@ -143,17 +143,27 @@ jobs:
           echo "audit job: $AUDIT_JOB_RESULT"
           echo "cargo audit status: ${AUDIT_STATUS:-UNKNOWN} (exit ${AUDIT_EXIT_CODE:-unavailable})"
 
-          if [ "$AUDIT_JOB_RESULT" != "success" ] || [ "$AUDIT_STATUS" = "UNKNOWN" ] || [ -z "$AUDIT_STATUS" ]; then
-            echo "::error::SECURITY AUDIT STATUS: UNKNOWN — audit execution or reporting failed."
-          elif [ "$AUDIT_STATUS" = "FINDINGS_OR_ERROR" ]; then
-            echo "::warning::SECURITY AUDIT STATUS: FINDINGS_OR_ERROR — see cargo-audit-report artifact."
-          else
-            echo "SECURITY AUDIT STATUS: CLEAN"
+          if [ "$AUDIT_JOB_RESULT" != "success" ]; then
+            echo "::error::SECURITY AUDIT STATUS: UNKNOWN — audit job failed before producing a trustworthy result."
+            exit 1
           fi
+
+          case "$AUDIT_STATUS:$AUDIT_EXIT_CODE" in
+            CLEAN:0)
+              echo "SECURITY AUDIT STATUS: CLEAN"
+              ;;
+            FINDINGS_OR_ERROR:[1-9]*)
+              echo "::warning::SECURITY AUDIT STATUS: FINDINGS_OR_ERROR — see cargo-audit-report artifact."
+              ;;
+            *)
+              echo "::error::SECURITY AUDIT STATUS: UNKNOWN or internally inconsistent."
+              exit 1
+              ;;
+          esac
 
           if [ "$FMT_RESULT" = "success" ] && [ "$CLIPPY_RESULT" = "success" ] && [ "$TEST_RESULT" = "success" ]; then
             echo "TSCP VERIFICATION PREDICATE: PASS (format, lint, and test gates only)"
-            if [ "$AUDIT_STATUS" != "CLEAN" ] || [ "$AUDIT_JOB_RESULT" != "success" ]; then
+            if [ "$AUDIT_STATUS" != "CLEAN" ]; then
               echo "SECURITY CLEARANCE: NOT ESTABLISHED"
             fi
           else
