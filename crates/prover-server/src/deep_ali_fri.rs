@@ -211,9 +211,12 @@ impl core::fmt::Debug for DeepAliFriDegreeBoundOutput {
 /// Prove with an explicit, caller-stated degree bound.
 ///
 /// `log_degree_bound` is the `k` in "degree < 2^k". The domain is the next power
-/// of two above the trimmed quotient length, which is what sets the blowup
-/// factor `domain_size / 2^k`; the fold depth is `log2(domain_size) - k`, so the
-/// chain ends at a terminal layer of `2^k` leaves.
+/// of two above the trimmed quotient length, which sets the blowup factor
+/// `domain_size / 2^k`. The terminal layer is `max(2^k, domain_size >> k)`
+/// leaves, so the fold depth is `log2(domain_size) - log2(terminal_len)`, and it
+/// never exceeds `k`. That ceiling is what keeps the terminal degree bound
+/// exact: a fold depth above `k` would let the verifier accept degrees above
+/// `2^k - 1` while claiming `deg < 2^k`.
 ///
 /// The bound is a claim about the quotient, not a check: nothing in FRI rejects
 /// a higher-degree polynomial at a fixed seed, because fold consistency holds
@@ -242,8 +245,16 @@ pub fn deep_ali_fri_prove_degree_bounded(
         fri_challenger.observe(z);
     }
 
-    let n = quotient_coeffs.len().next_power_of_two().max(2);
-    let terminal_len = 1usize << log_degree_bound;
+    let degree_bound = 1usize << log_degree_bound;
+    // Codeword domain, not the trace domain: it must exceed the degree bound or
+    // the claim being checked cannot be refuted.
+    let n = codeword_domain_for(quotient_coeffs.len(), log_degree_bound)
+        .ok_or(BoundError::DegreeBound(log_degree_bound))?;
+    // Terminal layer length is derived, not assumed equal to the bound. It must
+    // cover a `deg < degree_bound` claim and keep the terminal degree bound
+    // exact; when the blowup `n / 2^k` exceeds `2^k`, `1 << k` is too small and
+    // the verifier would accept degrees above the claim.
+    let terminal_len = oracle_layer::fri_query::exact_terminal_len(n, degree_bound);
     if terminal_len > n {
         return Err(BoundError::DegreeBound(log_degree_bound));
     }
@@ -260,7 +271,7 @@ pub fn deep_ali_fri_prove_degree_bounded(
         fri_challenger,
         num_queries,
         terminal_len,
-        1usize << log_degree_bound,
+        degree_bound,
     );
 
     Ok(DeepAliFriDegreeBoundOutput {
@@ -281,6 +292,7 @@ pub fn deep_ali_fri_verify_degree_bounded(
     log_degree_bound: u32,
     fri_challenger: &mut Challenger,
     num_queries: usize,
+    limits: VerifierLimits,
 ) -> Result<(), BoundError> {
     if num_queries == 0 {
         return Err(BoundError::ZeroQueries);
@@ -303,7 +315,26 @@ pub fn deep_ali_fri_verify_degree_bounded(
         });
     }
 
-    let expected_size = out.quotient_len.next_power_of_two().max(2);
+    // Resource admission before anything that allocates or depends on
+    // `out.domain`. This runs before the quotient/domain consistency check so a
+    // proof cannot make the verifier allocate a canonical domain vector (about
+    // 512 MiB at 2^27) merely by declaring a large `domain_size`.
+    if out.domain_size > limits.max_domain_size {
+        return Err(BoundError::DomainExceedsLimit {
+            declared: out.domain_size,
+            max: limits.max_domain_size,
+        });
+    }
+
+    // The declared domain is the codeword domain, not the trace domain. It must
+    // exceed the degree bound, or the degree test cannot fail.
+    let expected_size = codeword_domain_for(out.quotient_len, log_degree_bound).ok_or(
+        BoundError::DomainMismatch {
+            claimed_size: out.domain_size,
+            expected_size: 0,
+            domain_len: out.domain.len(),
+        },
+    )?;
     if out.domain_size != expected_size || out.domain.len() != out.domain_size {
         return Err(BoundError::DomainMismatch {
             claimed_size: out.domain_size,
@@ -323,14 +354,25 @@ pub fn deep_ali_fri_verify_degree_bounded(
         fri_challenger.observe(z);
     }
 
-    let terminal_len = 1usize << log_degree_bound;
+    let degree_bound = 1usize << log_degree_bound;
+    // Same derivation as the prover: a proof whose terminal layer was chosen for
+    // a slack shape is refused on shape rather than accepted as a weaker claim.
+    // The ceiling is applied to the derived layer before the terminal vector is
+    // reconstructed or its Merkle tree is built.
+    let terminal_len = oracle_layer::fri_query::exact_terminal_len(out.domain_size, degree_bound);
+    if terminal_len > limits.max_terminal_layer {
+        return Err(BoundError::TerminalLayerExceedsLimit {
+            declared: terminal_len,
+            max: limits.max_terminal_layer,
+        });
+    }
     if oracle_layer::fri_query::fri_verify_bounded(
         &out.domain,
         &out.proof,
         fri_challenger,
         num_queries,
         terminal_len,
-        1usize << log_degree_bound,
+        degree_bound,
     ) {
         Ok(())
     } else {
@@ -697,6 +739,12 @@ pub enum BoundError {
     /// The proof was produced for a different degree bound than the verifier
     /// requires. The bound belongs to the verifier; a proof cannot raise it.
     DegreeBoundMismatch { claimed: u32, required: u32 },
+    /// The proof's domain exceeds the verifier's configured ceiling.
+    DomainExceedsLimit { declared: usize, max: usize },
+    /// The derived terminal layer exceeds the verifier's configured ceiling.
+    /// Checked before the terminal vector is reconstructed or any Merkle tree
+    /// is built over it.
+    TerminalLayerExceedsLimit { declared: usize, max: usize },
 }
 
 impl core::fmt::Display for BoundError {
@@ -730,6 +778,14 @@ impl core::fmt::Display for BoundError {
                 f,
                 "proof claims degree bound 2^{claimed}, verifier requires 2^{required}"
             ),
+            BoundError::DomainExceedsLimit { declared, max } => write!(
+                f,
+                "proof domain size {declared} exceeds the verifier ceiling of {max}"
+            ),
+            BoundError::TerminalLayerExceedsLimit { declared, max } => write!(
+                f,
+                "derived terminal layer {declared} exceeds the verifier ceiling of {max}"
+            ),
         }
     }
 }
@@ -742,15 +798,410 @@ impl core::error::Error for BoundError {}
 /// Exposed so a wire decoder can *derive* the domain rather than accept a
 /// claimed one: a proof arriving over the network carries its domain size,
 /// not its domain.
+/// A verifier-owned resource admission policy.
+///
+/// The **mechanism** is implemented here; the **values** are deployment
+/// decisions and are deliberately not frozen in source. This follows the
+/// `TSCP_DEEP_ALI_FRI_QUERIES` precedent: there is no implicit default, the
+/// operator supplies both limits, and startup fails closed if either is absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerifierLimits {
+    /// Largest accepted domain size, in field elements.
+    pub max_domain_size: usize,
+    /// Largest accepted terminal layer, in field elements.
+    pub max_terminal_layer: usize,
+}
+
+impl VerifierLimits {
+    /// Admit the policy itself.
+    ///
+    /// Both ceilings must be positive, and the terminal ceiling may not exceed
+    /// the domain ceiling: the terminal layer is a subdomain of the evaluation
+    /// domain, so a larger ceiling is unreachable and means the policy is
+    /// misconfigured rather than merely generous.
+    pub fn admit(&self) -> Result<(), &'static str> {
+        if self.max_domain_size == 0 {
+            return Err("max_domain_size must be greater than zero");
+        }
+        if self.max_terminal_layer == 0 {
+            return Err("max_terminal_layer must be greater than zero");
+        }
+        if self.max_terminal_layer > self.max_domain_size {
+            return Err("max_terminal_layer may not exceed max_domain_size");
+        }
+        Ok(())
+    }
+}
+
+/// Cheap, allocation-free shape predicate for a proof-declared domain size.
+///
+/// This is the arithmetic limit only. It says nothing about whether the size is
+/// affordable, which is [`VerifierLimits`]'s job.
+pub fn domain_shape_ok(n: usize) -> bool {
+    n >= 2 && n.is_power_of_two() && n.trailing_zeros() <= MAX_TWO_ADICITY
+}
+
+/// Admit a proof-declared domain size against the verifier's resource policy
+/// **without allocating**.
+///
+/// This gate must run before [`two_adic_domain`], which materialises the whole
+/// evaluation vector. At `MAX_TWO_ADICITY` a single integer in a payload can ask
+/// for `2^27` elements, roughly 512 MiB of `BabyBear`, so the size is admitted
+/// here and the vector is built only after every cheap check has passed.
+pub fn admit_domain_size(n: usize, limits: VerifierLimits) -> Option<usize> {
+    if !domain_shape_ok(n) {
+        return None;
+    }
+    if n > limits.max_domain_size {
+        return None;
+    }
+    Some(n)
+}
+
 pub fn canonical_two_adic_domain(n: usize) -> Option<Vec<BabyBear>> {
-    if n < 2 || !n.is_power_of_two() || n.trailing_zeros() > MAX_TWO_ADICITY {
+    if !domain_shape_ok(n) {
         return None;
     }
     Some(two_adic_domain(n))
 }
 
+/// Explicit limits for unit tests. Never used by the server: `main` requires
+/// operator-supplied values and has no default.
+/// Test-only trusted context matching the small fixtures used across the
+/// prover-server tests: a quotient of four coefficients and a trace height
+/// of eight, under a degree bound of 2^2.
+#[cfg(test)]
+pub fn test_context() -> VerificationContext {
+    VerificationContext {
+        trace_height: 8,
+        quotient_len: 4,
+        log_degree_bound: 2,
+    }
+}
+
+/// Verifier-owned policy for identity-query allocation.
+///
+/// Deliberately separate from `VerifierLimits`. The FRI query count and the number
+/// of DEEP identity columns are different quantities: one bounds transcript
+/// sampling, the other bounds how many trace rows a payload may demand openings
+/// for. Reusing the FRI count as a stand-in would let one policy silently govern
+/// the other, so they are named and enforced separately.
+#[derive(Clone, Copy, Debug)]
+pub struct IdentityLimits {
+    /// Largest number of identity queries a payload may declare.
+    pub max_identity_queries: usize,
+    /// Largest trace width a payload may declare.
+    pub max_trace_width: usize,
+}
+
+impl IdentityLimits {
+    /// A ceiling of zero would admit nothing and is treated as inadmissible
+    /// policy rather than as a very strict one.
+    pub fn admit(&self) -> Result<(), &'static str> {
+        if self.max_identity_queries == 0 {
+            return Err("max_identity_queries must be greater than zero");
+        }
+        if self.max_trace_width == 0 {
+            return Err("max_trace_width must be greater than zero");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) const TEST_IDENTITY_LIMITS: IdentityLimits = IdentityLimits {
+    max_identity_queries: 64,
+    max_trace_width: 256,
+};
+
+pub(crate) const TEST_LIMITS: VerifierLimits = VerifierLimits {
+    max_domain_size: 1 << 20,
+    max_terminal_layer: 1 << 20,
+};
+
 /// The largest two-adic subgroup order this field admits: `p - 1 = 2^27 * 15`.
 pub const MAX_TWO_ADICITY: u32 = 27;
+
+/// Why a verification request was refused against the trusted context.
+///
+/// Nothing was verified when this is returned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContextError {
+    /// The verifier's own profile cannot express an exact degree bound, so
+    /// accepting it would enforce a weaker bound than it states.
+    ProfileInadmissible {
+        log_degree_bound: u32,
+        quotient_len: usize,
+        domain_size: usize,
+        reason: &'static str,
+    },
+    /// Proof-declared metadata disagrees with the trusted context.
+    Mismatch {
+        field: &'static str,
+        expected: u64,
+        declared: u64,
+    },
+}
+
+impl core::fmt::Display for ContextError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            ContextError::ProfileInadmissible {
+                log_degree_bound,
+                quotient_len,
+                domain_size,
+                reason,
+            } => write!(
+                f,
+                "verifier profile is inadmissible ({reason}): log_degree_bound={log_degree_bound} quotient_len={quotient_len} domain_size={domain_size}"
+            ),
+            ContextError::Mismatch {
+                field,
+                expected,
+                declared,
+            } => write!(
+                f,
+                "proof declares {field}={declared}; trusted context requires exactly {expected}"
+            ),
+        }
+    }
+}
+
+/// Verifier-owned protocol context for DEEP-ALI verification.
+///
+/// Every field here is a verifier decision. A proof may declare the same
+/// quantities, but they are treated as claims to be checked against this
+/// context, never as the source of truth. Following the
+/// `TSCP_DEEP_ALI_FRI_QUERIES` precedent there is no implicit default: the
+/// operator supplies all three and startup fails closed if any is absent.
+///
+/// The mechanism is implemented; the values are unfrozen deployment decisions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerificationContext {
+    /// Expected trace height for the job being verified.
+    pub trace_height: usize,
+    /// Expected quotient length for the job being verified.
+    pub quotient_len: usize,
+    /// Verifier-owned degree bound, the `k` in "degree < 2^k".
+    pub log_degree_bound: u32,
+}
+
+/// The codeword domain for a DEEP-ALI claim: the least power of two that both
+/// holds the quotient and exceeds the degree bound.
+///
+/// It must exceed `2^k`, otherwise the degree test cannot fail and the claim is
+/// vacuous. Taking the least such value gives blowup 2. This is deliberately not
+/// [`VerificationContext::expected_domain_size`], which is the trace evaluation
+/// domain the identity check needs; the two are different sizes on a real profile.
+pub fn codeword_domain_for(quotient_len: usize, log_degree_bound: u32) -> Option<usize> {
+    let quotient_domain = quotient_len.checked_next_power_of_two()?.max(2);
+    let degree_bound = 1usize.checked_shl(log_degree_bound)?;
+    Some(quotient_domain.max(degree_bound.checked_mul(2)?))
+}
+
+impl VerificationContext {
+    /// The domain size implied by the trusted quotient length.
+    ///
+    /// The domain is the next power of two above the quotient length, which is
+    /// what fixes the blowup factor `domain_size / 2^k`.
+    pub fn expected_domain_size(&self) -> Option<usize> {
+        if self.quotient_len == 0 {
+            return None;
+        }
+        self.quotient_len
+            .checked_next_power_of_two()
+            .map(|n| n.max(2))
+    }
+
+    /// The FRI codeword domain: the point set the quotient is evaluated over and
+    /// the set the FRI fold starts from.
+    ///
+    /// This is deliberately not [`Self::expected_domain_size`]. That returns the
+    /// trace evaluation domain, which the identity check needs to equal
+    /// `trace_height` so trace rows and `q(x)` share a point set. FRI needs a
+    /// domain larger than the degree bound, or the degree test cannot fail. One
+    /// value cannot be both, so they are named separately.
+    ///
+    /// The codeword domain is `2 * 2^k`: the smallest power of two that gives
+    /// blowup 2, i.e. the least redundancy that makes `deg < 2^k` refutable.
+    pub fn codeword_domain_size(&self) -> Option<usize> {
+        codeword_domain_for(self.quotient_len, self.log_degree_bound)
+    }
+
+    /// `codeword_domain_size() / 2^k`, the FRI blowup.
+    pub fn codeword_blowup(&self) -> Option<usize> {
+        let degree_bound = 1usize.checked_shl(self.log_degree_bound)?;
+        if degree_bound == 0 {
+            return None;
+        }
+        self.codeword_domain_size().map(|n| n / degree_bound)
+    }
+
+    /// Admit the verifier's own profile, returning the implied domain size.
+    ///
+    /// Three conditions, all arithmetic:
+    ///
+    /// 1. `1 <= k <= MAX_TWO_ADICITY`, so `2^k` is a realisable bound.
+    /// 2. `quotient_len <= 2^k`, so the bound actually covers the quotient.
+    /// 3. `domain_size <= 2^(2k)`, so the natural terminal layer admits an
+    ///    *exact* bound. This is the condition `terminal_bound_is_exact`
+    ///    establishes; a profile failing it would enforce a weaker bound than
+    ///    it states, which is precisely the defect the bounded route repaired.
+    pub fn admit(&self) -> Result<usize, ContextError> {
+        let k = self.log_degree_bound;
+        let domain_size = self
+            .expected_domain_size()
+            .ok_or(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size: 0,
+                reason: "quotient_len is zero or its next power of two overflows usize",
+            })?;
+        if k == 0 || k > MAX_TWO_ADICITY {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "log_degree_bound outside 1..=MAX_TWO_ADICITY",
+            });
+        }
+        let bound = 1usize << k;
+        if self.quotient_len > bound {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "degree bound is tighter than the quotient length",
+            });
+        }
+        // Exactness: domain_size <= 2^(2k). Computed in u128 so no profile
+        // value can overflow the comparison.
+        let bound_sq = (bound as u128) * (bound as u128);
+        if domain_size as u128 > bound_sq {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "blowup exceeds the bound, so no exact terminal bound exists at this shape",
+            });
+        }
+        // The trace evaluation domain must remain a subgroup of the codeword
+        // domain, so the identity check can read `q(x)` at trace points from the
+        // codeword evaluations rather than needing a second commitment. Both are
+        // powers of two, so divisibility is the whole requirement.
+        let Some(codeword) = self.codeword_domain_size() else {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "codeword domain overflows usize",
+            });
+        };
+        if codeword % domain_size != 0 {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "trace domain does not divide the codeword domain",
+            });
+        }
+        Ok(domain_size)
+    }
+
+    /// Bind proof-declared metadata to this trusted context.
+    ///
+    /// This stops a proof from selecting its own *shape* parameters. Agreement
+    /// among the proof's own fields is not binding; agreement with an
+    /// independently supplied context is.
+    ///
+    /// Scope limit, stated plainly: this is **metadata/profile binding, not
+    /// unique job binding.** The wire carries no job identifier, and the
+    /// context is one process-wide configuration. Two distinct jobs that share
+    /// a trace height, quotient length and domain size are not distinguished
+    /// here. Calling this "job binding" would overstate it until an
+    /// independently trusted job identity, or an equivalent binding, exists.
+    pub fn bind(
+        &self,
+        trace_height: usize,
+        quotient_len: usize,
+        domain_size: usize,
+    ) -> Result<(), ContextError> {
+        let expected_domain =
+            self.expected_domain_size()
+                .ok_or(ContextError::ProfileInadmissible {
+                    log_degree_bound: self.log_degree_bound,
+                    quotient_len: self.quotient_len,
+                    domain_size: 0,
+                    reason: "quotient_len is zero or its next power of two overflows usize",
+                })?;
+        if trace_height != self.trace_height {
+            return Err(ContextError::Mismatch {
+                field: "trace_height",
+                expected: self.trace_height as u64,
+                declared: trace_height as u64,
+            });
+        }
+        if quotient_len != self.quotient_len {
+            return Err(ContextError::Mismatch {
+                field: "quotient_len",
+                expected: self.quotient_len as u64,
+                declared: quotient_len as u64,
+            });
+        }
+        if domain_size != expected_domain {
+            return Err(ContextError::Mismatch {
+                field: "domain_size",
+                expected: expected_domain as u64,
+                declared: domain_size as u64,
+            });
+        }
+        Ok(())
+    }
+
+    /// Binding for the plain DEEP-ALI route, whose declared domain is the
+    /// codeword domain rather than the trace domain.
+    ///
+    /// The identity route keeps [`Self::bind`], because its declared domain is
+    /// the trace evaluation domain. Keeping them separate is the point: one
+    /// value cannot serve both.
+    pub fn bind_codeword(
+        &self,
+        trace_height: usize,
+        quotient_len: usize,
+        domain_size: usize,
+    ) -> Result<(), ContextError> {
+        let expected_domain =
+            self.codeword_domain_size()
+                .ok_or(ContextError::ProfileInadmissible {
+                    log_degree_bound: self.log_degree_bound,
+                    quotient_len: self.quotient_len,
+                    domain_size: 0,
+                    reason: "quotient_len or log_degree_bound does not yield a codeword domain",
+                })?;
+        if trace_height != self.trace_height {
+            return Err(ContextError::Mismatch {
+                field: "trace_height",
+                expected: self.trace_height as u64,
+                declared: trace_height as u64,
+            });
+        }
+        if quotient_len != self.quotient_len {
+            return Err(ContextError::Mismatch {
+                field: "quotient_len",
+                expected: self.quotient_len as u64,
+                declared: quotient_len as u64,
+            });
+        }
+        if domain_size != expected_domain {
+            return Err(ContextError::Mismatch {
+                field: "domain_size",
+                expected: expected_domain as u64,
+                declared: domain_size as u64,
+            });
+        }
+        Ok(())
+    }
+}
 
 /// Exact membership test for the trace evaluation domain.
 ///
@@ -1221,7 +1672,7 @@ mod degree_bound_audit {
 
         let mut vch = challenger();
         assert_eq!(
-            deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8),
+            deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8, TEST_LIMITS),
             Err(BoundError::FriRejected),
             "degree 100 must be refused under a degree < 16 claim"
         );
@@ -1255,6 +1706,189 @@ mod degree_bound_audit {
     }
 
     #[test]
+    fn verification_context_refuses_an_inadmissible_profile() {
+        // Bound tighter than the quotient: 7 coefficients cannot be covered
+        // by "degree < 2^2".
+        let tight = VerificationContext {
+            trace_height: 8,
+            quotient_len: 7,
+            log_degree_bound: 2,
+        };
+        assert!(matches!(
+            tight.admit(),
+            Err(ContextError::ProfileInadmissible { .. })
+        ));
+
+        // Blowup exceeds the bound: domain 64 under "degree < 2^2" leaves no
+        // exact terminal layer (64 > 16).
+        let slack = VerificationContext {
+            trace_height: 8,
+            quotient_len: 64,
+            log_degree_bound: 2,
+        };
+        assert!(matches!(
+            slack.admit(),
+            Err(ContextError::ProfileInadmissible { .. })
+        ));
+
+        // Out-of-range bound.
+        let zero = VerificationContext {
+            trace_height: 8,
+            quotient_len: 4,
+            log_degree_bound: 0,
+        };
+        assert!(matches!(
+            zero.admit(),
+            Err(ContextError::ProfileInadmissible { .. })
+        ));
+
+        // A profile that satisfies all three conditions is admitted and
+        // reports the domain implied by the trusted quotient length.
+        let ok = VerificationContext {
+            trace_height: 8,
+            quotient_len: 7,
+            log_degree_bound: 3,
+        };
+        assert_eq!(ok.admit(), Ok(8));
+    }
+
+    #[test]
+    fn verification_context_binds_declared_metadata_to_the_trusted_source() {
+        let ctx = VerificationContext {
+            trace_height: 8,
+            quotient_len: 4,
+            log_degree_bound: 2,
+        };
+        assert_eq!(ctx.bind(8, 4, 4), Ok(()));
+
+        // A proof that agrees with itself but not with the context is refused.
+        assert_eq!(
+            ctx.bind(16, 4, 4),
+            Err(ContextError::Mismatch {
+                field: "trace_height",
+                expected: 8,
+                declared: 16,
+            })
+        );
+        assert_eq!(
+            ctx.bind(8, 8, 8),
+            Err(ContextError::Mismatch {
+                field: "quotient_len",
+                expected: 4,
+                declared: 8,
+            })
+        );
+        // domain_size must equal the value implied by the trusted quotient
+        // length, not merely be internally plausible.
+        assert_eq!(
+            ctx.bind(8, 4, 8),
+            Err(ContextError::Mismatch {
+                field: "domain_size",
+                expected: 4,
+                declared: 8,
+            })
+        );
+    }
+
+    #[test]
+    fn verify_admits_the_domain_before_allocating_it() {
+        // An honest proof at a small shape, then a declared domain far above the
+        // ceiling. `out.domain` is deliberately left small, so the
+        // quotient/domain consistency check would fire `DomainMismatch` if
+        // admission ran after it. Observing `DomainExceedsLimit` shows admission
+        // ran first, which is what keeps the canonical-domain allocation (about
+        // 512 MiB at 2^27) unreachable from a declared size alone.
+        let quotient = high_degree_poly(9);
+        let points = vec![BabyBear::from_u64(31)];
+        let mut pch = challenger();
+        let mut out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, 4, &mut pch, 8)
+            .expect("produce");
+        out.domain_size = 1usize << 27;
+        let tight = VerifierLimits {
+            max_domain_size: 1024,
+            max_terminal_layer: 1024,
+        };
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch, 8, tight),
+            Err(BoundError::DomainExceedsLimit {
+                declared: 1usize << 27,
+                max: 1024,
+            })
+        );
+
+        // Control. With a ceiling that admits the declared size, the same proof
+        // reaches the consistency check and is refused there instead. Without
+        // this, the assertion above could be explained by the value rather than
+        // by the ordering.
+        let roomy = VerifierLimits {
+            max_domain_size: 1usize << 27,
+            max_terminal_layer: 1usize << 27,
+        };
+        let mut control_ch = challenger();
+        assert!(matches!(
+            deep_ali_fri_verify_degree_bounded(&out, 4, &mut control_ch, 8, roomy),
+            Err(BoundError::DomainMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn verify_refuses_a_terminal_layer_above_the_configured_ceiling() {
+        let quotient = high_degree_poly(9);
+        let points = vec![BabyBear::from_u64(31)];
+        let mut pch = challenger();
+        let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, 4, &mut pch, 8)
+            .expect("produce");
+        // This shape derives a terminal layer of 16.
+        let tight = VerifierLimits {
+            max_domain_size: 1 << 20,
+            max_terminal_layer: 8,
+        };
+        tight
+            .admit()
+            .expect("a tight ceiling is still a coherent policy");
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch, 8, tight),
+            Err(BoundError::TerminalLayerExceedsLimit {
+                declared: 16,
+                max: 8
+            })
+        );
+        // The same proof passes once the ceiling admits its derived layer.
+        let mut vch2 = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch2, 8, TEST_LIMITS),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn verifier_limits_must_be_a_coherent_policy() {
+        let zero_domain = VerifierLimits {
+            max_domain_size: 0,
+            max_terminal_layer: 0,
+        };
+        assert!(zero_domain.admit().is_err());
+        let zero_terminal = VerifierLimits {
+            max_domain_size: 1024,
+            max_terminal_layer: 0,
+        };
+        assert!(zero_terminal.admit().is_err());
+        // A terminal ceiling above the domain ceiling is unreachable policy.
+        let inverted = VerifierLimits {
+            max_domain_size: 1024,
+            max_terminal_layer: 2048,
+        };
+        assert!(inverted.admit().is_err());
+        let ok = VerifierLimits {
+            max_domain_size: 1024,
+            max_terminal_layer: 1024,
+        };
+        assert!(ok.admit().is_ok());
+    }
+
+    #[test]
     fn degree_bounded_round_trip_accepts_at_the_stated_bound() {
         let quotient = high_degree_poly(9);
         let points = vec![BabyBear::from_u64(31)];
@@ -1268,7 +1902,7 @@ mod degree_bound_audit {
         );
         let mut vch = challenger();
         assert_eq!(
-            deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch, 8),
+            deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch, 8, TEST_LIMITS),
             Ok(())
         );
     }
@@ -1282,7 +1916,7 @@ mod degree_bound_audit {
             .expect("produce");
         let mut vch = challenger();
         assert_eq!(
-            deep_ali_fri_verify_degree_bounded(&out, 5, &mut vch, 8),
+            deep_ali_fri_verify_degree_bounded(&out, 5, &mut vch, 8, TEST_LIMITS),
             Err(BoundError::DegreeBoundMismatch {
                 claimed: 4,
                 required: 5
@@ -1310,6 +1944,215 @@ mod degree_bound_audit {
     /// (rounds = 0, terminal polynomial length = 128). The repair does not and
     /// should not reject this. What it does reject is a claim the committed
     /// data actually contradicts.
+    /// RECORDED OBSERVATION (2026-12-19). Not a defect being repaired here, and
+    /// not a proposed change.
+    ///
+    /// `VerificationContext::admit` requires `quotient_len <= 2^k`. A quotient
+    /// vector of length `q` has degree at most `q - 1`, and the domain is its
+    /// next power of two, so zero-padding adds no degree. Therefore every context
+    /// that passes `admit` already implies `degree < 2^k` for any quotient it
+    /// admits, and the terminal degree bound cannot bite on that path.
+    ///
+    /// The only non-vacuous case is `quotient_len > 2^k`, which admission refuses
+    /// before the verifier is reached. So connecting the production route to the
+    /// bounded verifier does not by itself make the degree claim meaningful; the
+    /// admission rule is what determines whether it can be exercised at all.
+    ///
+    /// Consequence for condition D: still open. Closing it turns on the admission
+    /// policy, which is owner-reserved.
+    #[test]
+    fn an_admitted_context_makes_the_degree_claim_vacuous() {
+        // Non-vacuous shape is refused at admission, so it never reaches the
+        // verifier: quotient_len 128 exceeds 2^4.
+        let refused = VerificationContext {
+            trace_height: 16,
+            quotient_len: 128,
+            log_degree_bound: 4,
+        };
+        assert!(
+            refused.admit().is_err(),
+            "quotient_len 128 > 2^4 must be refused at admission"
+        );
+
+        // An admitted shape always has quotient_len <= 2^k, hence degree < 2^k
+        // for free: quotient_len 16 <= 2^4.
+        let admitted = VerificationContext {
+            trace_height: 16,
+            quotient_len: 16,
+            log_degree_bound: 4,
+        };
+        let domain = admitted
+            .admit()
+            .expect("quotient_len 16 <= 2^4 is admissible");
+        assert_eq!(domain, 16);
+        assert!(
+            admitted.quotient_len - 1 < (1usize << admitted.log_degree_bound),
+            "max possible quotient degree must already be below the bound"
+        );
+    }
+
+    /// RECORDED OBSERVATION (2026-12-19), refining the vacuity note below.
+    ///
+    /// FRI's low-degree test needs redundancy: the evaluation domain must be
+    /// larger than the degree bound, `blowup = domain_size / 2^k > 1`. With
+    /// `blowup <= 1`, any codeword of length `domain_size` is already a polynomial
+    /// of degree below `domain_size <= 2^k`, so the claim cannot be false and
+    /// there is nothing to test.
+    ///
+    /// `VerificationContext::admit` requires `quotient_len <= 2^k`, and
+    /// `domain_size == next_pow2(quotient_len)`, hence `domain_size <= 2^k` and
+    /// `blowup <= 1` for every admitted context. The admission rule therefore
+    /// pins exactly the regime in which the degree test is vacuous.
+    ///
+    /// The verifier is not at fault. Judged directly, it refuses degree 100 under
+    /// a `degree < 16` claim, which is the blowup-8 case in
+    /// `audit_bounded_degree_claim_is_enforced_across_degrees`. What removes the
+    /// test's redundancy is the relationship among `quotient_len`, `domain_size`
+    /// and the bound, not the verifier.
+    ///
+    /// Consequence for condition D: still open, and owner-reserved. No change is
+    /// proposed here.
+    #[test]
+    fn an_admitted_context_forces_blowup_at_most_one() {
+        for (quotient_len, k) in [(2usize, 1u32), (4, 2), (7, 3), (16, 4), (100, 7)] {
+            let ctx = VerificationContext {
+                trace_height: 128,
+                quotient_len,
+                log_degree_bound: k,
+            };
+            let domain = ctx.admit().expect("profile is admissible");
+            let degree_bound = 1usize << k;
+            assert!(
+                domain <= degree_bound,
+                "admit must imply domain_size <= 2^k for q={quotient_len} k={k}"
+            );
+            let blowup = domain / degree_bound;
+            assert!(
+                blowup <= 1,
+                "an admitted context must not exceed blowup 1 (q={quotient_len} k={k} blowup={blowup})"
+            );
+        }
+
+        // The non-vacuous contrast: blowup 8 needs `quotient_len > 2^k`, and
+        // admission refuses that shape, so it never reaches the verifier.
+        let non_vacuous = VerificationContext {
+            trace_height: 128,
+            quotient_len: 101,
+            log_degree_bound: 4,
+        };
+        assert!(
+            non_vacuous.admit().is_err(),
+            "a blowup-8 profile is inadmissible under the current rule"
+        );
+    }
+
+    /// The identity path cannot reach a non-vacuous blowup by choosing a profile.
+    ///
+    /// `verify_identity_bound` requires `domain_size == trace_height`, and the
+    /// generic column leaves `quotient_len == trace_height - 1`, so
+    /// `expected_domain_size()` returns `trace_height`. Admission then requires
+    /// `quotient_len <= 2^k`, whose smallest solution for a power-of-two trace
+    /// height is `2^k == trace_height`, giving blowup 1. Every larger k gives a
+    /// smaller blowup, so no admissible profile on this path reaches blowup 2.
+    ///
+    /// This forecloses "just pick a smaller k" as a fix. A non-vacuous degree
+    /// claim on the identity path needs the FRI codeword domain separated from
+    /// the trace evaluation domain, because the two are currently one value and
+    /// are being asked to be two different sizes.
+    #[test]
+    fn no_admissible_identity_profile_reaches_blowup_two() {
+        for trace_height in [8usize, 16, 32, 64] {
+            let quotient_len = trace_height - 1;
+            let base_k = (usize::BITS - quotient_len.leading_zeros()) as u32;
+            for k in base_k..=base_k + 3 {
+                let ctx = VerificationContext {
+                    trace_height,
+                    quotient_len,
+                    log_degree_bound: k,
+                };
+                let Ok(domain) = ctx.admit() else { continue };
+                assert_eq!(
+                    domain, trace_height,
+                    "the identity path pins domain_size to trace_height"
+                );
+                let degree_bound = 1usize << k;
+                let blowup = domain / degree_bound;
+                assert!(
+                    blowup <= 1,
+                    "no admissible identity profile may reach blowup 2 \
+                     (h={trace_height} k={k} blowup={blowup})"
+                );
+            }
+        }
+    }
+
+    /// The codeword domain is the one that makes the degree claim refutable.
+    ///
+    /// For every profile admission accepts, the codeword domain must exceed the
+    /// degree bound and do so by exactly the minimum factor. If this ever returns
+    /// blowup 1 again, the DEEP-ALI degree test has silently gone back to being
+    /// unable to fail, which is the defect this split exists to remove.
+    #[test]
+    fn the_codeword_domain_gives_blowup_two_for_every_admissible_profile() {
+        for (quotient_len, k) in [(2usize, 1u32), (4, 2), (7, 3), (16, 4), (100, 7)] {
+            let ctx = VerificationContext {
+                trace_height: 128,
+                quotient_len,
+                log_degree_bound: k,
+            };
+            let trace_domain = ctx.admit().expect("profile is admissible");
+            let degree_bound = 1usize << k;
+            let codeword = ctx.codeword_domain_size().expect("codeword domain");
+            let blowup = ctx.codeword_blowup().expect("blowup");
+
+            assert_eq!(
+                codeword,
+                2 * degree_bound,
+                "the codeword domain must be 2 * 2^k (q={quotient_len} k={k})"
+            );
+            assert!(
+                codeword > degree_bound,
+                "the codeword domain must exceed the degree bound or the test cannot fail \
+                 (q={quotient_len} k={k})"
+            );
+            assert_eq!(
+                blowup, 2,
+                "codeword blowup must be 2 (q={quotient_len} k={k})"
+            );
+            assert_eq!(
+                codeword % trace_domain,
+                0,
+                "the trace domain must divide the codeword domain (q={quotient_len} k={k})"
+            );
+        }
+    }
+
+    /// The two domains are named separately because, on a real profile, they
+    /// differ. This is the split stated as an assertion rather than as prose.
+    #[test]
+    fn the_two_domains_are_named_separately_because_they_differ() {
+        let ctx = VerificationContext {
+            trace_height: 8,
+            quotient_len: 7,
+            log_degree_bound: 3,
+        };
+        assert_eq!(
+            ctx.admit().expect("admissible"),
+            8,
+            "the trace domain stays at trace_height, which the identity check needs"
+        );
+        assert_eq!(
+            ctx.codeword_domain_size().expect("codeword domain"),
+            16,
+            "the codeword domain is 2 * 2^k, which FRI needs"
+        );
+        assert_ne!(
+            ctx.admit().expect("admissible"),
+            ctx.codeword_domain_size().expect("codeword domain"),
+            "if these are ever equal again, one value is doing two jobs"
+        );
+    }
+
     #[test]
     fn degree_bounded_route_still_accepts_a_quotient_above_the_stated_bound() {
         let quotient = high_degree_poly(100);
@@ -1318,7 +2161,7 @@ mod degree_bound_audit {
         let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, 7, &mut pch, 8)
             .expect("produce");
         let mut vch = challenger();
-        let verdict = deep_ali_fri_verify_degree_bounded(&out, 7, &mut vch, 8);
+        let verdict = deep_ali_fri_verify_degree_bounded(&out, 7, &mut vch, 8, TEST_LIMITS);
         println!(
             "AUDIT bounded degree=100 bound=2^7 domain={} rounds={} verdict={:?}",
             out.domain_size,
@@ -1352,7 +2195,7 @@ mod degree_bound_audit {
                 .unwrap_or_else(|e| panic!("prove deg={deg} k={k}: {e:?}"));
             let mut vch = challenger();
             assert_eq!(
-                deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8),
+                deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8, TEST_LIMITS),
                 Err(BoundError::FriRejected),
                 "degree {deg} must be refused under a claim of degree < {}",
                 1usize << k
@@ -1379,7 +2222,7 @@ mod degree_bound_audit {
                 .expect("produce");
             let mut vch = challenger();
             assert!(
-                deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8).is_err(),
+                deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8, TEST_LIMITS).is_err(),
                 "C-DEG: degree {deg} must be refused under a claim of degree < {}",
                 1u32 << k
             );
@@ -1398,9 +2241,64 @@ mod degree_bound_audit {
             .expect("produce");
         let mut vch = challenger();
         assert_eq!(
-            deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8),
+            deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8, TEST_LIMITS),
             Ok(()),
             "positive control: an in-bound quotient must still verify"
+        );
+    }
+
+    /// The plain route's degree claim is no longer vacuous.
+    ///
+    /// Before the domain split the codeword domain was `next_pow2(quotient_len)`,
+    /// which admission keeps at or below `2^k`, so the FRI degree test could not
+    /// fail and the claim was decorative. After the split the codeword domain
+    /// exceeds the degree bound by the minimum factor, so the test has redundancy
+    /// to work with and can actually reject.
+    ///
+    /// This asserts the deployed geometry, not a hypothetical one: it runs the
+    /// same context and the same shape the `/verify/deep-ali` route uses.
+    #[test]
+    fn the_plain_route_codeword_domain_exceeds_its_degree_bound() {
+        let ctx = test_context();
+        let quotient = high_degree_poly(3); // degree 3 < 4 == 2^2
+        let points = vec![BabyBear::from_u64(31)];
+        let mut pch = challenger();
+        let out = deep_ali_fri_prove_degree_bounded(
+            &quotient,
+            &points,
+            ctx.trace_height,
+            ctx.log_degree_bound,
+            &mut pch,
+            4,
+        )
+        .expect("produce");
+
+        let degree_bound = 1usize << ctx.log_degree_bound;
+        assert!(
+            out.domain_size > degree_bound,
+            "codeword domain {} must exceed the degree bound {} or the claim is vacuous",
+            out.domain_size,
+            degree_bound
+        );
+        assert_eq!(
+            out.domain_size / degree_bound,
+            2,
+            "the codeword domain must give blowup 2"
+        );
+
+        // Positive control: the honest proof in this geometry still verifies, so
+        // the extra domain is not being bought by rejecting everything.
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(
+                &out,
+                ctx.log_degree_bound,
+                &mut vch,
+                4,
+                TEST_LIMITS
+            ),
+            Ok(()),
+            "the honest proof must still verify in the split geometry"
         );
     }
 }

@@ -11,6 +11,7 @@ use p3_field::{Field, PrimeCharacteristicRing, PrimeField32, PrimeField64};
 /// query index, without the verifier ever seeing the full evaluation
 /// vectors: the two openings from round i (at idx and idx+half) and
 /// the one opening from round i+1 (at idx mod half).
+#[derive(Clone)]
 pub struct FriQueryRound {
     pub opening_x: MerkleOpening,
     pub opening_neg_x: MerkleOpening,
@@ -920,6 +921,10 @@ mod transcript_binding_tests {
 // ---------------------------------------------------------------------------
 
 /// A FRI proof whose fold depth is set by a claimed degree bound.
+///
+/// `Clone` is derived so transport codecs can re-encode a proof without
+/// consuming it. Deriving it changes no behaviour.
+#[derive(Clone)]
 pub struct BoundedFriProof {
     /// One root per layer, ending with the terminal layer's root.
     pub roots: Vec<Commitment>,
@@ -954,7 +959,137 @@ pub fn terminal_coeff_bound(degree_bound: usize, rounds: usize) -> usize {
     if degree_bound == 0 {
         return 0;
     }
+    // Shifting a `usize` by at least its bit width is an overflow panic in debug
+    // builds. For any `rounds` at or above the word size the shift result is 0,
+    // so the coefficient count is exactly 1.
+    if rounds >= usize::BITS as usize {
+        return 1;
+    }
     ((degree_bound - 1) >> rounds) + 1
+}
+
+/// The degree bound the verifier **actually** enforces after `rounds` binary
+/// folds, as an exclusive upper bound: acceptance means `deg < this`.
+///
+/// `terminal_coeff_bound` bounds the terminal *polynomial*; unfolding maps a
+/// terminal polynomial of degree `t` back to an original degree anywhere in
+/// `[2^rounds * t, 2^rounds * (t + 1) - 1]`. So the largest original degree the
+/// verifier can be forced to accept is
+///
+/// ```text
+/// 2^rounds * terminal_coeff_bound(D, rounds) - 1
+/// ```
+///
+/// and the exclusive bound is `2^rounds * terminal_coeff_bound(D, rounds)`.
+///
+/// **Exactness.** `terminal_coeff_bound(D, r) == ceil(D / 2^r)`, so
+///
+/// ```text
+/// effective_degree_bound(D, r) == D  <=>  2^r * ceil(D / 2^r) == D  <=>  2^r | D
+/// ```
+///
+/// When `2^r` does not divide `D`, the verifier silently accepts up to
+/// `2^r - 1` degrees above the stated claim. That slack is invisible in the
+/// terminal coefficient count, so it must be closed here or stated as a term in
+/// the soundness target.
+/// Saturates at `usize::MAX` when the mathematical bound does not fit in a
+/// `usize`. Saturation is a reporting convenience for an unbounded quantity, so
+/// **do not decide exactness from this value**: a saturated product can land
+/// back on the claimed bound and read as exact when it is not. Use
+/// [`terminal_bound_is_exact`], which tests divisibility directly.
+pub fn effective_degree_bound(degree_bound: usize, rounds: usize) -> usize {
+    if degree_bound == 0 {
+        return 0;
+    }
+    let coeffs = terminal_coeff_bound(degree_bound, rounds);
+    if coeffs == 0 {
+        return 0;
+    }
+    if rounds >= usize::BITS as usize {
+        return usize::MAX;
+    }
+    coeffs.checked_mul(1usize << rounds).unwrap_or(usize::MAX)
+}
+
+/// Whether the enforced bound equals the claimed bound at this shape.
+///
+/// True exactly when `2^rounds` divides `degree_bound`. See
+/// [`effective_degree_bound`] for the derivation.
+pub fn terminal_bound_is_exact(degree_bound: usize, rounds: usize) -> bool {
+    if degree_bound == 0 {
+        return false;
+    }
+    // `2^rounds | D` is exactly `v2(D) >= rounds`, with no product to overflow.
+    // A fold count at or above the word size cannot divide a nonzero `usize`.
+    if rounds >= usize::BITS as usize {
+        return false;
+    }
+    (degree_bound.trailing_zeros() as usize) >= rounds
+}
+
+/// The largest fold count at or below `max_rounds` that keeps the terminal
+/// degree bound exact, i.e. `min(max_rounds, v2(degree_bound))` where `v2` is
+/// the 2-adic valuation (the number of trailing zero bits).
+///
+/// For a power-of-two degree bound `2^k` this is `min(max_rounds, k)`, so a
+/// blowup of at most `2^k` costs nothing.
+pub fn exact_fold_rounds(degree_bound: usize, max_rounds: usize) -> usize {
+    if degree_bound == 0 {
+        return 0;
+    }
+    (degree_bound.trailing_zeros() as usize).min(max_rounds)
+}
+
+/// The smallest terminal layer length that both covers a `deg < degree_bound`
+/// claim and keeps the terminal bound exact.
+///
+/// The terminal layer is a complete evaluation set for a polynomial of degree
+/// below its length, so it must be at least `degree_bound`. It must also be at
+/// least `evals_len >> v2(degree_bound)`, otherwise the fold count exceeds the
+/// 2-adic valuation of the bound and the verifier accepts degrees above the
+/// claim. The result is
+///
+/// ```text
+/// max(next_power_of_two(degree_bound) capped at evals_len,
+///     evals_len >> v2(degree_bound))
+/// ```
+///
+/// clamped to `[2, evals_len]`. The first term covers the claim: a terminal
+/// layer must be a complete evaluation set for a polynomial of degree below its
+/// length, so a non-power-of-two bound is rounded **up** to the next power of
+/// two. The second term is the exactness requirement, and it dominates whenever
+/// `v2(degree_bound)` is small.
+///
+/// For a power-of-two bound `2^k` and blowup `n / 2^k <= 2^k` this returns
+/// `2^k` unchanged, so the ordinary shape is preserved. It grows when the
+/// blowup exceeds the bound, which is the regime where the bound would otherwise
+/// be slack.
+///
+/// **Consequence for non-power-of-two bounds.** Exactness permits exactly
+/// `v2(D)` folds, so a bound with low 2-adic valuation cannot be folded at all:
+/// an odd `D` yields `terminal_len = evals_len` and zero folds. That is correct,
+/// not a defect, and it is a concrete argument for stating degree bounds as
+/// powers of two.
+pub fn exact_terminal_len(evals_len: usize, degree_bound: usize) -> usize {
+    if evals_len < 2 {
+        return evals_len.max(1);
+    }
+    if degree_bound == 0 {
+        return 2;
+    }
+    // `next_power_of_two()` panics above 2^(BITS-1); an extreme public input is
+    // clamped to the domain rather than rounded.
+    let cover = degree_bound
+        .checked_next_power_of_two()
+        .unwrap_or(evals_len)
+        .min(evals_len);
+    let shrink = degree_bound.trailing_zeros() as usize;
+    let by_bound = if shrink >= usize::BITS as usize {
+        1
+    } else {
+        evals_len >> shrink
+    };
+    by_bound.max(cover).min(evals_len).max(2)
 }
 
 pub fn fri_prove_bounded(
@@ -981,6 +1116,14 @@ pub fn fri_prove_bounded(
     );
 
     let rounds = n.trailing_zeros() as usize - terminal_len.trailing_zeros() as usize;
+    assert!(
+        terminal_bound_is_exact(degree_bound, rounds),
+        "degree_bound {degree_bound} with {rounds} folds enforces deg < {} instead of \
+         deg < {degree_bound}: 2^{rounds} does not divide {degree_bound}. Use \
+         exact_terminal_len({n}, {degree_bound}) to pick a terminal layer that keeps the \
+         bound exact",
+        effective_degree_bound(degree_bound, rounds)
+    );
     let max_terminal_coeffs = terminal_coeff_bound(degree_bound, rounds);
 
     let mut current_evals = evals;
@@ -1050,44 +1193,55 @@ pub fn fri_prove_bounded(
 /// The round count is derived from `terminal_len`, not from the domain, so a
 /// proof folded past the claimed bound is rejected as a shape mismatch rather
 /// than accepted as a stronger claim.
-pub fn fri_verify_bounded<C>(
+/// On success returns the reconstructed terminal evaluation vector. At zero
+/// folding rounds that vector is the whole codeword and has just been matched
+/// against `roots[0]`, so a caller may use it as the authenticated quotient
+/// evaluations. At one or more rounds it is the folded terminal layer and must
+/// not be treated as the codeword.
+pub fn fri_verify_bounded_terminal<C>(
     domain: &[BabyBear],
     proof: &BoundedFriProof,
     challenger: &mut C,
     num_queries: usize,
     terminal_len: usize,
     degree_bound: usize,
-) -> bool
+) -> Option<Vec<BabyBear>>
 where
     C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
 {
     let initial_leaf_count = domain.len();
     if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
-        return false;
+        return None;
     }
     if !terminal_len.is_power_of_two()
         || terminal_len < 2
         || terminal_len > initial_leaf_count
         || proof.terminal_len != terminal_len
     {
-        return false;
+        return None;
     }
 
     if degree_bound == 0 || degree_bound > initial_leaf_count {
-        return false;
+        return None;
     }
 
     let rounds =
         initial_leaf_count.trailing_zeros() as usize - terminal_len.trailing_zeros() as usize;
+    // Close the rounding slack: refuse a shape whose enforced bound is not the
+    // claimed bound. Without this the verifier accepts up to 2^rounds - 1
+    // degrees above the claim whenever 2^rounds does not divide degree_bound.
+    if !terminal_bound_is_exact(degree_bound, rounds) {
+        return None;
+    }
     let max_terminal_coeffs = terminal_coeff_bound(degree_bound, rounds);
     if max_terminal_coeffs == 0 || proof.terminal_coeffs.len() > max_terminal_coeffs {
-        return false;
+        return None;
     }
     if proof.roots.len() != rounds + 1
         || proof.query_indices.len() != num_queries
         || proof.query_proofs.len() != num_queries
     {
-        return false;
+        return None;
     }
 
     challenger.observe(proof.roots[0].clone());
@@ -1106,7 +1260,7 @@ where
         domains.push(current_domain.clone());
     }
     if domains[rounds].len() != terminal_len {
-        return false;
+        return None;
     }
 
     // Condition D — terminal degree binding. The terminal layer must be
@@ -1115,29 +1269,30 @@ where
     // roots makes this a deterministic check rather than a sampled one: a
     // terminal layer that is not low-degree cannot reproduce the committed
     // root, whatever the prover claims.
-    {
+    let recomputed = {
         let terminal_domain = &domains[rounds];
         let mut padded = proof.terminal_coeffs.clone();
         padded.resize(terminal_len, BabyBear::ZERO);
         let recomputed = Radix2Interpolator::fft(&padded, terminal_domain[1]);
-        if MerkleTree::build(recomputed).root() != proof.roots[rounds] {
-            return false;
+        if MerkleTree::build(recomputed.clone()).root() != proof.roots[rounds] {
+            return None;
         }
-    }
+        recomputed
+    };
 
     for q in 0..num_queries {
         let raw: BabyBear = challenger.sample();
         let expected_index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
         if proof.query_indices[q] != expected_index {
-            return false;
+            return None;
         }
         if proof.query_proofs[q].len() != rounds {
-            return false;
+            return None;
         }
         for r in 0..rounds {
             let half = domains[r].len() / 2;
             if half == 0 {
-                return false;
+                return None;
             }
             let expected_x_index = proof.query_indices[q] % half;
             let context = FriQueryRoundContext {
@@ -1148,12 +1303,35 @@ where
                 beta: betas[r],
             };
             if !verify_fri_query_round(&context, &proof.query_proofs[q][r]) {
-                return false;
+                return None;
             }
         }
     }
 
-    true
+    Some(recomputed)
+}
+
+/// Verify a bounded FRI proof, discarding the reconstructed terminal layer.
+pub fn fri_verify_bounded<C>(
+    domain: &[BabyBear],
+    proof: &BoundedFriProof,
+    challenger: &mut C,
+    num_queries: usize,
+    terminal_len: usize,
+    degree_bound: usize,
+) -> bool
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
+    fri_verify_bounded_terminal(
+        domain,
+        proof,
+        challenger,
+        num_queries,
+        terminal_len,
+        degree_bound,
+    )
+    .is_some()
 }
 
 /// Structural tests for the degree-bounded variant.
@@ -1194,7 +1372,11 @@ mod bounded_tests {
 
     #[test]
     fn round_trip_accepts_at_the_claimed_terminal_layer() {
-        for (n, terminal) in [(16usize, 2usize), (16, 4), (16, 8), (32, 4), (64, 8)] {
+        // Only shapes whose fold count divides the bound. (16, 2) and (32, 4)
+        // were previously in this list and were slack: 2^3 does not divide 2,
+        // and 2^3 does not divide 4, so the verifier accepted degrees above the
+        // claim. They are now refused at the parameter level.
+        for (n, terminal) in [(16usize, 4usize), (16, 8), (32, 8), (64, 8), (64, 16)] {
             let (evals, domain) = evals_of(3, n);
             let mut pch = challenger();
             let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, terminal, terminal);
@@ -1215,12 +1397,12 @@ mod bounded_tests {
     fn verifier_rejects_a_proof_folded_past_the_claimed_bound() {
         let (evals, domain) = evals_of(3, 16);
         let mut pch = challenger();
-        // Prover folds to a single leaf, claiming a degree bound of 1.
-        let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 2, 2);
+        // Exact shape: 1 fold, bound 8, 2^1 divides 8.
+        let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 8, 8);
         let mut vch = challenger();
-        // Verifier demands a terminal layer of 4: the shape no longer matches.
+        // Verifier demands a terminal layer of 16: the shape no longer matches.
         assert!(
-            !fri_verify_bounded(&domain, &proof, &mut vch, 8, 4, 4),
+            !fri_verify_bounded(&domain, &proof, &mut vch, 8, 16, 16),
             "a proof folded past the claimed bound must be refused"
         );
     }
@@ -1291,7 +1473,9 @@ mod bounded_tests {
     #[test]
     fn honest_boundary_degree_is_accepted() {
         // deg == D - 1 sits exactly on the claimed bound.
-        for (n, d, terminal) in [(128usize, 15usize, 16usize), (64, 7, 8), (32, 3, 4)] {
+        // terminal is the terminal layer length; it must be large enough that
+        // 2^rounds divides degree_bound. (32, 3, 4) was slack and is now (32, 3, 8).
+        for (n, d, terminal) in [(128usize, 15usize, 16usize), (64, 7, 8), (32, 3, 8)] {
             let (evals, domain) = evals_of(d, n);
             let mut pch = challenger();
             let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, terminal, d + 1);
@@ -1309,13 +1493,19 @@ mod bounded_tests {
         // Degrees 100 / 300 / 1000 under a claim of deg < 16. Before the
         // terminal binding these were all accepted; the fold-consistency
         // checks alone cannot see the degree.
-        for (n, d) in [(128usize, 100usize), (512, 300), (1024, 1000)] {
+        // terminal is exact_terminal_len(n, 16): 16 for n=128 (blowup 8 <= 16),
+        // 32 for n=512 and 64 for n=1024, where the blowup exceeds the bound.
+        for (n, d, terminal) in [
+            (128usize, 100usize, 16usize),
+            (512, 300, 32),
+            (1024, 1000, 64),
+        ] {
             let (evals, domain) = evals_of(d, n);
             let mut pch = challenger();
-            let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, 16, 16);
+            let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, terminal, 16);
             let mut vch = challenger();
             assert!(
-                !fri_verify_bounded(&domain, &proof, &mut vch, 8, 16, 16),
+                !fri_verify_bounded(&domain, &proof, &mut vch, 8, terminal, 16),
                 "deg {d} at n={n} must be refused under a claim of deg < 16"
             );
         }
@@ -1372,7 +1562,7 @@ mod bounded_tests {
         // terminal polynomial length from verifier-owned (n, degree_bound).
         for (n, db) in [(16usize, 16usize), (128, 16), (128, 128), (1024, 16)] {
             let (evals, domain) = evals_of(3, n);
-            let terminal = (1usize << db.trailing_zeros()).min(n);
+            let terminal = exact_terminal_len(n, db);
             let mut pch = challenger();
             let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, terminal, db);
             let rounds = n.trailing_zeros() as usize - terminal.trailing_zeros() as usize;
@@ -1383,5 +1573,267 @@ mod bounded_tests {
                 &domain, &proof, &mut vch, 8, terminal, db
             ));
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Exactness of the terminal degree bound (rounding-slack closure).
+    //
+    // `terminal_coeff_bound(D, r)` bounds the terminal *polynomial*;
+    // unfolding maps a terminal polynomial of degree `t` back to an original
+    // degree anywhere in `[2^r * t, 2^r * (t + 1) - 1]`. So the exclusive
+    // bound the verifier actually enforces is
+    //
+    //     2^r * terminal_coeff_bound(D, r)
+    //
+    // and `terminal_coeff_bound(D, r) == ceil(D / 2^r)`, so the enforced bound
+    // equals the claimed bound exactly when `2^r` divides `D`.
+    //
+    // These tests pin that theorem and pin the accepted set at the boundary,
+    // which is the property the terminal binding exists to provide.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn terminal_bound_exactness_is_divisibility_of_the_bound_by_the_fold_scale() {
+        for db in 1usize..=64 {
+            for r in 0usize..=8 {
+                let scale = 1usize << r;
+                let expected_exact = db % scale == 0;
+                assert_eq!(
+                    terminal_bound_is_exact(db, r),
+                    expected_exact,
+                    "exactness of deg < {db} at {r} folds should be {} (2^{r} {} divides {db})",
+                    expected_exact,
+                    if expected_exact { "" } else { "does not" }
+                );
+                // The enforced bound must never be below the claim: that would
+                // reject honest in-bound polynomials.
+                assert!(
+                    effective_degree_bound(db, r) >= db,
+                    "enforced bound for deg < {db} at {r} folds fell below the claim"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn exact_fold_rounds_never_exceeds_the_two_adic_valuation() {
+        for db in 1usize..=64 {
+            for max_rounds in 0usize..=8 {
+                let r = exact_fold_rounds(db, max_rounds);
+                assert!(r <= max_rounds);
+                assert!(db.trailing_zeros() as usize >= r);
+                assert!(
+                    terminal_bound_is_exact(db, r),
+                    "exact_fold_rounds returned a slack fold count for deg < {db}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn exact_terminal_len_keeps_the_ordinary_shape_when_blowup_within_bound() {
+        // Power-of-two bound, blowup <= bound: the terminal layer is the bound.
+        for (n, db) in [
+            (16usize, 16usize),
+            (128, 16),
+            (256, 16),
+            (64, 8),
+            (128, 128),
+            (16, 4),
+        ] {
+            let terminal = exact_terminal_len(n, db);
+            assert_eq!(
+                terminal, db,
+                "n={n} db={db}: ordinary shape should be preserved, got terminal={terminal}"
+            );
+            let rounds = n.trailing_zeros() as usize - terminal.trailing_zeros() as usize;
+            assert!(terminal_bound_is_exact(db, rounds));
+        }
+    }
+
+    #[test]
+    fn exact_terminal_len_grows_the_layer_when_blowup_exceeds_the_bound() {
+        // n=1024, db=16: blowup 64 > 16, so 1 << k = 16 would give 6 folds and
+        // enforce deg < 64 while claiming deg < 16. The helper must enlarge the
+        // terminal layer to 1024 >> 4 = 64 so the fold count stays at 4.
+        let terminal = exact_terminal_len(1024, 16);
+        assert_eq!(terminal, 64, "expected terminal layer 64, got {terminal}");
+        let rounds = 1024usize.trailing_zeros() as usize - terminal.trailing_zeros() as usize;
+        assert_eq!(rounds, 4, "fold count must stay at v2(16) = 4");
+        assert!(terminal_bound_is_exact(16, rounds));
+        assert_eq!(effective_degree_bound(16, rounds), 16);
+    }
+
+    #[test]
+    fn accepted_set_is_exactly_the_claimed_bound() {
+        // The money test: for exact shapes, degree D-1 must verify and degree D
+        // must be refused. Every triple here is an exact shape.
+        for (n, db, terminal) in [
+            (32usize, 4usize, 8usize),
+            (64, 8, 8),
+            (128, 16, 16),
+            (1024, 16, 64),
+        ] {
+            let rounds = n.trailing_zeros() as usize - terminal.trailing_zeros() as usize;
+            assert!(
+                terminal_bound_is_exact(db, rounds),
+                "test shape n={n} db={db} terminal={terminal} is not exact"
+            );
+
+            // deg == db - 1: on the boundary, must be accepted.
+            let (evals, domain) = evals_of(db - 1, n);
+            let mut pch = challenger();
+            let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, terminal, db);
+            let mut vch = challenger();
+            assert!(
+                fri_verify_bounded(&domain, &proof, &mut vch, 8, terminal, db),
+                "deg {} must verify under a claim of deg < {db} at n={n}",
+                db - 1
+            );
+
+            // deg == db: one degree above the claim, must be refused.
+            let (evals, domain) = evals_of(db, n);
+            let mut pch = challenger();
+            let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, terminal, db);
+            let mut vch = challenger();
+            assert!(
+                !fri_verify_bounded(&domain, &proof, &mut vch, 8, terminal, db),
+                "deg {db} must be refused under a claim of deg < {db} at n={n}"
+            );
+        }
+    }
+
+    #[test]
+    fn previously_slack_shape_now_refuses_degrees_above_the_bound() {
+        // Regression pin for the closed defect. Before the exactness guard, the
+        // route picked terminal_len = 1 << k = 16 at n = 1024, giving 6 folds.
+        // terminal_coeff_bound(16, 6) = 1, so every terminal polynomial was
+        // forced constant, and any degree up to 2^6 - 1 = 63 folded to a
+        // constant and was accepted under a claim of deg < 16. The enforced
+        // bound was 64, not 16: 48 degrees of silent slack.
+        let (n, db) = (1024usize, 16usize);
+        let old_rounds = n.trailing_zeros() as usize - 16usize.trailing_zeros() as usize;
+        assert_eq!(old_rounds, 6);
+        assert!(
+            !terminal_bound_is_exact(db, old_rounds),
+            "the old shape must be recognised as slack"
+        );
+        assert_eq!(
+            effective_degree_bound(db, old_rounds),
+            64,
+            "the old shape enforced deg < 64 while claiming deg < 16"
+        );
+
+        // With the derived terminal layer the same degrees are refused.
+        let terminal = exact_terminal_len(n, db);
+        for deg in [16usize, 31, 32, 48, 63] {
+            let (evals, domain) = evals_of(deg, n);
+            let mut pch = challenger();
+            let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 8, terminal, db);
+            let mut vch = challenger();
+            assert!(
+                !fri_verify_bounded(&domain, &proof, &mut vch, 8, terminal, db),
+                "deg {deg} was silently accepted under the old shape and must now be refused"
+            );
+        }
+    }
+
+    // --- Public-helper contract regressions (raised in C-DEG engineering review) ---
+
+    #[test]
+    fn terminal_bound_is_exact_rejects_a_saturated_product() {
+        // usize::MAX is odd, so 2^r does not divide it for any r >= 1. A test
+        // that compares a saturating product against the bound reports a false
+        // positive here, because the product saturates back onto the bound.
+        assert!(!terminal_bound_is_exact(usize::MAX, 1));
+        assert!(!terminal_bound_is_exact(usize::MAX, 3));
+        // r = 0 is the degenerate no-fold case: 2^0 = 1 divides everything.
+        assert!(terminal_bound_is_exact(usize::MAX, 0));
+    }
+
+    #[test]
+    fn terminal_coeff_bound_handles_rounds_at_or_above_word_size() {
+        // Shifting a usize by >= its bit width is an overflow panic in debug
+        // builds, so the helper must clamp the shift rather than perform it.
+        assert_eq!(terminal_coeff_bound(16, usize::BITS as usize), 1);
+        assert_eq!(terminal_coeff_bound(16, usize::BITS as usize + 7), 1);
+        assert_eq!(terminal_coeff_bound(1, 200), 1);
+    }
+
+    #[test]
+    fn exact_terminal_len_does_not_overflow_on_extreme_bounds() {
+        // next_power_of_two() panics above 2^63, so an extreme public input must
+        // be clamped rather than rounded.
+        let n = 1024usize;
+        assert!(exact_terminal_len(n, usize::MAX) <= n);
+        assert!(exact_terminal_len(n, usize::MAX) >= 2);
+        assert!(exact_terminal_len(0, usize::MAX) <= 1);
+    }
+
+    #[test]
+    fn exact_terminal_len_contract_is_cover_and_exactness_taken_together() {
+        // The contract is max(next_power_of_two(D) capped at n, n >> v2(D)),
+        // clamped to [2, n]. The exactness term dominates whenever v2(D) is
+        // small, which is why the cover term alone does not describe the result.
+        //
+        // D = 17 is odd, so v2 = 0 and exactness permits no folds at all: the
+        // terminal layer is the whole domain. Correct, and expensive.
+        assert_eq!(exact_terminal_len(1024, 17), 1024);
+        assert_eq!(exact_terminal_len(1024, 5), 1024);
+        // D = 100 has v2 = 2, so 1024 >> 2 = 256 beats the rounded cover of 128.
+        assert_eq!(exact_terminal_len(1024, 100), 256);
+        // A power-of-two bound with blowup within the bound keeps the shape.
+        assert_eq!(exact_terminal_len(1024, 256), 256);
+        assert_eq!(exact_terminal_len(128, 16), 16);
+        // The same bound at blowup 64 exceeds it, so the layer grows to 64.
+        assert_eq!(exact_terminal_len(1024, 16), 64);
+    }
+
+    #[test]
+    fn exact_terminal_len_is_always_exact_and_never_exceeds_the_domain() {
+        // Property sweep over the public contract, including bounds whose
+        // 2-adic valuation is small and bounds that are not powers of two.
+        let n = 512usize;
+        for db in [
+            1usize, 2, 3, 4, 5, 7, 8, 12, 16, 17, 31, 64, 100, 128, 256, 512,
+        ] {
+            let terminal = exact_terminal_len(n, db);
+            assert!(terminal.is_power_of_two(), "db={db} gave non-power-of-two");
+            assert!(
+                terminal >= 2 && terminal <= n,
+                "db={db} gave terminal={terminal}"
+            );
+            let rounds = n.trailing_zeros() as usize - terminal.trailing_zeros() as usize;
+            assert!(
+                terminal_bound_is_exact(db, rounds),
+                "db={db} terminal={terminal} rounds={rounds} is not exact"
+            );
+            assert_eq!(effective_degree_bound(db, rounds), db);
+        }
+    }
+
+    #[test]
+    fn verifier_refuses_a_slack_parameter_shape() {
+        // A caller that hands the verifier a terminal layer implying more folds
+        // than v2(degree_bound) gets a refusal, not a weaker claim.
+        let (n, db) = (1024usize, 16usize);
+        let (evals, domain) = evals_of(3, n);
+        let mut pch = challenger();
+        let mut proof = fri_prove_bounded(
+            evals,
+            domain.clone(),
+            &mut pch,
+            8,
+            exact_terminal_len(n, db),
+            db,
+        );
+
+        // Re-label the proof for the slack shape: terminal 16 gives 6 folds.
+        proof.terminal_len = 16;
+        let mut vch = challenger();
+        assert!(
+            !fri_verify_bounded(&domain, &proof, &mut vch, 8, 16, db),
+            "the verifier must refuse a slack shape rather than enforce deg < 64"
+        );
     }
 }

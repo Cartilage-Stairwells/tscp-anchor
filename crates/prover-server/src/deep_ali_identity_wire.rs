@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
 
 use crate::deep_ali_identity::{
-    IdentityBoundOutput, IdentityQuery, TraceCommitment, TraceRowOpening,
+    IdentityBoundOutput, IdentityDegreeBoundOutput, IdentityQuery, TraceCommitment, TraceRowOpening,
 };
-use crate::deep_ali_wire::{WireBoundProof, WireError, WireOpening};
+use crate::deep_ali_wire::{WireBoundProof, WireBoundedProof, WireError, WireOpening};
 use batch_merkle::BatchMerkle;
 use p3_baby_bear::BabyBear;
 use p3_field::{PrimeCharacteristicRing, PrimeField32, PrimeField64};
@@ -77,10 +77,23 @@ impl WireIdentityProof {
             trace_commitment.push(cells);
         }
 
+        // Cardinality is checked before indexing. Indexing first would panic on a
+        // mismatch instead of reporting it.
+        if out.deep_evals.len() != out.queries.len() {
+            return Err(WireError::QueryCountMismatch {
+                declared: out.queries.len(),
+                transported: out.deep_evals.len(),
+            });
+        }
         let mut columns = Vec::with_capacity(out.queries.len());
         let mut deep_evals = Vec::with_capacity(out.deep_evals.len());
         for (i, q) in out.queries.iter().enumerate() {
-            columns.push(q.column as u32);
+            // Checked: a column index that does not fit the wire type is an error,
+            // not a silent truncation.
+            columns.push(
+                u32::try_from(q.column)
+                    .map_err(|_| WireError::LengthOverflow { field: "columns" })?,
+            );
             deep_evals.push(canonical(out.deep_evals[i], "deep_evals", i)?);
         }
 
@@ -99,7 +112,9 @@ impl WireIdentityProof {
                 proof_digests.push(cells);
             }
             openings.push(WireTraceOpening {
-                index: opening.index as u64,
+                index: u64::try_from(opening.index).map_err(|_| WireError::LengthOverflow {
+                    field: "opening_index",
+                })?,
                 row,
                 proof_digests,
             });
@@ -107,7 +122,9 @@ impl WireIdentityProof {
 
         Ok(Self {
             base,
-            trace_width: out.trace_width as u64,
+            trace_width: u64::try_from(out.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace_width",
+            })?,
             trace_commitment,
             columns,
             deep_evals,
@@ -118,8 +135,10 @@ impl WireIdentityProof {
     pub fn decode(
         &self,
         required_queries: NonZeroUsize,
+        limits: crate::deep_ali_fri::VerifierLimits,
     ) -> Result<(IdentityBoundOutput, usize), WireError> {
-        let (base, num_queries) = self.base.decode(required_queries)?;
+        // Inherits the base decoder's admission-before-allocation gate.
+        let (base, num_queries) = self.base.decode(required_queries, limits)?;
         if self.openings.len() != required_queries.get() {
             return Err(WireError::QueryCountMismatch {
                 declared: required_queries.get(),
@@ -203,7 +222,9 @@ impl WireIdentityProof {
                 proof_digests.push(cells);
             }
             openings.push(TraceRowOpening {
-                index: w.index as usize,
+                index: usize::try_from(w.index).map_err(|_| WireError::LengthOverflow {
+                    field: "opening_index",
+                })?,
                 row,
                 proof: proof_digests,
             });
@@ -272,7 +293,12 @@ mod identity_wire_tests {
         let wire = WireIdentityProof::encode(&out).expect("encode");
         let json = serde_json::to_string(&wire).expect("json");
         let back: WireIdentityProof = serde_json::from_str(&json).expect("from json");
-        let (decoded, num_queries) = back.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
+        let (decoded, num_queries) = back
+            .decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS,
+            )
+            .expect("decode");
         assert_eq!(num_queries, 4);
         let mut ch = challenger();
         assert_eq!(
@@ -286,7 +312,12 @@ mod identity_wire_tests {
         let out = honest();
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.deep_evals[0] = (wire.deep_evals[0] + 1) % 2013265921;
-        let (decoded, num_queries) = wire.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
+        let (decoded, num_queries) = wire
+            .decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS,
+            )
+            .expect("decode");
         let mut ch = challenger();
         assert!(verify_identity_bound(&decoded, &mut ch, num_queries).is_err());
     }
@@ -297,7 +328,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.columns.pop();
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::DeepQueryArrayMismatch { .. })
         ));
     }
@@ -308,7 +342,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.deep_evals.pop();
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::DeepQueryArrayMismatch { .. })
         ));
     }
@@ -319,7 +356,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.base.deep_points.pop();
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::DeepQueryArrayMismatch { .. })
         ));
     }
@@ -330,7 +370,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.openings.pop();
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::QueryCountMismatch {
                 declared: 4,
                 transported: 3
@@ -344,7 +387,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.base.num_queries = 3;
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::VerifierQueryCountMismatch {
                 required: 4,
                 declared: 3
@@ -358,7 +404,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.deep_evals[0] = 2013265921; // exactly the modulus: not a residue
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::NonCanonical { .. })
         ));
     }
@@ -372,5 +421,478 @@ mod identity_wire_tests {
             crate::deep_ali_fri::BoundError::FriRejected,
         ));
         assert!(matches!(rejected, VerifyVerdict::Rejected { .. }));
+    }
+}
+
+/// The bounded identity payload: identity data plus the terminal layer and the
+/// verifier-owned degree bound.
+///
+/// **Transport only.** Nothing routes to this type. `/verify/deep-ali/full` still
+/// reaches the unbounded verifier, and wiring this decoder to a route is a
+/// separate change that has not been made.
+///
+/// The base is `WireBoundedProof`, so the plain route's admission-before-allocation
+/// gate, terminal shape checks, fold-count check and canonical-residue checks all
+/// apply unchanged. This type adds only what the identity check needs on top.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WireIdentityDegreeBound {
+    /// Quotient proof, domain, points, heights, terminal layer and fold count.
+    pub base: WireBoundedProof,
+    pub trace_width: u64,
+    /// Merkle cap digests of the trace commitment.
+    pub trace_commitment: Vec<[u32; 8]>,
+    /// Column index per query, in query order.
+    pub columns: Vec<u32>,
+    /// `t_i(z_i)`, one per query, in query order.
+    pub deep_evals: Vec<u32>,
+    pub openings: Vec<WireTraceOpening>,
+    /// `k` in "the quotient is close to a polynomial of degree < 2^k".
+    pub log_degree_bound: u32,
+}
+
+impl WireIdentityDegreeBound {
+    pub fn encode(out: &IdentityDegreeBoundOutput) -> Result<Self, WireError> {
+        let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
+        // The identity output is not a plain FRI output, so the base codec is fed
+        // the fields it needs. Cloning here keeps `encode_bounded`'s signature and
+        // its admission behaviour untouched.
+        let base_out = crate::deep_ali_fri::DeepAliFriDegreeBoundOutput {
+            proof: out.proof.clone(),
+            domain: out.domain.clone(),
+            quotient_len: out.quotient_len,
+            domain_size: out.domain_size,
+            trace_height: out.trace_height,
+            deep_points,
+            log_degree_bound: out.log_degree_bound,
+        };
+        let base = WireBoundedProof::encode_bounded(&base_out)?;
+
+        let mut trace_commitment = Vec::with_capacity(out.trace_commitment.roots().len());
+        for (i, digest) in out.trace_commitment.roots().iter().enumerate() {
+            let mut cells = [0u32; 8];
+            for (k, cell) in cells.iter_mut().enumerate() {
+                *cell = canonical(digest[k], "trace_commitment", i * 8 + k)?;
+            }
+            trace_commitment.push(cells);
+        }
+
+        let mut columns = Vec::with_capacity(out.queries.len());
+        let mut deep_evals = Vec::with_capacity(out.deep_evals.len());
+        for (i, q) in out.queries.iter().enumerate() {
+            columns.push(q.column as u32);
+            deep_evals.push(canonical(out.deep_evals[i], "deep_evals", i)?);
+        }
+
+        let mut openings = Vec::with_capacity(out.openings.len());
+        for (i, opening) in out.openings.iter().enumerate() {
+            let mut row = Vec::with_capacity(opening.row.len());
+            for (k, v) in opening.row.iter().enumerate() {
+                row.push(canonical(*v, "opening_row", i * opening.row.len() + k)?);
+            }
+            let mut proof_digests = Vec::with_capacity(opening.proof.len());
+            for d in &opening.proof {
+                let mut cells = [0u32; 8];
+                for (k, cell) in cells.iter_mut().enumerate() {
+                    *cell = canonical(d[k], "opening_proof_digests", 0)?;
+                }
+                proof_digests.push(cells);
+            }
+            openings.push(WireTraceOpening {
+                index: opening.index as u64,
+                row,
+                proof_digests,
+            });
+        }
+
+        Ok(Self {
+            base,
+            trace_width: out.trace_width as u64,
+            trace_commitment,
+            columns,
+            deep_evals,
+            openings,
+            log_degree_bound: out.log_degree_bound,
+        })
+    }
+
+    /// Decode and admit. Semantic checks that need the field algebra (row width
+    /// against `trace_width`, column bounds, trace height against the domain) stay
+    /// with `verify_identity_degree_bounded`, which already rejects them; this
+    /// layer owns shape, counts and canonical residues only.
+    pub fn decode(
+        &self,
+        required_queries: NonZeroUsize,
+        fri_limits: crate::deep_ali_fri::VerifierLimits,
+        identity_limits: &crate::deep_ali_fri::IdentityLimits,
+        trusted_log_degree_bound: u32,
+    ) -> Result<(IdentityDegreeBoundOutput, usize), WireError> {
+        // The trusted exponent wins. A payload may not select its own degree
+        // bound, so a disagreement is refused before any admission work.
+        if self.log_degree_bound != trusted_log_degree_bound {
+            return Err(WireError::DegreeBoundMismatch {
+                transported: self.log_degree_bound,
+                trusted: trusted_log_degree_bound,
+            });
+        }
+
+        // Verifier-owned identity policy, enforced before allocation. The FRI
+        // query count is a different quantity and is not reused as a stand-in.
+        for (field, declared) in [
+            ("identity_queries", self.columns.len()),
+            ("deep_evals", self.deep_evals.len()),
+        ] {
+            if declared > identity_limits.max_identity_queries {
+                return Err(WireError::IdentityPolicyExceeded {
+                    field,
+                    declared,
+                    max: identity_limits.max_identity_queries,
+                });
+            }
+        }
+        let trace_width =
+            usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace_width",
+            })?;
+        if trace_width == 0 || trace_width > identity_limits.max_trace_width {
+            return Err(WireError::IdentityPolicyExceeded {
+                field: "trace_width",
+                declared: trace_width,
+                max: identity_limits.max_trace_width,
+            });
+        }
+        // Openings are one per FRI query index, so they are bounded by the FRI
+        // query count. Columns and DEEP evaluations are one per DEEP point, a
+        // different quantity bounded by the identity ceiling above.
+        if self.openings.len() != required_queries.get() {
+            return Err(WireError::QueryCountMismatch {
+                declared: required_queries.get(),
+                transported: self.openings.len(),
+            });
+        }
+
+        // Root count and row width, still before any allocation.
+        if self.trace_commitment.len() != 1 {
+            return Err(WireError::IdentityShapeMismatch {
+                field: "trace_commitment_roots",
+                declared: self.trace_commitment.len(),
+                expected: 1,
+            });
+        }
+        for w in &self.openings {
+            if w.row.len() != trace_width {
+                return Err(WireError::IdentityShapeMismatch {
+                    field: "opening_row_width",
+                    declared: w.row.len(),
+                    expected: trace_width,
+                });
+            }
+        }
+
+        // Inherits the base decoder's admission-before-allocation gate, its
+        // codeword-domain derivation and its terminal-layer checks.
+        let (base, num_queries) =
+            self.base
+                .decode_bounded(required_queries, fri_limits, trusted_log_degree_bound)?;
+
+        // Merkle path depth and opening index, against the admitted domain.
+        let expected_depth = base.domain_size.trailing_zeros() as usize;
+        for w in &self.openings {
+            if w.proof_digests.len() != expected_depth {
+                return Err(WireError::IdentityShapeMismatch {
+                    field: "proof_digests_depth",
+                    declared: w.proof_digests.len(),
+                    expected: expected_depth,
+                });
+            }
+            let index = usize::try_from(w.index).map_err(|_| WireError::LengthOverflow {
+                field: "opening_index",
+            })?;
+            if index >= base.domain_size {
+                return Err(WireError::IdentityShapeMismatch {
+                    field: "opening_index",
+                    declared: index,
+                    expected: base.domain_size,
+                });
+            }
+        }
+
+        let order = BabyBear::ORDER_U64 as u32;
+        let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
+        for digest in &self.trace_commitment {
+            let mut cells = [BabyBear::ZERO; 8];
+            for (k, cell) in cells.iter_mut().enumerate() {
+                if digest[k] >= order {
+                    return Err(WireError::NonCanonical {
+                        field: "trace_commitment",
+                        index: k,
+                        value: digest[k],
+                    });
+                }
+                *cell = BabyBear::from_u32(digest[k]);
+            }
+            roots.push(cells);
+        }
+        let trace_commitment: TraceCommitment = roots.into();
+
+        if self.columns.len() != base.deep_points.len()
+            || self.deep_evals.len() != self.columns.len()
+        {
+            return Err(WireError::DeepQueryArrayMismatch {
+                points: base.deep_points.len(),
+                columns: self.columns.len(),
+                evaluations: self.deep_evals.len(),
+            });
+        }
+        let mut queries = Vec::with_capacity(self.columns.len());
+        for (i, &column) in self.columns.iter().enumerate() {
+            queries.push(IdentityQuery {
+                point: base.deep_points[i],
+                column: column as usize,
+            });
+        }
+
+        let mut deep_evals = Vec::with_capacity(self.deep_evals.len());
+        for (i, &v) in self.deep_evals.iter().enumerate() {
+            if v >= order {
+                return Err(WireError::NonCanonical {
+                    field: "deep_evals",
+                    index: i,
+                    value: v,
+                });
+            }
+            deep_evals.push(BabyBear::from_u32(v));
+        }
+
+        let mut openings = Vec::with_capacity(self.openings.len());
+        for (i, w) in self.openings.iter().enumerate() {
+            let mut row = Vec::with_capacity(w.row.len());
+            for &v in &w.row {
+                if v >= order {
+                    return Err(WireError::NonCanonical {
+                        field: "opening_row",
+                        index: i,
+                        value: v,
+                    });
+                }
+                row.push(BabyBear::from_u32(v));
+            }
+            let mut proof_digests = Vec::with_capacity(w.proof_digests.len());
+            for d in &w.proof_digests {
+                let mut cells = [BabyBear::ZERO; 8];
+                for (k, cell) in cells.iter_mut().enumerate() {
+                    if d[k] >= order {
+                        return Err(WireError::NonCanonical {
+                            field: "opening_proof_digests",
+                            index: i,
+                            value: d[k],
+                        });
+                    }
+                    *cell = BabyBear::from_u32(d[k]);
+                }
+                proof_digests.push(cells);
+            }
+            openings.push(TraceRowOpening {
+                index: w.index as usize,
+                row,
+                proof: proof_digests.into(),
+            });
+        }
+
+        Ok((
+            IdentityDegreeBoundOutput {
+                proof: base.proof,
+                domain: base.domain,
+                quotient_len: base.quotient_len,
+                domain_size: base.domain_size,
+                trace_height: base.trace_height,
+                trace_width: self.trace_width as usize,
+                trace_commitment,
+                queries,
+                deep_evals,
+                openings,
+                log_degree_bound: base.log_degree_bound,
+            },
+            num_queries,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod bounded_identity_wire_tests {
+    use super::*;
+    use crate::deep_ali_identity::honest_bounded_identity;
+    use crate::deep_ali_identity::verify_identity_degree_bounded;
+    use oracle_layer::fri_protocol::Challenger;
+    use p3_baby_bear::default_babybear_poseidon2_16;
+    use std::num::NonZeroUsize;
+
+    fn limits() -> crate::deep_ali_fri::VerifierLimits {
+        crate::deep_ali_fri::TEST_LIMITS
+    }
+
+    fn queries() -> NonZeroUsize {
+        NonZeroUsize::new(4).expect("nonzero")
+    }
+
+    fn identity_limits() -> crate::deep_ali_fri::IdentityLimits {
+        crate::deep_ali_fri::TEST_IDENTITY_LIMITS
+    }
+
+    /// An honest bounded identity proof survives transport unchanged.
+    ///
+    /// This is transport fidelity only. It does not claim the decoded proof
+    /// verifies, and nothing routes to this decoder.
+    #[test]
+    fn bounded_identity_wire_round_trips() {
+        let out = honest_bounded_identity();
+        let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        let (back, num_queries) = wire
+            .decode(queries(), limits(), &identity_limits(), 3)
+            .expect("decode");
+
+        assert_eq!(back.domain_size, out.domain_size, "domain size");
+        assert_eq!(back.trace_height, out.trace_height, "trace height");
+        assert_eq!(back.trace_width, out.trace_width, "trace width");
+        assert_eq!(back.quotient_len, out.quotient_len, "quotient length");
+        assert_eq!(
+            back.log_degree_bound, out.log_degree_bound,
+            "the verifier-owned bound must survive transport"
+        );
+        assert_eq!(back.queries.len(), out.queries.len(), "query count");
+        assert_eq!(
+            back.deep_evals.len(),
+            out.deep_evals.len(),
+            "deep eval count"
+        );
+        assert_eq!(back.openings.len(), out.openings.len(), "opening count");
+        assert_eq!(num_queries, 4, "the derived query count is returned");
+    }
+
+    /// The payload may not choose its own degree bound.
+    #[test]
+    fn a_transported_degree_bound_that_disagrees_is_refused() {
+        let out = honest_bounded_identity();
+        let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        assert!(
+            matches!(
+                wire.decode(queries(), limits(), &identity_limits(), 4),
+                Err(WireError::DegreeBoundMismatch {
+                    transported: 3,
+                    trusted: 4
+                })
+            ),
+            "a transported exponent that disagrees with the trusted one must be refused"
+        );
+    }
+
+    /// The identity-query ceiling is verifier-owned and enforced before allocation.
+    #[test]
+    fn an_identity_query_ceiling_is_enforced() {
+        let out = honest_bounded_identity();
+        let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        let tight = crate::deep_ali_fri::IdentityLimits {
+            max_identity_queries: 1,
+            max_trace_width: 256,
+        };
+        assert!(
+            matches!(
+                wire.decode(queries(), limits(), &tight, 3),
+                Err(WireError::IdentityPolicyExceeded {
+                    field: "identity_queries",
+                    ..
+                })
+            ),
+            "a payload declaring more identity queries than the ceiling allows must be refused"
+        );
+    }
+
+    /// A trace width above the operator ceiling is refused, not treated as an
+    /// allocation request.
+    #[test]
+    fn a_trace_width_above_the_ceiling_is_refused() {
+        let out = honest_bounded_identity();
+        let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        let narrow = crate::deep_ali_fri::IdentityLimits {
+            max_identity_queries: 64,
+            max_trace_width: 1,
+        };
+        assert!(
+            matches!(
+                wire.decode(queries(), limits(), &narrow, 3),
+                Err(WireError::IdentityPolicyExceeded {
+                    field: "trace_width",
+                    ..
+                })
+            ),
+            "a trace width above the ceiling must be refused"
+        );
+    }
+
+    /// An opening index outside the admitted domain is refused.
+    #[test]
+    fn an_opening_index_outside_the_domain_is_refused() {
+        let out = honest_bounded_identity();
+        let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        let domain_size = out.domain_size;
+        wire.openings[0].index = domain_size as u64;
+        assert!(
+            matches!(
+                wire.decode(queries(), limits(), &identity_limits(), 3),
+                Err(WireError::IdentityShapeMismatch {
+                    field: "opening_index",
+                    ..
+                })
+            ),
+            "an opening index at the domain size must be refused"
+        );
+    }
+
+    /// A non-canonical residue in the trace commitment is refused at decode.
+    #[test]
+    fn a_non_canonical_trace_commitment_is_refused() {
+        let out = honest_bounded_identity();
+        let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        wire.trace_commitment[0][0] = u32::MAX;
+        assert!(
+            matches!(
+                wire.decode(queries(), limits(), &identity_limits(), 3),
+                Err(WireError::NonCanonical {
+                    field: "trace_commitment",
+                    ..
+                })
+            ),
+            "a non-canonical commitment residue must be refused"
+        );
+    }
+
+    /// A transported opening count that disagrees with the required query count
+    /// is refused.
+    #[test]
+    fn a_wrong_opening_count_is_refused() {
+        let out = honest_bounded_identity();
+        let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        wire.openings.pop();
+        assert!(
+            matches!(
+                wire.decode(queries(), limits(), &identity_limits(), 3),
+                Err(WireError::QueryCountMismatch { .. })
+            ),
+            "an opening count that disagrees with the query count must be refused"
+        );
+    }
+
+    /// The codec and the verifier must agree: a proof that survives transport
+    /// still verifies. The round-trip test alone cannot show this, because it
+    /// asserts fidelity and never runs the decoded proof.
+    #[test]
+    fn a_decoded_honest_proof_still_verifies() {
+        let out = honest_bounded_identity();
+        let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        let (back, _nq) = wire
+            .decode(queries(), limits(), &identity_limits(), 3)
+            .expect("decode");
+        let mut vch = Challenger::new(default_babybear_poseidon2_16());
+        verify_identity_degree_bounded(&back, 3, &mut vch, 4, limits())
+            .expect("a decoded honest bounded identity proof must still verify");
     }
 }

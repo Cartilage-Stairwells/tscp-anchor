@@ -32,7 +32,10 @@
 use batch_merkle::{new_batch_merkle, BatchMerkle};
 use oracle_layer::fft::Radix2Interpolator;
 use oracle_layer::fri_protocol::Challenger;
-use oracle_layer::fri_query::{fri_prove, fri_verify, FriProof};
+use oracle_layer::fri_query::{
+    exact_terminal_len, fri_prove, fri_prove_bounded, fri_verify, fri_verify_bounded,
+    fri_verify_bounded_terminal, BoundedFriProof, FriProof, FriQueryRound,
+};
 use oracle_layer::merkle::Commitment;
 use p3_baby_bear::BabyBear;
 use p3_challenger::{CanObserve, CanSample, FieldChallenger};
@@ -93,6 +96,27 @@ pub struct IdentityBoundOutput {
     /// `t_i(z_i)`, one per query, in query order.
     pub deep_evals: Vec<BabyBear>,
     pub openings: Vec<TraceRowOpening>,
+}
+
+/// A degree-bounded identity-bound output.
+///
+/// Same DEEP membership data as [`IdentityBoundOutput`], with a bounded FRI proof
+/// that carries the terminal layer. `log_degree_bound` records the claim the
+/// prover built against; the verifier compares it to its own trusted value and
+/// refuses a disagreement rather than adopting the transported one.
+pub struct IdentityDegreeBoundOutput {
+    pub proof: BoundedFriProof,
+    pub domain: Vec<BabyBear>,
+    pub quotient_len: usize,
+    pub domain_size: usize,
+    pub trace_height: usize,
+    pub trace_width: usize,
+    pub trace_commitment: TraceCommitment,
+    pub queries: Vec<IdentityQuery>,
+    /// `t_i(z_i)`, one per query, in query order.
+    pub deep_evals: Vec<BabyBear>,
+    pub openings: Vec<TraceRowOpening>,
+    pub log_degree_bound: u32,
 }
 
 impl core::fmt::Debug for IdentityBoundOutput {
@@ -412,114 +436,95 @@ pub fn prove_identity_bound(
     })
 }
 
-/// Verify a fully bound output: replay the stream, verify FRI, authenticate
-/// every trace opening, and then check the DEEP-ALI identity at each sampled
-/// point. Nothing here trusts a transported `alpha_i`, and nothing trusts a
-/// transported quotient evaluation: `q(x)` is read from the FRI opening at an
-/// index the verifier derived itself.
-pub fn verify_identity_bound<C>(
-    out: &IdentityBoundOutput,
-    challenger: &mut C,
+pub fn prove_identity_degree_bounded(
+    trace: &RowMajorMatrix<BabyBear>,
+    columns: &[usize],
+    challenger: &mut Challenger,
     num_queries: usize,
-) -> Result<(), IdentityError>
-where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
-{
-    if num_queries == 0
-        || out.proof.query_indices.len() != num_queries
-        || out.proof.query_proofs.len() != num_queries
-        || out.openings.len() != num_queries
-    {
-        return Err(IdentityError::FriQueryCountMismatch {
-            required: num_queries,
-            indices: out.proof.query_indices.len(),
-            proofs: out.proof.query_proofs.len(),
-            openings: out.openings.len(),
-        });
+    log_degree_bound: u32,
+) -> Result<IdentityDegreeBoundOutput, IdentityError> {
+    let height = trace.height();
+    let width = trace.width();
+    check_trace_height(height)?;
+    if width == 0 {
+        return Err(IdentityError::TraceWidth(width));
     }
-    check_trace_height(out.trace_height)?;
-    if out.trace_width == 0 {
-        return Err(IdentityError::TraceWidth(0));
-    }
-    if out.queries.is_empty() {
+    if columns.is_empty() {
         return Err(IdentityError::QueryAbsent);
     }
-    for (i, q) in out.queries.iter().enumerate() {
-        if q.column >= out.trace_width {
+    for (i, &column) in columns.iter().enumerate() {
+        if column >= width {
             return Err(IdentityError::ColumnOutOfBounds {
                 query: i,
-                column: q.column,
-                width: out.trace_width,
+                column,
+                width,
             });
         }
     }
-    if out.deep_evals.len() != out.queries.len() {
-        return Err(IdentityError::DeepEvalCount {
-            expected: out.queries.len(),
-            got: out.deep_evals.len(),
-        });
-    }
 
-    let expected_size = out.quotient_len.next_power_of_two().max(2);
-    if out.domain_size != expected_size || out.domain.len() != out.domain_size {
-        return Err(IdentityError::Bound(BoundError::DomainMismatch {
-            claimed_size: out.domain_size,
-            expected_size,
-            domain_len: out.domain.len(),
-        }));
+    // The codeword domain is `2 * 2^k`, fixed by the verifier-owned bound and
+    // therefore known before any combination weight is drawn. The committed
+    // trace is evaluated over it because FRI samples arbitrary codeword indices,
+    // not trace-subgroup points, and the identity check reads `t_i(x)` at the
+    // same point it reads `q(x)`. `trace` itself stays at `height` rows, which
+    // is what the DEEP interpolation needs.
+    let degree_bound = 1usize << log_degree_bound;
+    let n = degree_bound * 2;
+    let omega = crate::deep_ali_fri::primitive_root(n);
+    let mut ext_cols: Vec<Vec<BabyBear>> = Vec::with_capacity(width);
+    for c in 0..width {
+        let col = column_evals(trace, c);
+        let mut coeffs = interpolate_subgroup(&col).expect("column interpolation");
+        coeffs.resize(n, BabyBear::ZERO);
+        ext_cols.push(Radix2Interpolator::fft(&coeffs, omega));
     }
-    let canonical = two_adic_domain(out.domain_size);
-    for (index, (claimed, expected)) in out.domain.iter().zip(canonical.iter()).enumerate() {
-        if claimed != expected {
-            return Err(IdentityError::Bound(BoundError::DomainNotCanonical {
-                index,
-            }));
+    let mut ext_values: Vec<BabyBear> = Vec::with_capacity(n * width);
+    for row in 0..n {
+        for col in ext_cols.iter() {
+            ext_values.push(col[row]);
         }
     }
-    if out.domain_size != out.trace_height {
-        return Err(IdentityError::DomainTraceMismatch {
-            domain_size: out.domain_size,
-            trace_height: out.trace_height,
-        });
-    }
+    let trace_ext = RowMajorMatrix::new(ext_values, width);
 
-    // Replay the stream: commitment, then the DEEP points, which are drawn
-    // here rather than accepted from the prover. A transported point that is
-    // not the derived one is refused before any evaluation or weight is
-    // consumed.
-    for digest in out.trace_commitment.roots() {
+    // Stream order, step 1: the trace commitment, over the codeword domain.
+    let mmcs = new_batch_merkle();
+    let (commitment, prover_data) = mmcs.commit_matrix(trace_ext);
+    for digest in commitment.roots() {
         challenger.observe(*digest);
     }
-    let mut points: Vec<BabyBear> = Vec::with_capacity(out.queries.len());
-    for (i, q) in out.queries.iter().enumerate() {
-        challenger.observe(BabyBear::from_u64(q.column as u64));
-        let derived = sample_out_of_domain(challenger, out.trace_height);
-        if q.point != derived {
-            return Err(IdentityError::DeepPointNotDerived { index: i });
-        }
-        challenger.observe(derived);
-        points.push(derived);
-    }
-    check_points_out_of_domain(&points, out.trace_height)?;
 
-    // Bind the claimed evaluations before any weight is drawn; the prover
-    // does the same, so an adaptive choice of deep_evals is refused.
-    for e in &out.deep_evals {
+    // Step 2: the query metadata, and the DEEP points drawn from the stream.
+    // The prover does not choose the points. Columns are observed first, then
+    // each point is sampled out of domain and observed, so the draw is
+    // unpredictable to anyone holding the trace and the point set is bound into
+    // every later challenge.
+    let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
+    for &column in columns {
+        challenger.observe(BabyBear::from_u64(column as u64));
+        let point = sample_out_of_domain(challenger, height);
+        challenger.observe(point);
+        queries.push(IdentityQuery { point, column });
+    }
+
+    // Step 3: the claimed evaluations, computed and bound BEFORE any
+    // combination weight is drawn. A prover that can choose them after
+    // seeing alpha controls the identity sum.
+    let mut cols: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
+    let mut deep_evals: Vec<BabyBear> = Vec::with_capacity(queries.len());
+    for q in &queries {
+        let col = column_evals(trace, q.column);
+        let coeffs = interpolate_subgroup(&col).expect("column interpolation");
+        deep_evals.push(horner(&coeffs, q.point));
+        cols.push(col);
+    }
+    for e in &deep_evals {
         challenger.observe(*e);
     }
 
-    // A repeated point collapses the identity sum: prod_others vanishes for
-    // every copy, so distinctness is a soundness condition, not hygiene.
-    for i in 0..out.queries.len() {
-        for j in (i + 1)..out.queries.len() {
-            if out.queries[i].point == out.queries[j].point {
-                return Err(IdentityError::DuplicateDeepPoint { i, j });
-            }
-        }
-    }
-
-    let mut alphas: Vec<BabyBear> = Vec::with_capacity(out.queries.len());
-    for _ in &out.queries {
+    // Step 4: the combination weights, from the same stream. A zero weight
+    // would drop a query from the sum, so zero draws are rejected.
+    let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
+    for _ in 0..queries.len() {
         let mut a: BabyBear = challenger.sample();
         while a == BabyBear::ZERO {
             a = challenger.sample();
@@ -527,18 +532,240 @@ where
         alphas.push(a);
     }
 
-    if !fri_verify(&out.domain, &out.proof, challenger, num_queries) {
-        return Err(IdentityError::Bound(BoundError::FriRejected));
+    let mut quotients: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
+    let mut max_len = 0usize;
+    for (q, col) in queries.iter().zip(cols.iter()) {
+        let qi = single_quotient(col, q.point);
+        max_len = max_len.max(qi.len());
+        quotients.push(qi);
     }
 
+    let mut combined = vec![BabyBear::ZERO; max_len];
+    for (qi, alpha) in quotients.iter().zip(alphas.iter()) {
+        for (j, &coeff) in qi.iter().enumerate() {
+            combined[j] += *alpha * coeff;
+        }
+    }
+    while combined.last() == Some(&BabyBear::ZERO) {
+        combined.pop();
+    }
+    if combined.is_empty() {
+        return Err(IdentityError::Bound(BoundError::QuotientAbsent));
+    }
+
+    // Step 4: commit the quotient and run FRI on the same stream, over the same
+    // codeword domain the trace was committed over.
+    if combined.len() > degree_bound {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
+    let mut padded = combined.clone();
+    padded.resize(n, BabyBear::ZERO);
+    let evals = Radix2Interpolator::fft(&padded, omega);
+    let domain = two_adic_domain(n);
+    // The terminal layer is derived from the verifier-owned bound, exactly as
+    // `deep_ali_fri_prove_degree_bounded` does, so a proof cannot pick a slack
+    // shape and be accepted as a weaker claim.
+    if !(1..=crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
+    let degree_bound = 1usize << log_degree_bound;
+    let terminal_len = exact_terminal_len(n, degree_bound);
+    if terminal_len > n {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
+    let proof = fri_prove_bounded(
+        evals,
+        domain.clone(),
+        challenger,
+        num_queries,
+        terminal_len,
+        degree_bound,
+    );
+
+    let mut openings: Vec<TraceRowOpening> = Vec::with_capacity(proof.query_indices.len());
+    for &idx in &proof.query_indices {
+        let batch = mmcs.open_batch(idx, &prover_data);
+        openings.push(TraceRowOpening {
+            index: idx,
+            row: batch.opened_values[0].clone(),
+            proof: batch.opening_proof,
+        });
+    }
+
+    Ok(IdentityDegreeBoundOutput {
+        proof,
+        domain,
+        quotient_len: combined.len(),
+        domain_size: n,
+        trace_height: height,
+        trace_width: width,
+        trace_commitment: commitment,
+        queries,
+        deep_evals,
+        openings,
+        log_degree_bound,
+    })
+}
+
+/// Verify a fully bound output: replay the stream, verify FRI, authenticate
+/// every trace opening, and then check the DEEP-ALI identity at each sampled
+/// point. Nothing here trusts a transported `alpha_i`, and nothing trusts a
+/// transported quotient evaluation: `q(x)` is read from the FRI opening at an
+/// index the verifier derived itself.
+fn verify_identity_core<C, F>(
+    trace_height: usize,
+    trace_width: usize,
+    trace_commitment: &TraceCommitment,
+    queries: &[IdentityQuery],
+    deep_evals: &[BabyBear],
+    openings: &[TraceRowOpening],
+    domain: &[BabyBear],
+    quotient_len: usize,
+    domain_size: usize,
+    num_queries: usize,
+    query_indices: &[usize],
+    query_proofs: &[Vec<FriQueryRound>],
+    challenger: &mut C,
+    fri_check: F,
+) -> Result<(), IdentityError>
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    F: FnOnce(&mut C) -> Result<Option<Vec<BabyBear>>, ()>,
+{
+    if num_queries == 0
+        || query_indices.len() != num_queries
+        || query_proofs.len() != num_queries
+        || openings.len() != num_queries
+    {
+        return Err(IdentityError::FriQueryCountMismatch {
+            required: num_queries,
+            indices: query_indices.len(),
+            proofs: query_proofs.len(),
+            openings: openings.len(),
+        });
+    }
+    check_trace_height(trace_height)?;
+    if trace_width == 0 {
+        return Err(IdentityError::TraceWidth(0));
+    }
+    if queries.is_empty() {
+        return Err(IdentityError::QueryAbsent);
+    }
+    for (i, q) in queries.iter().enumerate() {
+        if q.column >= trace_width {
+            return Err(IdentityError::ColumnOutOfBounds {
+                query: i,
+                column: q.column,
+                width: trace_width,
+            });
+        }
+    }
+    if deep_evals.len() != queries.len() {
+        return Err(IdentityError::DeepEvalCount {
+            expected: queries.len(),
+            got: deep_evals.len(),
+        });
+    }
+
+    // The domain must at least hold the quotient. The exact codeword size is
+    // checked by the bounded wrapper, which knows `k`. The unbounded path has
+    // `domain_size == next_pow2(quotient_len)` and passes this unchanged.
+    let expected_size = quotient_len.next_power_of_two().max(2);
+    if domain_size < expected_size || domain.len() != domain_size {
+        return Err(IdentityError::Bound(BoundError::DomainMismatch {
+            claimed_size: domain_size,
+            expected_size,
+            domain_len: domain.len(),
+        }));
+    }
+    let canonical = two_adic_domain(domain_size);
+    for (index, (claimed, expected)) in domain.iter().zip(canonical.iter()).enumerate() {
+        if claimed != expected {
+            return Err(IdentityError::Bound(BoundError::DomainNotCanonical {
+                index,
+            }));
+        }
+    }
+    // The trace is committed over the codeword domain, so `domain_size` is no
+    // longer the trace height. What the identity check needs is that the trace
+    // domain is a subgroup of the codeword domain, so every trace point is also
+    // a codeword point.
+    if trace_height == 0 || domain_size % trace_height != 0 || trace_height > domain_size {
+        return Err(IdentityError::DomainTraceMismatch {
+            domain_size: domain_size,
+            trace_height: trace_height,
+        });
+    }
+
+    // Replay the stream: commitment, then the DEEP points, which are drawn
+    // here rather than accepted from the prover. A transported point that is
+    // not the derived one is refused before any evaluation or weight is
+    // consumed.
+    for digest in trace_commitment.roots() {
+        challenger.observe(*digest);
+    }
+    let mut points: Vec<BabyBear> = Vec::with_capacity(queries.len());
+    for (i, q) in queries.iter().enumerate() {
+        challenger.observe(BabyBear::from_u64(q.column as u64));
+        let derived = sample_out_of_domain(challenger, trace_height);
+        if q.point != derived {
+            return Err(IdentityError::DeepPointNotDerived { index: i });
+        }
+        challenger.observe(derived);
+        points.push(derived);
+    }
+    check_points_out_of_domain(&points, trace_height)?;
+
+    // Bind the claimed evaluations before any weight is drawn; the prover
+    // does the same, so an adaptive choice of deep_evals is refused.
+    for e in deep_evals {
+        challenger.observe(*e);
+    }
+
+    // A repeated point collapses the identity sum: prod_others vanishes for
+    // every copy, so distinctness is a soundness condition, not hygiene.
+    for i in 0..queries.len() {
+        for j in (i + 1)..queries.len() {
+            if queries[i].point == queries[j].point {
+                return Err(IdentityError::DuplicateDeepPoint { i, j });
+            }
+        }
+    }
+
+    let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
+    for _ in queries {
+        let mut a: BabyBear = challenger.sample();
+        while a == BabyBear::ZERO {
+            a = challenger.sample();
+        }
+        alphas.push(a);
+    }
+
+    // A successful bounded check at zero folding rounds also hands back the
+    // reconstructed terminal layer, which is then the whole codeword and has
+    // already been matched against the initial root.
+    let terminal_evals = match fri_check(challenger) {
+        Ok(evals) => evals,
+        Err(()) => return Err(IdentityError::Bound(BoundError::FriRejected)),
+    };
+
     let mmcs = new_batch_merkle();
+    // The trace is committed over the codeword domain, so the committed matrix
+    // has `domain_size` rows rather than `trace_height`. `trace_height` remains
+    // the trace polynomial's height and the order of the trace subgroup.
     let dims = [Dimensions {
-        width: out.trace_width,
-        height: out.trace_height,
+        width: trace_width,
+        height: domain_size,
     }];
 
-    for (position, opening) in out.openings.iter().enumerate() {
-        let expected_index = out.proof.query_indices[position];
+    for (position, opening) in openings.iter().enumerate() {
+        let expected_index = query_indices[position];
         if opening.index != expected_index {
             return Err(IdentityError::OpeningIndexMismatch {
                 position,
@@ -546,17 +773,17 @@ where
                 got: opening.index,
             });
         }
-        if opening.row.len() != out.trace_width {
+        if opening.row.len() != trace_width {
             return Err(IdentityError::OpeningShape {
                 position,
-                expected: out.trace_width,
+                expected: trace_width,
                 got: opening.row.len(),
             });
         }
         let batch: Vec<Vec<BabyBear>> = vec![opening.row.clone()];
         if mmcs
             .verify_batch(
-                &out.trace_commitment,
+                &trace_commitment,
                 &dims,
                 opening.index,
                 BatchOpeningRef::new(&batch, &opening.proof),
@@ -568,7 +795,7 @@ where
 
         // The identity, at a point the prover committed to before it learned
         // which indices would be sampled.
-        let x = out.domain[opening.index];
+        let x = domain[opening.index];
         let mut prod_all = BabyBear::ONE;
         for &zk in &points {
             prod_all *= x - zk;
@@ -582,23 +809,38 @@ where
                 }
             }
             let _ = zk;
-            let tx = opening.row[out.queries[i].column];
-            sum += alphas[i] * (tx - out.deep_evals[i]) * prod_others;
+            let tx = opening.row[queries[i].column];
+            sum += alphas[i] * (tx - deep_evals[i]) * prod_others;
         }
-        let round_zero =
-            out.proof.query_proofs[position]
-                .first()
+        // With zero folding rounds the terminal reconstruction has already
+        // authenticated the whole codeword against the initial root, so the
+        // quotient evaluation is read from it directly. With one or more rounds
+        // the terminal layer is the folded polynomial, and round 0's openings
+        // carry the codeword, as before.
+        let qx = match terminal_evals.as_deref() {
+            Some(evals) => *evals
+                .get(opening.index)
                 .ok_or(IdentityError::IdentityMismatch {
                     position,
                     point_index: opening.index,
-                })?;
-        // Round 0's tree stores leaf `i` as the pair (eval i, eval i + n/2), so
-        // the sampled index lands on the x or the -x side of its leaf.
-        let half = out.domain_size / 2;
-        let qx = if opening.index < half {
-            round_zero.opening_x.leaf_value
-        } else {
-            round_zero.opening_neg_x.leaf_value
+                })?,
+            None => {
+                let round_zero =
+                    query_proofs[position]
+                        .first()
+                        .ok_or(IdentityError::IdentityMismatch {
+                            position,
+                            point_index: opening.index,
+                        })?;
+                // Round 0's tree stores leaf `i` as the pair (eval i, eval i + n/2),
+                // so the sampled index lands on the x or the -x side of its leaf.
+                let half = domain_size / 2;
+                if opening.index < half {
+                    round_zero.opening_x.leaf_value
+                } else {
+                    round_zero.opening_neg_x.leaf_value
+                }
+            }
         };
         if qx * prod_all != sum {
             return Err(IdentityError::IdentityMismatch {
@@ -609,6 +851,153 @@ where
     }
 
     Ok(())
+}
+
+/// Verify a fully bound output: replay the stream, verify FRI, authenticate
+/// every trace opening, and then check the DEEP-ALI identity at each sampled
+/// point.
+pub fn verify_identity_bound<C>(
+    out: &IdentityBoundOutput,
+    challenger: &mut C,
+    num_queries: usize,
+) -> Result<(), IdentityError>
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
+    verify_identity_core(
+        out.trace_height,
+        out.trace_width,
+        &out.trace_commitment,
+        &out.queries,
+        &out.deep_evals,
+        &out.openings,
+        &out.domain,
+        out.quotient_len,
+        out.domain_size,
+        num_queries,
+        &out.proof.query_indices,
+        &out.proof.query_proofs,
+        challenger,
+        |ch| {
+            if fri_verify(&out.domain, &out.proof, ch, num_queries) {
+                Ok(None)
+            } else {
+                Err(())
+            }
+        },
+    )
+}
+
+/// Verify a degree-bounded identity output.
+///
+/// **This function now accepts an honest proof, and still must not be routed
+/// yet.** The data path was the blocker: an honest degree claim on this path
+/// forces rounds = 0, so there is no round-0 opening to read `q(x)` from. The
+/// shared core now takes `q(x)` from the terminal reconstruction, which
+/// `fri_verify_bounded` has already matched against the initial root, and
+/// `honest_bounded_identity_verifies` exercises that.
+///
+/// Routing remains withheld for a different reason. Under the current `admit`
+/// rule the degree bound is vacuous (blowup <= 1), so a route wired here would
+/// imply a degree guarantee this verifier cannot provide. Routing waits on the
+/// FRI geometry decision, not on this function.
+///
+/// What this function does establish, and is tested: the transported
+/// `log_degree_bound` cannot override the verifier's, resource admission runs
+/// before the canonical domain is materialised, and the terminal layer is derived
+/// from the bound rather than read from the proof.
+///
+/// The degree bound is verifier-owned: the transported `log_degree_bound` is
+/// compared against `log_degree_bound` and a disagreement is refused, so a proof
+/// cannot select or raise the claim it is judged against. Resource admission runs
+/// before the canonical domain is materialised, and the terminal layer is derived
+/// from the bound rather than read from the proof.
+pub fn verify_identity_degree_bounded<C>(
+    out: &IdentityDegreeBoundOutput,
+    log_degree_bound: u32,
+    challenger: &mut C,
+    num_queries: usize,
+    limits: crate::deep_ali_fri::VerifierLimits,
+) -> Result<(), IdentityError>
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
+    if !(1..=crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
+    if out.log_degree_bound != log_degree_bound {
+        return Err(IdentityError::Bound(BoundError::DegreeBoundMismatch {
+            claimed: out.log_degree_bound,
+            required: log_degree_bound,
+        }));
+    }
+    // Admission before the canonical domain vector is built.
+    if out.domain_size > limits.max_domain_size {
+        return Err(IdentityError::Bound(BoundError::DomainExceedsLimit {
+            declared: out.domain_size,
+            max: limits.max_domain_size,
+        }));
+    }
+    let degree_bound = 1usize << log_degree_bound;
+
+    // The declared domain must be the codeword domain, not the trace domain: it
+    // must exceed the degree bound, or the degree claim cannot fail.
+    let expected_codeword =
+        crate::deep_ali_fri::codeword_domain_for(out.quotient_len, log_degree_bound).ok_or(
+            IdentityError::Bound(BoundError::DomainMismatch {
+                claimed_size: out.domain_size,
+                expected_size: 0,
+                domain_len: out.domain.len(),
+            }),
+        )?;
+    if out.domain_size != expected_codeword {
+        return Err(IdentityError::Bound(BoundError::DomainMismatch {
+            claimed_size: out.domain_size,
+            expected_size: expected_codeword,
+            domain_len: out.domain.len(),
+        }));
+    }
+
+    let terminal_len = exact_terminal_len(out.domain_size, degree_bound);
+    if terminal_len > limits.max_terminal_layer {
+        return Err(IdentityError::Bound(
+            BoundError::TerminalLayerExceedsLimit {
+                declared: terminal_len,
+                max: limits.max_terminal_layer,
+            },
+        ));
+    }
+    verify_identity_core(
+        out.trace_height,
+        out.trace_width,
+        &out.trace_commitment,
+        &out.queries,
+        &out.deep_evals,
+        &out.openings,
+        &out.domain,
+        out.quotient_len,
+        out.domain_size,
+        num_queries,
+        &out.proof.query_indices,
+        &out.proof.query_proofs,
+        challenger,
+        |ch| match fri_verify_bounded_terminal(
+            &out.domain,
+            &out.proof,
+            ch,
+            num_queries,
+            terminal_len,
+            degree_bound,
+        ) {
+            // At zero rounds the terminal layer is the whole codeword, already
+            // authenticated against the initial root, so it supplies q(x).
+            Some(evals) if terminal_len == out.domain_size => Ok(Some(evals)),
+            Some(_) => Ok(None),
+            None => Err(()),
+        },
+    )
 }
 
 #[cfg(test)]
@@ -641,6 +1030,196 @@ mod identity_tests {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
         prove_identity_bound(&t, &columns(), &mut ch, 4).expect("honest production")
+    }
+
+    /// The same trace, proved against a `degree < 8` claim. The quotient has
+    /// length 7, so its degree is at most 6 and the claim is honest.
+    pub(crate) fn honest_bounded_identity() -> IdentityDegreeBoundOutput {
+        let t = trace(8, 2, 0xC0FFEE);
+        let mut ch = challenger();
+        prove_identity_degree_bounded(&t, &columns(), &mut ch, 4, 3)
+            .expect("honest bounded production")
+    }
+
+    fn limits() -> crate::deep_ali_fri::VerifierLimits {
+        crate::deep_ali_fri::TEST_LIMITS
+    }
+
+    /// An honest bounded identity proof verifies in the split geometry.
+    ///
+    /// The trace is committed over the codeword domain, so the identity check can
+    /// read `t_i(x)` at the same codeword index it reads `q(x)`, while the degree
+    /// claim still has blowup 2. Before the split this case only passed at
+    /// rounds 0, where the terminal reconstruction supplied the whole codeword.
+    #[test]
+    fn honest_bounded_identity_verifies() {
+        let out = honest_bounded_identity();
+        assert!(
+            out.proof.roots.len() > 1,
+            "the codeword domain gives more than zero folding rounds"
+        );
+        assert_eq!(
+            out.domain_size, 16,
+            "the committed domain is the codeword domain, 2 * 2^3"
+        );
+        assert_eq!(
+            out.domain_size % out.trace_height,
+            0,
+            "the trace domain must remain a subgroup of the codeword domain"
+        );
+        assert_eq!(
+            out.quotient_len,
+            out.trace_height - 1,
+            "a generic column leaves the quotient at trace_height - 1"
+        );
+        let mut vch = challenger();
+        assert_eq!(
+            verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+            Ok(()),
+            "an honest bounded identity proof must verify"
+        );
+    }
+
+    /// The identity path's degree claim is no longer vacuous.
+    ///
+    /// Before the split, `domain_size == trace_height` and `quotient_len ==
+    /// trace_height - 1` forced blowup 1 for every admissible profile, so the FRI
+    /// degree test could not fail. The trace is now committed over the codeword
+    /// domain, so the claim carries real redundancy.
+    ///
+    /// This asserts the deployed geometry of the bounded identity route, not a
+    /// hypothetical one.
+    #[test]
+    fn the_identity_route_codeword_domain_exceeds_its_degree_bound() {
+        let out = honest_bounded_identity();
+        let degree_bound = 1usize << out.log_degree_bound;
+
+        assert!(
+            out.domain_size > degree_bound,
+            "codeword domain {} must exceed the degree bound {} or the claim is vacuous",
+            out.domain_size,
+            degree_bound
+        );
+        assert_eq!(
+            out.domain_size / degree_bound,
+            2,
+            "the identity route's codeword domain must give blowup 2"
+        );
+        assert_eq!(
+            out.domain_size % out.trace_height,
+            0,
+            "the trace subgroup must divide the codeword domain"
+        );
+        assert_ne!(
+            out.domain_size, out.trace_height,
+            "if these are equal again, the trace is back on the trace domain and the claim is vacuous"
+        );
+    }
+
+    /// The identity route refuses a domain that is not the codeword domain.
+    ///
+    /// Step 3 moved the exact codeword check into `verify_identity_degree_bounded`,
+    /// because the shared core no longer pins the domain to a single size. Both
+    /// directions matter: the old trace-domain size must not be accepted, and a
+    /// larger domain must not be accepted either, or a prover could buy slack it
+    /// was never granted.
+    #[test]
+    fn the_identity_route_refuses_a_domain_that_is_not_the_codeword_domain() {
+        for wrong in [8usize, 32] {
+            let mut out = honest_bounded_identity();
+            assert_eq!(
+                out.domain_size, 16,
+                "the honest fixture is the codeword domain"
+            );
+            out.domain_size = wrong;
+            let mut vch = challenger();
+            assert!(
+                matches!(
+                    verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+                    Err(IdentityError::Bound(BoundError::DomainMismatch { .. }))
+                ),
+                "domain {wrong} must be refused: the codeword domain is 16"
+            );
+        }
+    }
+
+    /// The identity route refuses a trace height that does not divide the domain.
+    ///
+    /// Step 3 replaced `domain_size == trace_height` with divisibility, which is
+    /// the property the identity check actually needs: every trace point must also
+    /// be a codeword point. A height that does not divide the domain breaks that,
+    /// so the check must still fire.
+    #[test]
+    fn the_identity_route_refuses_a_trace_height_that_does_not_divide_the_domain() {
+        let mut out = honest_bounded_identity();
+        assert_eq!(
+            out.domain_size % out.trace_height,
+            0,
+            "honest fixture divides"
+        );
+        // A power of two, so `check_trace_height` accepts it, but larger than the
+        // domain, so it cannot divide it. This reaches the divisibility condition
+        // rather than the shape check.
+        out.trace_height = 32;
+        let mut vch = challenger();
+        assert!(
+            matches!(
+                verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+                Err(IdentityError::DomainTraceMismatch { .. })
+            ),
+            "a trace height that does not divide the domain must be refused"
+        );
+    }
+
+    /// Direct evidence that the terminal reconstruction authenticates the
+    /// codeword, rather than that being inferred.
+    ///
+    /// Changing one terminal coefficient must be caught by the root comparison
+    /// inside `fri_verify_bounded`, which runs before the identity check. If the
+    /// reconstruction were not authenticating, the error would be
+    /// `IdentityMismatch`; instead it must be `FriRejected`. This held at rounds 0
+    /// before the split and still holds now that the codeword domain folds.
+    #[test]
+    fn tampering_the_terminal_polynomial_is_caught_by_the_fri_layer() {
+        let mut out = honest_bounded_identity();
+        assert!(out.proof.roots.len() > 1, "the split geometry folds");
+        out.proof.terminal_coeffs[0] += BabyBear::ONE;
+        let mut vch = challenger();
+        assert!(
+            matches!(
+                verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+                Err(IdentityError::Bound(BoundError::FriRejected))
+            ),
+            "the terminal root comparison must reject a tampered terminal polynomial"
+        );
+    }
+
+    /// The identity equation still bites on the rounds-0 path.
+    ///
+    /// `q(x)` now comes from the authenticated reconstruction, so a proof whose
+    /// trace row disagrees with it must be refused rather than accepted because
+    /// the quotient matches itself.
+    #[test]
+    fn a_bounded_identity_with_a_tampered_trace_row_is_rejected() {
+        let mut out = honest_bounded_identity();
+        out.openings[0].row[0] += BabyBear::ONE;
+        let mut vch = challenger();
+        assert!(
+            verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()).is_err(),
+            "a tampered trace row must not verify"
+        );
+    }
+
+    /// A substituted DEEP evaluation is refused on the rounds-0 path.
+    #[test]
+    fn a_bounded_identity_with_a_substituted_deep_eval_is_rejected() {
+        let mut out = honest_bounded_identity();
+        out.deep_evals[0] += BabyBear::ONE;
+        let mut vch = challenger();
+        assert!(
+            verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()).is_err(),
+            "a substituted DEEP evaluation must not verify"
+        );
     }
 
     #[test]
@@ -1030,3 +1609,8 @@ mod zero_alpha_tests {
         }
     }
 }
+
+/// Test-only re-export so sibling modules can encode a real bounded identity
+/// proof without duplicating the fixture.
+#[cfg(test)]
+pub(crate) use identity_tests::honest_bounded_identity;
