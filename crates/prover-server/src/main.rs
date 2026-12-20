@@ -834,6 +834,27 @@ mod tests {
         assert_eq!(exact_response.status(), StatusCode::OK);
     }
 
+    async fn post_full_identity(
+        state: AppState,
+        wire: &crate::deep_ali_identity_wire::WireIdentityDegreeBound,
+    ) -> StatusCode {
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let body = serde_json::to_vec(wire).expect("serialise bounded identity payload");
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/verify/deep-ali/full")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("request");
+        build_router(state, 1 << 20)
+            .oneshot(request)
+            .await
+            .expect("HTTP response")
+            .status()
+    }
+
     #[tokio::test]
     async fn full_identity_http_route_uses_verifier_bounded_identity_path() {
         use crate::deep_ali_identity::prove_identity_degree_bounded;
@@ -848,56 +869,90 @@ mod tests {
         let out = prove_identity_degree_bounded(&trace, &columns, &mut prover_challenger, 4, 3)
             .expect("honest bounded identity proof");
         let valid_wire = WireIdentityDegreeBound::encode(&out).expect("encode");
-        let identity_context = deep_ali_fri::VerificationContext {
-            trace_height: 8, quotient_len: 7, log_degree_bound: 3,
-        };
-        identity_context.admit().expect("fixture profile is admissible");
+
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
-            verification_context: identity_context,
+            verification_context: deep_ali_fri::VerificationContext {
+                trace_height: 8, quotient_len: 7, log_degree_bound: 3,
+            },
         };
+        state.verification_context.admit().expect("trusted profile is admissible");
 
         let mut zero = valid_wire.clone();
         zero.base.num_queries = 0;
         zero.base.proof.query_proofs.clear();
         zero.base.proof.query_indices.clear();
         zero.openings.clear();
-        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(zero)).await.into_response().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(post_full_identity(state.clone(), &zero).await, StatusCode::BAD_REQUEST);
 
         let mut reduced = valid_wire.clone();
         reduced.base.num_queries = 3;
-        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(reduced)).await.into_response().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(post_full_identity(state.clone(), &reduced).await, StatusCode::BAD_REQUEST);
 
         let mut wrong_bound = valid_wire.clone();
         wrong_bound.log_degree_bound = 2;
-        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(wrong_bound)).await.into_response().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(post_full_identity(state.clone(), &wrong_bound).await, StatusCode::BAD_REQUEST);
+
+        let mut wrong_terminal_shape = valid_wire.clone();
+        wrong_terminal_shape.base.terminal_len *= 2;
+        assert_eq!(post_full_identity(state.clone(), &wrong_terminal_shape).await, StatusCode::BAD_REQUEST);
 
         let mut excess_terminal = valid_wire.clone();
         excess_terminal.base.terminal_coeffs = vec![0; 64];
-        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(excess_terminal)).await.into_response().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(post_full_identity(state.clone(), &excess_terminal).await, StatusCode::BAD_REQUEST);
+
+        let mut wrong_context = state.clone();
+        wrong_context.verification_context.quotient_len = 6;
+        wrong_context.verification_context.admit().expect("foreign profile is admissible");
+        assert_eq!(post_full_identity(wrong_context, &valid_wire).await, StatusCode::BAD_REQUEST);
 
         let mut bad_root = valid_wire.clone();
         bad_root.base.proof.roots[0][0][0] ^= 1;
-        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(bad_root)).await.into_response().status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(post_full_identity(state.clone(), &bad_root).await, StatusCode::UNPROCESSABLE_ENTITY);
 
         let mut bad_index = valid_wire.clone();
         let original = bad_index.base.proof.query_indices[0];
         bad_index.base.proof.query_indices[0] = (original + 1) % bad_index.base.domain_size;
-        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(bad_index)).await.into_response().status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(post_full_identity(state.clone(), &bad_index).await, StatusCode::UNPROCESSABLE_ENTITY);
 
         let mut bad_deep_eval = valid_wire.clone();
         bad_deep_eval.deep_evals[0] = (bad_deep_eval.deep_evals[0] + 1) % 2013265921;
-        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(bad_deep_eval)).await.into_response().status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(post_full_identity(state.clone(), &bad_deep_eval).await, StatusCode::UNPROCESSABLE_ENTITY);
 
         let mut bad_opening = valid_wire.clone();
         bad_opening.openings[0].row[0] = (bad_opening.openings[0].row[0] + 1) % 2013265921;
-        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(bad_opening)).await.into_response().status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(post_full_identity(state.clone(), &bad_opening).await, StatusCode::UNPROCESSABLE_ENTITY);
 
-        assert_eq!(verify_deep_ali_full_handler(State(state), Json(valid_wire)).await.into_response().status(), StatusCode::OK);
+        assert_eq!(post_full_identity(state, &valid_wire).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn full_identity_http_route_enforces_request_body_limit() {
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let state = AppState {
+            proving_permits: Arc::new(Semaphore::new(1)),
+            edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
+            owsl_status_path: None,
+            deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+            verifier_limits: deep_ali_fri::TEST_LIMITS,
+            verification_context: deep_ali_fri::test_context(),
+        };
+        let app = build_router(state, 1024);
+        let body = format!("{{\"filler\":\"{}\"}}", "x".repeat(8192));
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/verify/deep-ali/full")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("request");
+        let response = app.oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 }
 
