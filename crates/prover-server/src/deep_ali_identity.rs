@@ -1249,6 +1249,22 @@ mod identity_tests {
     }
 
     #[test]
+    fn identity_transcript_binds_degree_and_domain_profile() {
+        let mut k3 = challenger();
+        observe_identity_profile(&mut k3, true, 8, 2, 16, 3, 4, 2);
+        let k3_challenge: BabyBear = k3.sample();
+
+        let mut k4 = challenger();
+        observe_identity_profile(&mut k4, true, 8, 2, 16, 4, 4, 2);
+        let k4_challenge: BabyBear = k4.sample();
+
+        assert_ne!(
+            k3_challenge, k4_challenge,
+            "different verifier-owned degree bounds must produce different transcript challenges"
+        );
+    }
+
+    #[test]
     fn bounded_identity_point_sampler_excludes_expanded_codeword_subgroup() {
         let h = 8usize;
         let n = 16usize;
