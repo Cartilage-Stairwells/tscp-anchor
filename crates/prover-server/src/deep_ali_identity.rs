@@ -54,8 +54,7 @@ use p3_matrix::{Dimensions, Matrix};
 
 use crate::deep_ali::interpolate_subgroup;
 use crate::deep_ali_fri::{
-    check_points_out_of_domain, check_trace_height, trace_domain_contains, two_adic_domain,
-    BoundError,
+    check_trace_height, trace_domain_contains, two_adic_domain, BoundError,
 };
 
 pub type TraceCommitment = <BatchMerkle as Mmcs<BabyBear>>::Commitment;
@@ -173,6 +172,12 @@ pub enum IdentityError {
     DeepPointNotDerived {
         index: usize,
     },
+    /// A DEEP point lies in the trace or FRI codeword evaluation domain, where
+    /// the identity denominator would vanish at a sampled query point.
+    DeepPointInEvaluationDomain {
+        index: usize,
+        domain_size: usize,
+    },
     OpeningCount {
         expected: usize,
         got: usize,
@@ -233,6 +238,10 @@ impl core::fmt::Display for IdentityError {
             IdentityError::DeepPointNotDerived { index } => write!(
                 f,
                 "query {index} carries a DEEP point the transcript does not derive"
+            ),
+            IdentityError::DeepPointInEvaluationDomain { index, domain_size } => write!(
+                f,
+                "query {index} DEEP point lies in the excluded evaluation domain of size {domain_size}"
             ),
             IdentityError::OpeningCount { expected, got } => {
                 write!(f, "expected {expected} trace openings, got {got}")
@@ -304,19 +313,36 @@ fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear
 /// A prover that could choose `z` after seeing the trace could place it at a
 /// root of its own error polynomial, which satisfies the identity at `z` with a
 /// trace that is not low-degree. Deriving `z` from the stream removes that
-/// choice. Rejection keeps `PROD_k (x - z_k)` non-zero at every domain point and
-/// makes the draw unpredictable; the rejection probability is
-/// `trace_height / |F|`, so a single draw almost always suffices.
+/// choice. The bounded path excludes the entire codeword domain, not only the
+/// trace subgroup: otherwise a FRI query could land at `x = z` and make the
+/// identity equation degenerate to `0 == 0`.
 fn sample_out_of_domain<C: FieldChallenger<BabyBear>>(
     challenger: &mut C,
-    trace_height: usize,
+    excluded_domain_size: usize,
 ) -> BabyBear {
     loop {
         let z: BabyBear = challenger.sample();
-        if !trace_domain_contains(z, trace_height) {
+        if !trace_domain_contains(z, excluded_domain_size) {
             return z;
         }
     }
+}
+
+/// The trace and codeword domains are nested two-adic subgroups. Excluding the
+/// larger subgroup excludes both domains.
+fn identity_point_exclusion_domain(trace_height: usize, domain_size: usize) -> usize {
+    trace_height.max(domain_size)
+}
+
+fn identity_point_outside_domains(
+    point: BabyBear,
+    trace_height: usize,
+    domain_size: usize,
+) -> bool {
+    !trace_domain_contains(
+        point,
+        identity_point_exclusion_domain(trace_height, domain_size),
+    )
 }
 
 /// Absorb a fixed-width, canonical encoding of a u64 into the field transcript.
@@ -427,7 +453,8 @@ pub fn prove_identity_bound(
 
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
     for &column in columns {
-        let point = sample_out_of_domain(challenger, height);
+        // The expanded FRI codeword domain is the exclusion set for this path.
+        let point = sample_out_of_domain(challenger, n);
         challenger.observe(point);
         queries.push(IdentityQuery { point, column });
     }
@@ -828,16 +855,22 @@ where
     for digest in trace_commitment.roots() {
         challenger.observe(*digest);
     }
+    let exclusion_domain_size = identity_point_exclusion_domain(trace_height, domain_size);
     let mut points: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for (i, q) in queries.iter().enumerate() {
-        let derived = sample_out_of_domain(challenger, trace_height);
+        let derived = sample_out_of_domain(challenger, exclusion_domain_size);
         if q.point != derived {
             return Err(IdentityError::DeepPointNotDerived { index: i });
+        }
+        if !identity_point_outside_domains(derived, trace_height, domain_size) {
+            return Err(IdentityError::DeepPointInEvaluationDomain {
+                index: i,
+                domain_size: exclusion_domain_size,
+            });
         }
         challenger.observe(derived);
         points.push(derived);
     }
-    check_points_out_of_domain(&points, trace_height)?;
 
     // Bind the claimed evaluations before any weight is drawn; the prover
     // does the same, so an adaptive choice of deep_evals is refused.
@@ -1154,6 +1187,25 @@ mod identity_tests {
 
     fn limits() -> crate::deep_ali_fri::VerifierLimits {
         crate::deep_ali_fri::TEST_LIMITS
+    }
+
+    #[test]
+    fn bounded_deep_points_exclude_the_full_codeword_domain() {
+        let trace_height = 8;
+        let codeword_domain = 16;
+        let codeword_only_point = crate::deep_ali_fri::primitive_root(codeword_domain);
+        assert!(!trace_domain_contains(codeword_only_point, trace_height));
+        assert!(trace_domain_contains(codeword_only_point, codeword_domain));
+        assert!(!identity_point_outside_domains(
+            codeword_only_point,
+            trace_height,
+            codeword_domain,
+        ));
+        assert!(identity_point_outside_domains(
+            BabyBear::from_u64(31),
+            trace_height,
+            codeword_domain,
+        ));
     }
 
     #[test]
