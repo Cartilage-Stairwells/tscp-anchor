@@ -1447,10 +1447,7 @@ mod bounded_tests {
             None,
             "the incomplete tail must be rejected, not reduced modulo n"
         );
-        assert_eq!(
-            uniform_index_from_field_sample(BabyBear::ZERO, n),
-            Some(0)
-        );
+        assert_eq!(uniform_index_from_field_sample(BabyBear::ZERO, n), Some(0));
     }
 
     #[test]
