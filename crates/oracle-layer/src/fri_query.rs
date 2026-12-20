@@ -3,9 +3,7 @@ use crate::fri::{fold_domain, fri_fold_step};
 use crate::fri_protocol::{Challenger, FriCommitment};
 use crate::merkle::{verify_opening, Commitment, MerkleOpening, MerkleTree};
 use p3_baby_bear::BabyBear;
-use p3_challenger::{
-    CanObserve, CanSample, CanSampleUniformBits, FieldChallenger, ResamplingError,
-};
+use p3_challenger::{CanObserve, CanSample, CanSampleUniformBits, FieldChallenger};
 #[allow(unused_imports)]
 use p3_field::{Field, PrimeCharacteristicRing, PrimeField32, PrimeField64};
 
@@ -230,14 +228,10 @@ where
         domains.push(current_domain.clone());
     }
 
-    // Re-derive legacy v1 query indices by field-sample modulo reduction.
-    // Match the prover's versioned, rejection-backed uniform query sampler.
-    challenger.observe(BabyBear::from_u64(0x4652_4955)); // "FRIU"
-    let query_bits = initial_leaf_count.trailing_zeros() as usize;
+    // Legacy FRI v1: retain field-modulo query mapping to match fri_prove.
     for q in 0..num_queries {
-        let expected_index = challenger
-            .sample_uniform_bits::<true>(query_bits)
-            .ok()?;
+        let raw: BabyBear = challenger.sample();
+        let expected_index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
         if proof.query_indices[q] != expected_index {
             return false;
         }
@@ -718,7 +712,7 @@ mod transcript_binding_tests {
     //! this property and is exactly what a two-chain schedule must not do.
     use super::*;
     use p3_baby_bear::default_babybear_poseidon2_16;
-    use p3_challenger::CanSampleBits;
+    use p3_challenger::{CanSampleBits, ResamplingError};
     use p3_symmetric::MerkleCap;
 
     /// Records every `sample()` while delegating everything to a real challenger.
@@ -1340,9 +1334,11 @@ where
         recomputed
     };
 
+    // Version the bounded sampler independently of legacy FRI v1.
+    challenger.observe(BabyBear::from_u64(0x4652_4955)); // "FRIU"
+    let query_bits = initial_leaf_count.trailing_zeros() as usize;
     for q in 0..num_queries {
-        let raw: BabyBear = challenger.sample();
-        let expected_index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
+        let expected_index = challenger.sample_uniform_bits::<true>(query_bits).ok()?;
         if proof.query_indices[q] != expected_index {
             return None;
         }
