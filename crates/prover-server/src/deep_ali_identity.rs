@@ -1109,7 +1109,8 @@ mod identity_tests {
             "the H=8, N=16 candidate geometry folds to two terminal leaves"
         );
         assert_eq!(
-            out.proof.terminal_coeffs.len(), 1,
+            out.proof.terminal_coeffs.len(),
+            1,
             "the terminal polynomial is constant after three exact folds"
         );
         assert_eq!(
