@@ -33,8 +33,8 @@ use batch_merkle::{new_batch_merkle, BatchMerkle};
 use oracle_layer::fft::Radix2Interpolator;
 use oracle_layer::fri_protocol::Challenger;
 use oracle_layer::fri_query::{
-    exact_terminal_len, fri_prove, fri_prove_bounded, fri_verify,
-    fri_verify_bounded_terminal, BoundedFriProof, FriProof, FriQueryRound,
+    exact_terminal_len, fri_prove, fri_prove_bounded, fri_verify, fri_verify_bounded_terminal,
+    BoundedFriProof, FriProof, FriQueryRound,
 };
 use oracle_layer::merkle::Commitment;
 use p3_baby_bear::BabyBear;
@@ -477,7 +477,9 @@ pub fn prove_identity_degree_bounded(
         )))?;
     let n = degree_bound
         .checked_mul(2)
-        .ok_or(IdentityError::Bound(BoundError::DegreeBound(log_degree_bound)))?;
+        .ok_or(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )))?;
 
     // The codeword domain is `2 * 2^k`, fixed by the verifier-owned bound and
     // therefore known before any combination weight is drawn. The committed
