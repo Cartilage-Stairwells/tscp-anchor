@@ -1387,8 +1387,7 @@ mod identity_tests {
     fn honest_bounded_identity_verifies() {
         let out = honest_bounded_identity();
         assert_eq!(
-            out.proof.terminal_len,
-            out.domain_size,
+            out.proof.terminal_len, out.domain_size,
             "the exact H-1 quotient cap uses the full codeword as its terminal layer"
         );
         assert_eq!(
@@ -1886,16 +1885,19 @@ mod binding_repair_tests {
             log_degree_bound,
         };
 
-        assert!(matches!(
-            verify_identity_degree_bounded(
-                &out,
-                log_degree_bound,
-                &mut challenger(),
-                num_queries,
-                crate::deep_ali_fri::TEST_LIMITS,
+        assert!(
+            matches!(
+                verify_identity_degree_bounded(
+                    &out,
+                    log_degree_bound,
+                    &mut challenger(),
+                    num_queries,
+                    crate::deep_ali_fri::TEST_LIMITS,
+                ),
+                Err(IdentityError::Bound(BoundError::FriRejected))
             ),
-            Err(IdentityError::Bound(BoundError::FriRejected))
-        ), "the exact quotient coefficient ceiling must reject degree H-1");
+            "the exact quotient coefficient ceiling must reject degree H-1"
+        );
     }
 
     /// Negative control: the duplicate guard must not reject valid input.
