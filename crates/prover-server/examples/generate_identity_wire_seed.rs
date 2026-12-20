@@ -9,14 +9,8 @@ fn main() {
     let trace = RowMajorMatrix::new((1u64..=16).map(BabyBear::from_u64).collect(), 2);
     let columns = [0usize, 1];
     let mut challenger = Challenger::new(default_babybear_poseidon2_16());
-    let output = prove_identity_degree_bounded(
-        &trace,
-        &columns,
-        &mut challenger,
-        4,
-        3,
-    )
-    .expect("construct honest bounded identity seed");
+    let output = prove_identity_degree_bounded(&trace, &columns, &mut challenger, 4, 3)
+        .expect("construct honest bounded identity seed");
     let wire = WireIdentityDegreeBound::encode(&output).expect("encode bounded identity seed");
     println!(
         "{}",
