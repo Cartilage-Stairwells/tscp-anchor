@@ -53,6 +53,29 @@ fn sample_uniform_index<C: FieldChallenger<BabyBear>>(
     sample_uniform_index_with(domain_size, || challenger.sample())
 }
 
+/// Check that the supplied domain is the canonical natural-order
+/// unshifted two-adic subgroup expected by the fold map.
+fn is_canonical_domain(domain: &[BabyBear]) -> bool {
+    let n = domain.len();
+    if n < 2 || !n.is_power_of_two() || domain[0] != BabyBear::ONE {
+        return false;
+    }
+    let omega = domain[1];
+    if omega.exp_u64(n as u64) != BabyBear::ONE
+        || omega.exp_u64((n / 2) as u64) != -BabyBear::ONE
+    {
+        return false;
+    }
+    let mut expected = BabyBear::ONE;
+    for &actual in domain {
+        if actual != expected {
+            return false;
+        }
+        expected *= omega;
+    }
+    true
+}
+
 /// Bind the FRI profile before observing its first commitment root. The
 /// descriptor fixes the field, commitment, domain generator/coset, terminal
 /// schedule, query sampler, and with-replacement query model for this draft.
@@ -205,6 +228,10 @@ pub fn fri_prove(
         "initial evaluation count must be a power of two of size at least two"
     );
     assert_eq!(domain.len(), n, "domain length must equal evaluation count");
+    assert!(
+        is_canonical_domain(&domain),
+        "FRI prover requires the canonical natural-order two-adic domain"
+    );
     let expected_rounds = n.trailing_zeros() as usize;
 
     let mut current_evals = evals;
@@ -284,7 +311,11 @@ where
     C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
 {
     let initial_leaf_count = domain.len();
-    if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
+    if num_queries == 0
+        || initial_leaf_count < 2
+        || !initial_leaf_count.is_power_of_two()
+        || !is_canonical_domain(domain)
+    {
         return false;
     }
 
@@ -1180,6 +1211,10 @@ pub fn fri_prove_bounded(
     );
     assert_eq!(domain.len(), n, "domain length must equal evaluation count");
     assert!(
+        is_canonical_domain(&domain),
+        "bounded FRI prover requires the canonical natural-order two-adic domain"
+    );
+    assert!(
         terminal_len.is_power_of_two() && terminal_len >= 2 && terminal_len <= n,
         "terminal layer must be a power of two, at least 2, and no larger than the domain"
     );
@@ -1291,7 +1326,11 @@ where
     C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
 {
     let initial_leaf_count = domain.len();
-    if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
+    if num_queries == 0
+        || initial_leaf_count < 2
+        || !initial_leaf_count.is_power_of_two()
+        || !is_canonical_domain(domain)
+    {
         return None;
     }
     if !terminal_len.is_power_of_two()
@@ -1503,6 +1542,13 @@ mod bounded_tests {
         proof.terminal_len = 2;
         let mut vch = challenger();
         assert!(!fri_verify_bounded(&domain, &proof, &mut vch, 8, 4, 4));
+    }
+
+    #[test]
+    fn fri_rejects_a_noncanonical_domain_order() {
+        let (_, mut domain) = evals_of(3, 16);
+        domain.swap(1, 2);
+        assert!(!is_canonical_domain(&domain));
     }
 
     #[test]
