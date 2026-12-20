@@ -48,6 +48,9 @@ struct AppState {
     /// Operator-owned resource admission policy for both verification routes.
     /// No implicit default: startup fails closed if the values are absent.
     verifier_limits: deep_ali_fri::VerifierLimits,
+    /// Verifier-owned protocol context. Proof-declared metadata is checked
+    /// against this, never trusted as the source of truth.
+    verification_context: deep_ali_fri::VerificationContext,
 }
 
 #[derive(Deserialize)]
@@ -123,12 +126,38 @@ async fn main() {
         max_domain_size,
         max_terminal_layer,
     };
+    // Trusted verification context. Like the FRI query count these are
+    // verifier-owned protocol values: no implicit default, fail closed if
+    // absent or inadmissible. The proof may declare the same quantities, but
+    // they are claims checked against this context.
+    let trace_height = std::env::var("TSCP_TRACE_HEIGHT")
+        .expect("TSCP_TRACE_HEIGHT must be set by the verifier operator")
+        .parse::<usize>()
+        .expect("TSCP_TRACE_HEIGHT must be a positive usize");
+    let quotient_len = std::env::var("TSCP_QUOTIENT_LEN")
+        .expect("TSCP_QUOTIENT_LEN must be set by the verifier operator")
+        .parse::<usize>()
+        .expect("TSCP_QUOTIENT_LEN must be a positive usize");
+    let log_degree_bound = std::env::var("TSCP_LOG_DEGREE_BOUND")
+        .expect("TSCP_LOG_DEGREE_BOUND must be set by the verifier operator")
+        .parse::<u32>()
+        .expect("TSCP_LOG_DEGREE_BOUND must be a u32");
+    let verification_context = deep_ali_fri::VerificationContext {
+        trace_height,
+        quotient_len,
+        log_degree_bound,
+    };
+    verification_context.admit().expect(
+        "TSCP_TRACE_HEIGHT / TSCP_QUOTIENT_LEN / TSCP_LOG_DEGREE_BOUND must admit an exact degree bound",
+    );
+
     let state = AppState {
         proving_permits: Arc::new(Semaphore::new(4)), // max 4 concurrent proofs; tune as needed
         edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(16))),
         owsl_status_path: None,
         deep_ali_fri_queries,
         verifier_limits,
+        verification_context,
     };
     let app = Router::new()
         .route("/prove/sumcheck", post(prove_handler))
@@ -169,6 +198,19 @@ async fn verify_deep_ali_handler(
             return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
         }
     };
+    if let Err(e) =
+        state
+            .verification_context
+            .bind(out.trace_height, out.quotient_len, out.domain_size)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: e.to_string(),
+            }),
+        )
+            .into_response();
+    }
     let mut challenger =
         oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
     match deep_ali_fri::deep_ali_fri_verify_bound(&out, &mut challenger, num_queries) {
@@ -198,6 +240,19 @@ async fn verify_deep_ali_full_handler(
             return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
         }
     };
+    if let Err(e) =
+        state
+            .verification_context
+            .bind(out.trace_height, out.quotient_len, out.domain_size)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: e.to_string(),
+            }),
+        )
+            .into_response();
+    }
     let mut challenger =
         oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
     match deep_ali_identity::verify_identity_bound(&out, &mut challenger, num_queries) {
@@ -544,6 +599,7 @@ mod tests {
             owsl_status_path: Some(owsl_path),
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
+            verification_context: deep_ali_fri::test_context(),
         };
 
         let req = ProofRequest {
@@ -704,6 +760,7 @@ mod tests {
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
+            verification_context: deep_ali_fri::test_context(),
         };
 
         let mut zero = valid_wire.clone();
@@ -743,12 +800,25 @@ mod tests {
             .expect("honest identity proof");
         let valid_wire = WireIdentityProof::encode(&out).expect("encode");
 
+        // This fixture's own shape: trace height 8, quotient length 7, domain 8.
+        // A bound of 2^3 covers the quotient (7 <= 8) and admits an exact
+        // terminal bound (8 <= 64).
+        let identity_context = deep_ali_fri::VerificationContext {
+            trace_height: 8,
+            quotient_len: 7,
+            log_degree_bound: 3,
+        };
+        identity_context
+            .admit()
+            .expect("fixture profile is admissible");
+
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
+            verification_context: identity_context,
         };
 
         let mut zero = valid_wire.clone();
@@ -804,5 +874,50 @@ mod golden_check {
             88,
             "smoke test golden claim changed -- update run_smoke_test.sh if this is intentional"
         );
+    }
+
+    #[tokio::test]
+    async fn verify_route_rejects_a_proof_from_a_different_context() {
+        use crate::deep_ali_wire::WireBoundProof;
+        use p3_baby_bear::default_babybear_poseidon2_16;
+
+        let quotient: Vec<BabyBear> = (1u64..=4).map(BabyBear::from_u64).collect();
+        let mut prover_challenger =
+            oracle_layer::fri_protocol::Challenger::new(default_babybear_poseidon2_16());
+        let out = deep_ali_fri::deep_ali_fri_prove_bound(
+            &quotient,
+            &[BabyBear::from_u64(31)],
+            8,
+            &mut prover_challenger,
+            4,
+        )
+        .expect("honest bound proof");
+        let valid_wire = WireBoundProof::encode(&out).expect("encode");
+
+        // The payload is well formed and self-consistent. It is refused only
+        // because it does not belong to this verifier's job: the trusted
+        // context expects a quotient length of 8, the proof declares 4.
+        let foreign = deep_ali_fri::VerificationContext {
+            trace_height: 8,
+            quotient_len: 8,
+            log_degree_bound: 3,
+        };
+        foreign
+            .admit()
+            .expect("foreign profile is itself admissible");
+
+        let state = AppState {
+            proving_permits: Arc::new(Semaphore::new(1)),
+            edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
+            owsl_status_path: None,
+            deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+            verifier_limits: deep_ali_fri::TEST_LIMITS,
+            verification_context: foreign,
+        };
+
+        let response = verify_deep_ali_handler(State(state), Json(valid_wire))
+            .await
+            .into_response();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 }

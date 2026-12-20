@@ -295,6 +295,32 @@ impl WireBoundProof {
         }
         let expected_rounds = self.proof.roots.len() - 1;
 
+        // Query-count admission also runs before the Merkle caps are allocated:
+        // a proof-declared count must be refused before any proof-controlled
+        // allocation, not after it.
+        let transported = self.proof.query_proofs.len();
+        let declared = len_to_usize(self.num_queries, "num_queries")?;
+        if declared == 0 {
+            return Err(WireError::ZeroQueries);
+        }
+        let required = required_queries.get();
+        if declared != required {
+            return Err(WireError::VerifierQueryCountMismatch { required, declared });
+        }
+        if transported != required {
+            return Err(WireError::QueryCountMismatch {
+                declared: required,
+                transported,
+            });
+        }
+        let transported_indices = self.proof.query_indices.len();
+        if transported_indices != required {
+            return Err(WireError::QueryCountMismatch {
+                declared: required,
+                transported: transported_indices,
+            });
+        }
+
         let mut roots = Vec::with_capacity(self.proof.roots.len());
         for (i, cap) in self.proof.roots.iter().enumerate() {
             // `MerkleCap::new` asserts a power-of-two length. A remote payload
@@ -319,29 +345,6 @@ impl WireBoundProof {
                 digests.push(cells);
             }
             roots.push(p3_symmetric::MerkleCap::new(digests));
-        }
-
-        let transported = self.proof.query_proofs.len();
-        let declared = len_to_usize(self.num_queries, "num_queries")?;
-        if declared == 0 {
-            return Err(WireError::ZeroQueries);
-        }
-        let required = required_queries.get();
-        if declared != required {
-            return Err(WireError::VerifierQueryCountMismatch { required, declared });
-        }
-        if transported != required {
-            return Err(WireError::QueryCountMismatch {
-                declared: required,
-                transported,
-            });
-        }
-        let transported_indices = self.proof.query_indices.len();
-        if transported_indices != required {
-            return Err(WireError::QueryCountMismatch {
-                declared: required,
-                transported: transported_indices,
-            });
         }
 
         let mut query_proofs = Vec::with_capacity(transported);

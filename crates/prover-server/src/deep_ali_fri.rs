@@ -801,6 +801,18 @@ pub fn canonical_two_adic_domain(n: usize) -> Option<Vec<BabyBear>> {
 
 /// Explicit limits for unit tests. Never used by the server: `main` requires
 /// operator-supplied values and has no default.
+/// Test-only trusted context matching the small fixtures used across the
+/// prover-server tests: a quotient of four coefficients and a trace height
+/// of eight, under a degree bound of 2^2.
+#[cfg(test)]
+pub fn test_context() -> VerificationContext {
+    VerificationContext {
+        trace_height: 8,
+        quotient_len: 4,
+        log_degree_bound: 2,
+    }
+}
+
 #[cfg(test)]
 pub(crate) const TEST_LIMITS: VerifierLimits = VerifierLimits {
     max_domain_size: 1 << 20,
@@ -809,6 +821,179 @@ pub(crate) const TEST_LIMITS: VerifierLimits = VerifierLimits {
 
 /// The largest two-adic subgroup order this field admits: `p - 1 = 2^27 * 15`.
 pub const MAX_TWO_ADICITY: u32 = 27;
+
+/// Why a verification request was refused against the trusted context.
+///
+/// Nothing was verified when this is returned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContextError {
+    /// The verifier's own profile cannot express an exact degree bound, so
+    /// accepting it would enforce a weaker bound than it states.
+    ProfileInadmissible {
+        log_degree_bound: u32,
+        quotient_len: usize,
+        domain_size: usize,
+        reason: &'static str,
+    },
+    /// Proof-declared metadata disagrees with the trusted context.
+    Mismatch {
+        field: &'static str,
+        expected: u64,
+        declared: u64,
+    },
+}
+
+impl core::fmt::Display for ContextError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            ContextError::ProfileInadmissible {
+                log_degree_bound,
+                quotient_len,
+                domain_size,
+                reason,
+            } => write!(
+                f,
+                "verifier profile is inadmissible ({reason}): log_degree_bound={log_degree_bound} quotient_len={quotient_len} domain_size={domain_size}"
+            ),
+            ContextError::Mismatch {
+                field,
+                expected,
+                declared,
+            } => write!(
+                f,
+                "proof declares {field}={declared}; trusted context requires exactly {expected}"
+            ),
+        }
+    }
+}
+
+/// Verifier-owned protocol context for DEEP-ALI verification.
+///
+/// Every field here is a verifier decision. A proof may declare the same
+/// quantities, but they are treated as claims to be checked against this
+/// context, never as the source of truth. Following the
+/// `TSCP_DEEP_ALI_FRI_QUERIES` precedent there is no implicit default: the
+/// operator supplies all three and startup fails closed if any is absent.
+///
+/// The mechanism is implemented; the values are unfrozen deployment decisions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerificationContext {
+    /// Expected trace height for the job being verified.
+    pub trace_height: usize,
+    /// Expected quotient length for the job being verified.
+    pub quotient_len: usize,
+    /// Verifier-owned degree bound, the `k` in "degree < 2^k".
+    pub log_degree_bound: u32,
+}
+
+impl VerificationContext {
+    /// The domain size implied by the trusted quotient length.
+    ///
+    /// The domain is the next power of two above the quotient length, which is
+    /// what fixes the blowup factor `domain_size / 2^k`.
+    pub fn expected_domain_size(&self) -> Option<usize> {
+        if self.quotient_len == 0 {
+            return None;
+        }
+        self.quotient_len
+            .checked_next_power_of_two()
+            .map(|n| n.max(2))
+    }
+
+    /// Admit the verifier's own profile, returning the implied domain size.
+    ///
+    /// Three conditions, all arithmetic:
+    ///
+    /// 1. `1 <= k <= MAX_TWO_ADICITY`, so `2^k` is a realisable bound.
+    /// 2. `quotient_len <= 2^k`, so the bound actually covers the quotient.
+    /// 3. `domain_size <= 2^(2k)`, so the natural terminal layer admits an
+    ///    *exact* bound. This is the condition `terminal_bound_is_exact`
+    ///    establishes; a profile failing it would enforce a weaker bound than
+    ///    it states, which is precisely the defect the bounded route repaired.
+    pub fn admit(&self) -> Result<usize, ContextError> {
+        let k = self.log_degree_bound;
+        let domain_size = self
+            .expected_domain_size()
+            .ok_or(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size: 0,
+                reason: "quotient_len is zero or its next power of two overflows usize",
+            })?;
+        if k == 0 || k > MAX_TWO_ADICITY {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "log_degree_bound outside 1..=MAX_TWO_ADICITY",
+            });
+        }
+        let bound = 1usize << k;
+        if self.quotient_len > bound {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "degree bound is tighter than the quotient length",
+            });
+        }
+        // Exactness: domain_size <= 2^(2k). Computed in u128 so no profile
+        // value can overflow the comparison.
+        let bound_sq = (bound as u128) * (bound as u128);
+        if domain_size as u128 > bound_sq {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "blowup exceeds the bound, so no exact terminal bound exists at this shape",
+            });
+        }
+        Ok(domain_size)
+    }
+
+    /// Bind proof-declared metadata to this trusted context.
+    ///
+    /// This is the check that stops a proof from selecting its own job
+    /// parameters. Agreement among the proof's own fields is not binding;
+    /// agreement with an independently supplied context is.
+    pub fn bind(
+        &self,
+        trace_height: usize,
+        quotient_len: usize,
+        domain_size: usize,
+    ) -> Result<(), ContextError> {
+        let expected_domain =
+            self.expected_domain_size()
+                .ok_or(ContextError::ProfileInadmissible {
+                    log_degree_bound: self.log_degree_bound,
+                    quotient_len: self.quotient_len,
+                    domain_size: 0,
+                    reason: "quotient_len is zero or its next power of two overflows usize",
+                })?;
+        if trace_height != self.trace_height {
+            return Err(ContextError::Mismatch {
+                field: "trace_height",
+                expected: self.trace_height as u64,
+                declared: trace_height as u64,
+            });
+        }
+        if quotient_len != self.quotient_len {
+            return Err(ContextError::Mismatch {
+                field: "quotient_len",
+                expected: self.quotient_len as u64,
+                declared: quotient_len as u64,
+            });
+        }
+        if domain_size != expected_domain {
+            return Err(ContextError::Mismatch {
+                field: "domain_size",
+                expected: expected_domain as u64,
+                declared: domain_size as u64,
+            });
+        }
+        Ok(())
+    }
+}
 
 /// Exact membership test for the trace evaluation domain.
 ///
@@ -1313,6 +1498,91 @@ mod degree_bound_audit {
     }
 
     #[test]
+    #[test]
+    fn verification_context_refuses_an_inadmissible_profile() {
+        // Bound tighter than the quotient: 7 coefficients cannot be covered
+        // by "degree < 2^2".
+        let tight = VerificationContext {
+            trace_height: 8,
+            quotient_len: 7,
+            log_degree_bound: 2,
+        };
+        assert!(matches!(
+            tight.admit(),
+            Err(ContextError::ProfileInadmissible { .. })
+        ));
+
+        // Blowup exceeds the bound: domain 64 under "degree < 2^2" leaves no
+        // exact terminal layer (64 > 16).
+        let slack = VerificationContext {
+            trace_height: 8,
+            quotient_len: 64,
+            log_degree_bound: 2,
+        };
+        assert!(matches!(
+            slack.admit(),
+            Err(ContextError::ProfileInadmissible { .. })
+        ));
+
+        // Out-of-range bound.
+        let zero = VerificationContext {
+            trace_height: 8,
+            quotient_len: 4,
+            log_degree_bound: 0,
+        };
+        assert!(matches!(
+            zero.admit(),
+            Err(ContextError::ProfileInadmissible { .. })
+        ));
+
+        // A profile that satisfies all three conditions is admitted and
+        // reports the domain implied by the trusted quotient length.
+        let ok = VerificationContext {
+            trace_height: 8,
+            quotient_len: 7,
+            log_degree_bound: 3,
+        };
+        assert_eq!(ok.admit(), Ok(8));
+    }
+
+    #[test]
+    fn verification_context_binds_declared_metadata_to_the_trusted_source() {
+        let ctx = VerificationContext {
+            trace_height: 8,
+            quotient_len: 4,
+            log_degree_bound: 2,
+        };
+        assert_eq!(ctx.bind(8, 4, 4), Ok(()));
+
+        // A proof that agrees with itself but not with the context is refused.
+        assert_eq!(
+            ctx.bind(16, 4, 4),
+            Err(ContextError::Mismatch {
+                field: "trace_height",
+                expected: 8,
+                declared: 16,
+            })
+        );
+        assert_eq!(
+            ctx.bind(8, 8, 8),
+            Err(ContextError::Mismatch {
+                field: "quotient_len",
+                expected: 4,
+                declared: 8,
+            })
+        );
+        // domain_size must equal the value implied by the trusted quotient
+        // length, not merely be internally plausible.
+        assert_eq!(
+            ctx.bind(8, 4, 8),
+            Err(ContextError::Mismatch {
+                field: "domain_size",
+                expected: 4,
+                declared: 8,
+            })
+        );
+    }
+
     fn degree_bounded_round_trip_accepts_at_the_stated_bound() {
         let quotient = high_degree_poly(9);
         let points = vec![BabyBear::from_u64(31)];
