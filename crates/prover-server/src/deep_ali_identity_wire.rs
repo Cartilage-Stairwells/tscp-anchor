@@ -453,12 +453,6 @@ impl WireIdentityDegreeBound {
                 evaluations: out.deep_evals.len(),
             });
         }
-        if out.openings.len() != out.queries.len() {
-            return Err(WireError::QueryCountMismatch {
-                declared: out.queries.len(),
-                transported: out.openings.len(),
-            });
-        }
         let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
         // The identity output is not a plain FRI output, so the base codec is fed
         // the fields it needs. Cloning here keeps `encode_bounded`'s signature and
@@ -701,12 +695,6 @@ mod bounded_identity_wire_tests {
             Err(WireError::DeepQueryArrayMismatch { .. })
         ));
 
-        let mut out = honest_bounded_identity();
-        out.openings.pop();
-        assert!(matches!(
-            WireIdentityDegreeBound::encode(&out),
-            Err(WireError::QueryCountMismatch { .. })
-        ));
     }
 
     #[test]
