@@ -1773,8 +1773,8 @@ mod degree_bound_audit {
             Err(ContextError::ProfileInadmissible { .. })
         ));
 
-        // Blowup exceeds the bound: domain 64 under "degree < 2^2" leaves no
-        // exact terminal layer (64 > 16).
+        // The quotient length exceeds the verifier's degree bound, so this
+        // profile is inadmissible before a codeword domain is constructed.
         let slack = VerificationContext {
             trace_height: 8,
             quotient_len: 64,
