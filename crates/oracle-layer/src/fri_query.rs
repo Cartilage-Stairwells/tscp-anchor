@@ -89,6 +89,7 @@ fn observe_fri_profile<C: CanObserve<BabyBear>>(
         1,             // profile version
         if bounded { 1 } else { 0 },
         1, // BabyBear field identifier
+        1, // DuplexChallenger<BabyBear, Poseidon2BabyBear<16>, 16, 8>
         1, // Merkle commitment identifier
         0, // unshifted two-adic subgroup/coset identifier
         1, // maximum-exact-fold terminal schedule
