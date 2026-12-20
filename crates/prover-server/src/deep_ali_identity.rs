@@ -397,9 +397,10 @@ fn observe_identity_statement_prefix<C, I>(
     }
 }
 
-/// Bind quotient/domain shape after alpha sampling and before any FRI challenge.
+/// Bind quotient length after alpha sampling and before any FRI challenge.
 /// quotient_len depends on the sampled combination weights, so it is absorbed
-/// at this later, deterministic transcript phase.
+/// at this later, deterministic transcript phase. The codeword domain is
+/// already bound in the statement prefix before DEEP-point sampling.
 fn observe_identity_statement_suffix<C: FieldChallenger<BabyBear>>(
     challenger: &mut C,
     quotient_len: usize,
@@ -903,8 +904,9 @@ where
         alphas.push(a);
     }
 
-    // The quotient length is determined by the sampled alphas. Bind it and
-    // the codeword domain before the FRI verifier derives any fold/query challenge.
+    // The quotient length is determined by the sampled alphas. Bind it before
+    // the FRI verifier derives any fold/query challenge; the codeword domain was
+    // already absorbed before DEEP-point derivation.
     observe_identity_statement_suffix(challenger, quotient_len);
 
     // A successful bounded check at zero folding rounds also hands back the
