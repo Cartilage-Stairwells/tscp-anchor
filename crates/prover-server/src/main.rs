@@ -1142,7 +1142,11 @@ mod tests {
         );
 
         let mut bad_deep_point = valid_wire.clone();
-        bad_deep_point.base.deep_points[0] = (bad_deep_point.base.deep_points[0] + 1) % 2013265921;
+        // A primitive 16th root is outside the trace subgroup of height 8,
+        // but lies inside the full FRI codeword subgroup. The HTTP verifier
+        // must not admit this point even though it is trace-out-of-domain.
+        bad_deep_point.base.deep_points[0] =
+            crate::deep_ali_fri::primitive_root(16).as_canonical_u32();
         assert_eq!(
             post_full_identity(state.clone(), &bad_deep_point).await,
             StatusCode::UNPROCESSABLE_ENTITY
