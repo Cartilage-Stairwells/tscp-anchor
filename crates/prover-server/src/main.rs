@@ -1093,6 +1093,49 @@ mod golden_check {
         assert_eq!(post_deep_ali(&wire).await, StatusCode::BAD_REQUEST);
     }
 
+    #[tokio::test]
+    async fn the_bounded_route_refuses_a_root_substitution_over_http() {
+        // The initial root is exactly what the terminal reconstruction is checked
+        // against. Substituting it must be refused rather than shifting the
+        // commitment the proof is judged by.
+        let mut wire = honest_bounded_wire();
+        assert_eq!(wire.proof.roots.len(), 1, "rounds 0 keeps the initial root");
+        wire.proof.roots[0][0][0] ^= 1;
+        // The substitution still decodes, so this is a verifier-level refusal
+        // (422), not a decoder-level one (400).
+        assert_eq!(post_deep_ali(&wire).await, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn the_bounded_route_refuses_a_query_index_substitution_over_http() {
+        // Query indices are transcript-derived. A proof that chooses its own
+        // sampled positions must not be accepted.
+        let mut wire = honest_bounded_wire();
+        let original = wire.proof.query_indices[0];
+        wire.proof.query_indices[0] = (original + 1) % wire.domain_size;
+        assert_ne!(
+            wire.proof.query_indices[0], original,
+            "the substitution must actually change the index"
+        );
+        // Still a well-formed index, so the decoder admits it and the transcript
+        // replay is what refuses it.
+        assert_eq!(post_deep_ali(&wire).await, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn the_bounded_route_refuses_a_transported_deep_point_over_http() {
+        // DEEP points are derived from the transcript, not chosen by the caller,
+        // so a transported point must be refused rather than widening the
+        // identity check to a point the prover picked.
+        let mut wire = honest_bounded_wire();
+        assert!(
+            !wire.deep_points.is_empty(),
+            "the fixture carries a DEEP point"
+        );
+        wire.deep_points[0] ^= 1;
+        assert_eq!(post_deep_ali(&wire).await, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
     #[test]
     fn resource_limits_reject_zero_and_malformed_values() {
         for var in [
