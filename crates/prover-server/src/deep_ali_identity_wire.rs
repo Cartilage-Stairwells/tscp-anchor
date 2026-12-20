@@ -556,9 +556,10 @@ impl WireIdentityDegreeBound {
         }
 
         let order = BabyBear::ORDER_U64 as u32;
-        let trace_width = usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
-            field: "trace width",
-        })?;
+        let trace_width =
+            usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace width",
+            })?;
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
         for digest in &self.trace_commitment {
             let mut cells = [BabyBear::ZERO; 8];
