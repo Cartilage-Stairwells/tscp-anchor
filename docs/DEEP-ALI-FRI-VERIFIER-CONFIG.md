@@ -10,6 +10,8 @@ TSCP_DEEP_ALI_FRI_QUERIES=<positive integer>
 
 There is deliberately no default. The server refuses to start if the variable is absent, unparsable, or zero. The value is converted to `NonZeroUsize` once at startup and held in `AppState`; request data cannot change it.
 
+The current transcript profile encodes this count as one BabyBear field element. Startup therefore also rejects values greater than or equal to the BabyBear field order. This is an encoding ceiling, **not** a requirement for distinct query indices: the protocol samples independently with replacement. It is also not a practical resource cap; the operator must choose a query count appropriate to the service's resource budget. The profile and production query count remain unfrozen.
+
 Both `/verify/deep-ali` and `/verify/deep-ali/full` pass this verifier-owned value into their wire decoders and verification functions. The proof's `num_queries` field is checked for exact equality. The decoder also requires exact cardinality for the FRI query-index and query-proof arrays, and for the fully bound path's trace-opening array. The identity metadata arrays (DEEP points, columns, and DEEP evaluations) must agree with each other.
 
 The value in `FriParameters.num_queries` in `main.rs` is not used: that PCS is currently constructed and discarded, and it is not the DEEP-ALI route's authority.
