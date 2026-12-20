@@ -21,7 +21,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 use axum::extract::DefaultBodyLimit;
-use deep_ali_wire::{VerifyVerdict, WireBoundProof};
+use deep_ali_wire::{VerifyVerdict, WireBoundProof, WireBoundedProof};
 use oracle_layer::folded::FoldedOracleBuilder;
 use oracle_layer::oracle::MleOracle;
 use p3_baby_bear::Poseidon2BabyBear;
@@ -228,9 +228,18 @@ async fn main() {
 /// would also blind the check on work already produced.
 async fn verify_deep_ali_handler(
     State(state): State<AppState>,
-    Json(req): Json<WireBoundProof>,
+    Json(req): Json<WireBoundedProof>,
 ) -> impl IntoResponse {
-    let (out, num_queries) = match req.decode(state.deep_ali_fri_queries, state.verifier_limits) {
+    // The degree bound is read from verifier-owned context, never from the
+    // request. `decode_bounded` uses it to derive the terminal shape the proof
+    // must match, and the verifier uses it again to judge the degree claim, so a
+    // proof cannot select, raise or negotiate the bound it is held to.
+    let log_degree_bound = state.verification_context.log_degree_bound;
+    let (out, num_queries) = match req.decode_bounded(
+        state.deep_ali_fri_queries,
+        state.verifier_limits,
+        log_degree_bound,
+    ) {
         Ok(v) => v,
         Err(e) => {
             return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
@@ -251,7 +260,13 @@ async fn verify_deep_ali_handler(
     }
     let mut challenger =
         oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
-    match deep_ali_fri::deep_ali_fri_verify_bound(&out, &mut challenger, num_queries) {
+    match deep_ali_fri::deep_ali_fri_verify_degree_bounded(
+        &out,
+        log_degree_bound,
+        &mut challenger,
+        num_queries,
+        state.verifier_limits,
+    ) {
         Ok(()) => (StatusCode::OK, Json(VerifyVerdict::Ok { num_queries })).into_response(),
         Err(e) => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -776,21 +791,26 @@ mod tests {
     }
     #[tokio::test]
     async fn deep_ali_http_route_rejects_zero_and_reduced_query_counts() {
-        use crate::deep_ali_wire::WireBoundProof;
+        use crate::deep_ali_wire::WireBoundedProof;
         use p3_baby_bear::default_babybear_poseidon2_16;
 
+        // The route now takes the degree-bounded representation, so this fixture
+        // is produced by the bounded prover under the same bound the test
+        // context carries (2^2). The quotient (1,2,3,4) has degree 3, so the
+        // `degree < 4` claim is honest.
         let quotient: Vec<BabyBear> = (1u64..=4).map(BabyBear::from_u64).collect();
         let mut prover_challenger =
             oracle_layer::fri_protocol::Challenger::new(default_babybear_poseidon2_16());
-        let out = deep_ali_fri::deep_ali_fri_prove_bound(
+        let out = deep_ali_fri::deep_ali_fri_prove_degree_bounded(
             &quotient,
             &[BabyBear::from_u64(31)],
             8,
+            2,
             &mut prover_challenger,
             4,
         )
-        .expect("honest bound proof");
-        let valid_wire = WireBoundProof::encode(&out).expect("encode");
+        .expect("honest bounded proof");
+        let valid_wire = WireBoundedProof::encode_bounded(&out).expect("encode");
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
@@ -916,29 +936,34 @@ mod golden_check {
 
     #[tokio::test]
     async fn verify_route_rejects_a_proof_from_a_different_context() {
-        use crate::deep_ali_wire::WireBoundProof;
+        use crate::deep_ali_wire::WireBoundedProof;
         use p3_baby_bear::default_babybear_poseidon2_16;
 
         let quotient: Vec<BabyBear> = (1u64..=4).map(BabyBear::from_u64).collect();
         let mut prover_challenger =
             oracle_layer::fri_protocol::Challenger::new(default_babybear_poseidon2_16());
-        let out = deep_ali_fri::deep_ali_fri_prove_bound(
+        let out = deep_ali_fri::deep_ali_fri_prove_degree_bounded(
             &quotient,
             &[BabyBear::from_u64(31)],
             8,
+            2,
             &mut prover_challenger,
             4,
         )
-        .expect("honest bound proof");
-        let valid_wire = WireBoundProof::encode(&out).expect("encode");
+        .expect("honest bounded proof");
+        let valid_wire = WireBoundedProof::encode_bounded(&out).expect("encode");
 
-        // The payload is well formed and self-consistent. It is refused only
-        // because it does not belong to this verifier's job: the trusted
-        // context expects a quotient length of 8, the proof declares 4.
+        // The payload is well formed and self-consistent, and it survives the
+        // decoder under this context's degree bound, so the terminal shape the
+        // verifier derives still matches. It is refused only by the profile
+        // binding: the trusted context expects a quotient length of 2, the proof
+        // declares 4. The foreign profile must itself be admissible under the
+        // same bound, which is why quotient_len is 2 rather than something above
+        // `2^2`.
         let foreign = deep_ali_fri::VerificationContext {
             trace_height: 8,
-            quotient_len: 8,
-            log_degree_bound: 3,
+            quotient_len: 2,
+            log_degree_bound: 2,
         };
         foreign
             .admit()
@@ -985,6 +1010,87 @@ mod golden_check {
             .expect("request");
         let response = app.oneshot(request).await.expect("response");
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    // --- bounded route: adversarial HTTP surface --------------------------
+
+    /// An honest degree-bounded proof matching `deep_ali_fri::test_context()`
+    /// (trace height 8, quotient length 4, bound 2^2, domain 4). The quotient
+    /// has degree 1, so the `degree < 4` claim is true.
+    fn honest_bounded_wire() -> crate::deep_ali_wire::WireBoundedProof {
+        use p3_baby_bear::BabyBear;
+        let mut quotient = vec![BabyBear::ZERO; 4];
+        quotient[0] = BabyBear::ONE;
+        quotient[1] = BabyBear::from_u64(3);
+        let points = vec![BabyBear::from_u64(31)];
+        let mut pch = oracle_layer::fri_protocol::Challenger::new(
+            p3_baby_bear::default_babybear_poseidon2_16(),
+        );
+        let out =
+            deep_ali_fri::deep_ali_fri_prove_degree_bounded(&quotient, &points, 8, 2, &mut pch, 4)
+                .expect("honest bounded proof");
+        crate::deep_ali_wire::WireBoundedProof::encode_bounded(&out).expect("encode")
+    }
+
+    fn bounded_app() -> Router {
+        let state = AppState {
+            proving_permits: Arc::new(Semaphore::new(1)),
+            edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
+            owsl_status_path: None,
+            deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+            verifier_limits: deep_ali_fri::TEST_LIMITS,
+            verification_context: deep_ali_fri::test_context(),
+        };
+        build_router(state, 1 << 20)
+    }
+
+    async fn post_deep_ali(wire: &crate::deep_ali_wire::WireBoundedProof) -> StatusCode {
+        use axum::body::Body;
+        use tower::ServiceExt;
+        let body = serde_json::to_vec(wire).expect("serialise");
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/verify/deep-ali")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("request");
+        bounded_app()
+            .oneshot(request)
+            .await
+            .expect("response")
+            .status()
+    }
+
+    #[tokio::test]
+    async fn the_bounded_route_accepts_an_honest_proof_over_http() {
+        // Control for the three refusals below: without this, a route that
+        // refused everything would look like a passing adversarial suite.
+        let wire = honest_bounded_wire();
+        assert_eq!(post_deep_ali(&wire).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_bounded_route_refuses_over_bound_terminal_data_over_http() {
+        let mut wire = honest_bounded_wire();
+        wire.terminal_coeffs = vec![0u32; 64];
+        assert_eq!(post_deep_ali(&wire).await, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn the_bounded_route_refuses_a_terminal_shape_substitution_over_http() {
+        let mut wire = honest_bounded_wire();
+        wire.terminal_len *= 2;
+        assert_eq!(post_deep_ali(&wire).await, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn the_bounded_route_refuses_a_context_substitution_over_http() {
+        // `trace_height` is not cross-checked inside the decoder, so this value
+        // reaches `VerificationContext::bind`. A proof built for one job must not
+        // verify under another job's profile.
+        let mut wire = honest_bounded_wire();
+        wire.trace_height = 16;
+        assert_eq!(post_deep_ali(&wire).await, StatusCode::BAD_REQUEST);
     }
 
     #[test]

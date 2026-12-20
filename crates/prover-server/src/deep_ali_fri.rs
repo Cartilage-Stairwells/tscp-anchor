@@ -1798,6 +1798,53 @@ mod degree_bound_audit {
     /// (rounds = 0, terminal polynomial length = 128). The repair does not and
     /// should not reject this. What it does reject is a claim the committed
     /// data actually contradicts.
+    /// RECORDED OBSERVATION (2026-12-19). Not a defect being repaired here, and
+    /// not a proposed change.
+    ///
+    /// `VerificationContext::admit` requires `quotient_len <= 2^k`. A quotient
+    /// vector of length `q` has degree at most `q - 1`, and the domain is its
+    /// next power of two, so zero-padding adds no degree. Therefore every context
+    /// that passes `admit` already implies `degree < 2^k` for any quotient it
+    /// admits, and the terminal degree bound cannot bite on that path.
+    ///
+    /// The only non-vacuous case is `quotient_len > 2^k`, which admission refuses
+    /// before the verifier is reached. So connecting the production route to the
+    /// bounded verifier does not by itself make the degree claim meaningful; the
+    /// admission rule is what determines whether it can be exercised at all.
+    ///
+    /// Consequence for condition D: still open. Closing it turns on the admission
+    /// policy, which is owner-reserved.
+    #[test]
+    fn an_admitted_context_makes_the_degree_claim_vacuous() {
+        // Non-vacuous shape is refused at admission, so it never reaches the
+        // verifier: quotient_len 128 exceeds 2^4.
+        let refused = VerificationContext {
+            trace_height: 16,
+            quotient_len: 128,
+            log_degree_bound: 4,
+        };
+        assert!(
+            refused.admit().is_err(),
+            "quotient_len 128 > 2^4 must be refused at admission"
+        );
+
+        // An admitted shape always has quotient_len <= 2^k, hence degree < 2^k
+        // for free: quotient_len 16 <= 2^4.
+        let admitted = VerificationContext {
+            trace_height: 16,
+            quotient_len: 16,
+            log_degree_bound: 4,
+        };
+        let domain = admitted
+            .admit()
+            .expect("quotient_len 16 <= 2^4 is admissible");
+        assert_eq!(domain, 16);
+        assert!(
+            admitted.quotient_len - 1 < (1usize << admitted.log_degree_bound),
+            "max possible quotient degree must already be below the bound"
+        );
+    }
+
     #[test]
     fn degree_bounded_route_still_accepts_a_quotient_above_the_stated_bound() {
         let quotient = high_degree_poly(100);
