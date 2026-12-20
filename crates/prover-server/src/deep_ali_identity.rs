@@ -47,7 +47,7 @@ use p3_matrix::{Dimensions, Matrix};
 use crate::deep_ali::interpolate_subgroup;
 use crate::deep_ali_fri::{
     check_points_outside_codeword_domain, check_trace_height, codeword_domain_contains,
-    trace_domain_contains, two_adic_domain, BoundError,
+    two_adic_domain, BoundError,
 };
 
 pub type TraceCommitment = <BatchMerkle as Mmcs<BabyBear>>::Commitment;
@@ -1144,7 +1144,7 @@ mod identity_tests {
             "trace subgroup is contained in the codeword subgroup"
         );
         assert!(
-            trace_domain_contains(trace_root, h),
+            crate::deep_ali_fri::trace_domain_contains(trace_root, h),
             "the trace root remains a member of the trace subgroup"
         );
     }
