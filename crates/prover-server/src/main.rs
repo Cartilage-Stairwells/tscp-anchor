@@ -1098,6 +1098,42 @@ mod tests {
             StatusCode::BAD_REQUEST
         );
 
+        // Same power-of-two bucket is not enough: the verifier context binds
+        // the exact quotient length, not only the derived codeword domain.
+        let mut wrong_quotient_len = valid_wire.clone();
+        wrong_quotient_len.base.quotient_len = 6;
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_quotient_len).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut wrong_trace_height = valid_wire.clone();
+        wrong_trace_height.base.trace_height = 16;
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_trace_height).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut wrong_domain_size = valid_wire.clone();
+        wrong_domain_size.base.domain_size = 32;
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_domain_size).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        // Keep the transported row shape internally consistent while changing
+        // width. The original MMCS commitment must still reject the altered
+        // dimensions/leaf contents.
+        let mut wrong_trace_width = valid_wire.clone();
+        wrong_trace_width.trace_width += 1;
+        for opening in &mut wrong_trace_width.openings {
+            opening.row.push(0);
+        }
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_trace_width).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
         let mut bad_root = valid_wire.clone();
         bad_root.base.proof.roots[0][0][0] ^= 1;
         assert_eq!(
@@ -1110,6 +1146,14 @@ mod tests {
         bad_index.base.proof.query_indices[0] = (original + 1) % bad_index.base.domain_size;
         assert_eq!(
             post_full_identity(state.clone(), &bad_index).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let mut bad_deep_point = valid_wire.clone();
+        bad_deep_point.base.deep_points[0] =
+            (bad_deep_point.base.deep_points[0] + 1) % 2013265921;
+        assert_eq!(
+            post_full_identity(state.clone(), &bad_deep_point).await,
             StatusCode::UNPROCESSABLE_ENTITY
         );
 
