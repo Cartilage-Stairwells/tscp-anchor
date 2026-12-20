@@ -202,8 +202,8 @@ async fn main() {
     // it is absent, zero, or not a usize.
     let raw_deep_ali_fri_queries = std::env::var("TSCP_DEEP_ALI_FRI_QUERIES")
         .expect("TSCP_DEEP_ALI_FRI_QUERIES must be set by the verifier operator");
-    let deep_ali_fri_queries = parse_fri_query_count(&raw_deep_ali_fri_queries)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let deep_ali_fri_queries =
+        parse_fri_query_count(&raw_deep_ali_fri_queries).unwrap_or_else(|e| panic!("{e}"));
 
     // Resource admission policy. Same discipline as the query count: the
     // mechanism is implemented, the values are the operator's, and startup
@@ -1495,16 +1495,17 @@ mod golden_check {
     #[test]
     fn fri_query_count_enforces_the_profile_encoding_ceiling() {
         let field_order = usize::try_from(BabyBear::ORDER_U64).expect("field order fits usize");
-        assert_eq!(parse_fri_query_count("1"), Ok(NonZeroUsize::new(1).unwrap()));
+        assert_eq!(
+            parse_fri_query_count("1"),
+            Ok(NonZeroUsize::new(1).unwrap())
+        );
         assert_eq!(
             parse_fri_query_count(&(field_order - 1).to_string()),
             Ok(NonZeroUsize::new(field_order - 1).unwrap())
         );
-        assert!(
-            parse_fri_query_count(&field_order.to_string())
-                .unwrap_err()
-                .contains("not a distinct-query requirement")
-        );
+        assert!(parse_fri_query_count(&field_order.to_string())
+            .unwrap_err()
+            .contains("not a distinct-query requirement"));
         assert!(parse_fri_query_count("0").is_err());
         assert!(parse_fri_query_count("not-a-number").is_err());
     }
