@@ -1,5 +1,6 @@
-//! Issue #39 / ARCHER F35: one Fiat-Shamir stream for DEEP-ALI and FRI, and the
-//! algebraic identity that binds the quotient to the committed trace.
+//! Versioned identity transcript: one Fiat-Shamir stream binds the DEEP-ALI
+//! statement shape, trace/quotient identity, and subsequent FRI challenges.
+//! Issue #39 separately tracks SoundnessAccumulator transcript binding.
 //!
 //! Before this module two independent transcripts existed: the DEEP-ALI side
 //! sampled combination weights from `DeepAliChallenger` (DuplexChallenger
