@@ -53,9 +53,7 @@ use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::{Dimensions, Matrix};
 
 use crate::deep_ali::interpolate_subgroup;
-use crate::deep_ali_fri::{
-    check_trace_height, trace_domain_contains, two_adic_domain, BoundError,
-};
+use crate::deep_ali_fri::{check_trace_height, trace_domain_contains, two_adic_domain, BoundError};
 
 pub type TraceCommitment = <BatchMerkle as Mmcs<BabyBear>>::Commitment;
 pub type TraceOpeningProof = <BatchMerkle as Mmcs<BabyBear>>::Proof;
@@ -1257,9 +1255,12 @@ mod identity_tests {
             0,
             "the trace domain must remain a subgroup of the codeword domain"
         );
-        assert!(out.queries.iter().all(|q| {
-            identity_point_outside_domains(q.point, out.trace_height, out.domain_size)
-        }), "every bounded DEEP point must be outside the full codeword domain");
+        assert!(
+            out.queries.iter().all(|q| {
+                identity_point_outside_domains(q.point, out.trace_height, out.domain_size)
+            }),
+            "every bounded DEEP point must be outside the full codeword domain"
+        );
         assert_eq!(
             out.quotient_len,
             out.trace_height - 1,
