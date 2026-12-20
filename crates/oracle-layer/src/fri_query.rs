@@ -1749,8 +1749,8 @@ mod bounded_tests {
 
     #[test]
     fn exact_terminal_len_does_not_overflow_on_extreme_bounds() {
-        // next_power_of_two() panics above 2^63, so an extreme public input must
-        // be clamped rather than rounded.
+        // A bound larger than the domain receives no folds; the helper must
+        // not overflow while computing its 2-adic fold schedule.
         let n = 1024usize;
         assert!(exact_terminal_len(n, usize::MAX) <= n);
         assert!(exact_terminal_len(n, usize::MAX) >= 2);
@@ -1766,9 +1766,9 @@ mod bounded_tests {
         // terminal layer is the whole domain. Correct, and expensive.
         assert_eq!(exact_terminal_len(1024, 17), 1024);
         assert_eq!(exact_terminal_len(1024, 5), 1024);
-        // D = 100 has v2 = 2, so 1024 >> 2 = 256 beats the rounded cover of 128.
+        // D = 100 has v2 = 2, so two exact folds leave 256 evaluations.
         assert_eq!(exact_terminal_len(1024, 100), 256);
-        // A power-of-two bound with blowup within the bound keeps the shape.
+        // D = 256 permits eight exact folds, leaving four terminal evaluations.
         assert_eq!(exact_terminal_len(1024, 256), 4);
         assert_eq!(exact_terminal_len(128, 16), 8);
         // The same bound at blowup 64 exceeds it, so the layer grows to 64.
