@@ -591,10 +591,20 @@ impl WireIdentityDegreeBound {
                 required: required_log_degree_bound,
             });
         }
-        // The trusted exponent constrains terminal shape before allocation.
-        let (base, num_queries) =
-            self.base
-                .decode_bounded(required_queries, limits, required_log_degree_bound)?;
+        // The exponent fixes the codeword envelope. The identity quotient
+        // has the stricter algebraic coefficient ceiling H-1, so derive the
+        // terminal degree cap from both trusted values before any allocation.
+        let trace_height = len_to_usize(self.base.trace_height, "trace_height")?;
+        let degree_bound = 1usize
+            .checked_shl(required_log_degree_bound)
+            .ok_or(WireError::DegreeBoundShape(required_log_degree_bound))?;
+        let terminal_degree_bound = degree_bound.min(trace_height.saturating_sub(1).max(1));
+        let (base, num_queries) = self.base.decode_bounded_with_terminal_degree_bound(
+            required_queries,
+            limits,
+            required_log_degree_bound,
+            terminal_degree_bound,
+        )?;
 
         if self.openings.len() != required_queries.get() {
             return Err(WireError::QueryCountMismatch {
