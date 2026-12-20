@@ -32,18 +32,20 @@
 //! DEEP-ALI side simply had none yet, which is the gap itself). Per the
 //! #34 guardrails this is recorded as wiring, not as a finding.
 //!
-//! Scope boundary — what this closes and what stays open. This module
-//! closes the commitment/evaluation flow: the DEEP-ALI quotient now
-//! reaches the real FRI prover and is committed through it. Full
-//! DEEP-ALI soundness additionally requires (a) binding the quotient to
-//! the trace (the quotient must equal the DEEP-ALI combination of
-//! trace openings at sampled points against the trace commitment) and
-//! (b) a single Fiat-Shamir challenge stream. Today the DEEP-ALI
-//! combination weights come from `DeepAliChallenger` (Poseidon2 width
-//! 24, rate 7) while FRI betas and query indices come from
-//! `oracle_layer::fri_protocol::Challenger` (width 16, rate 8): two
-//! separate transcripts. Unifying them is Issue #39; this module does
-//! not silently pretend they are one.
+//! Scope boundary — this is the legacy quotient-only DEEP-ALI → FRI pipeline.
+//! It commits the quotient and verifies its FRI proof, but it does not bind that
+//! quotient to authenticated trace openings. Its producer-side combination
+//! weights and FRI challenges remain separate transcript streams.
+//!
+//! The full identity route is implemented in `deep_ali_identity.rs`; that path
+//! derives DEEP points, combination weights, FRI betas, and query indices from
+//! one oracle-layer challenger and checks the quotient/trace identity at the
+//! verifier-derived query points. Do not conflate the legacy quotient-only path
+//! with that full identity path.
+//!
+//! Issue #39 tracks SoundnessAccumulator transcript binding, not challenger
+//! unification. The historical two-stream design described above is therefore
+//! not attributed to Issue #39.
 
 use oracle_layer::fft::Radix2Interpolator;
 use oracle_layer::fri_protocol::Challenger;
