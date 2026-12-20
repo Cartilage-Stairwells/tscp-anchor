@@ -260,3 +260,28 @@ Optimization Receipt
 Formalization (Lean) must not begin until this artifact is in the **ACTIVE**
 state. Without it, Lean can produce a perfectly valid proof about an
 abstraction that does not correspond to production execution.
+
+---
+
+## Machine-readable target binding (receipt v2.1)
+
+For v2.1 custody verification, the target binding is a referenced
+TARGET_BINDING evidence record bound to the same `subject_id`, `commit_sha`,
+and `execution_id` as the receipt. Its payload must identify both the
+claimed and executed implementation symbols and the requested and executed
+backends. The claimed and executed symbol values must be non-empty and exactly
+equal; both backend values must match the receipt's execution record.
+
+The execution record is separately required and must match the receipt's
+execution ID, CI run ID, positive run attempt, invocation Boolean, and executed
+backend. A target symbol's existence, a wrapper's name, or a receipt's
+self-description does not establish invocation.
+
+For hardware-specific execution, the disassembly evidence must identify the
+same executed symbol. Runtime hardware-probe and harness-isolation evidence
+must independently bind to the same execution. Missing evidence produces
+HOLD; contradictory target/backend evidence produces FAILED.
+
+The referenced evidence bytes are hashed and checked, but a digest does not
+authenticate the producer or prove the observation occurred. That provenance
+boundary remains explicit in the final disposition.

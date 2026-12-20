@@ -1,0 +1,78 @@
+{
+  "schema_version": "2.1",
+  "receipt_id": "receipt-1",
+  "receipt_class": "LIMITED_OBSERVATION",
+  "subject": {
+    "subject_id": "subject-1",
+    "repository": "Cartilage-Stairwells/example",
+    "commit_sha": "1111111111111111111111111111111111111111"
+  },
+  "execution": {
+    "execution_id": "exec-1",
+    "run_id": "run-1",
+    "run_attempt": 1,
+    "target_triple": "x86_64-unknown-linux-gnu",
+    "requested_backend": "scalar",
+    "executed_backend": "scalar",
+    "invoked": true,
+    "fallback_used": false
+  },
+  "claim": {
+    "claim_id": "claim-1",
+    "scope_id": "scope-1",
+    "description": "Synthetic bounded observation"
+  },
+  "build": {
+    "compiler": "rustc 1.90.0",
+    "cargo_features": [
+      "default"
+    ],
+    "build_flags": "--release",
+    "dependency_lock_sha256": "a0b41c9ba4102f05207fc2942ecefe18474de3a8ef5bc26e5f09ebd5c91e5b87",
+    "artifact_sha256": "ee8bd701e7864f7aece15ec642d8c01c891343348aafdf53aa4b47d467e9aa2f",
+    "artifact_ref": {
+      "path": "fixtures/v2/artifacts/kernel.bin",
+      "sha256": "ee8bd701e7864f7aece15ec642d8c01c891343348aafdf53aa4b47d467e9aa2f"
+    },
+    "dependency_lock_ref": {
+      "path": "fixtures/v2/locks/Cargo.lock",
+      "sha256": "a0b41c9ba4102f05207fc2942ecefe18474de3a8ef5bc26e5f09ebd5c91e5b87"
+    }
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "ev-build_identity",
+      "path": "fixtures/v2/evidence/0-build_identity.json",
+      "sha256": "3fb6231ffcfc1fe204f99e58e138d3bf069c9081e8375bec5d1ab4e59a75388c"
+    },
+    {
+      "evidence_id": "ev-execution_record",
+      "path": "fixtures/v2/evidence/1-execution_record.json",
+      "sha256": "e7b4315d7d7c00427a5ed51ed19e07dd150ff58de988f4850cc01eb9e43f5b65"
+    },
+    {
+      "evidence_id": "ev-target_binding",
+      "path": "fixtures/v2/evidence/2-target_binding.json",
+      "sha256": "446fb8d98136e816d334f4eeaefbac8a6c08208e91418970f0979afaac0ece6b"
+    },
+    {
+      "evidence_id": "ev-scope_result",
+      "path": "fixtures/v2/evidence/3-scope_result.json",
+      "sha256": "8d47facd5aaaa2bcdea77aa94c305bec088f643cd6c77acc4a371956fbf873a4"
+    },
+    {
+      "evidence_id": "ev-gate_record",
+      "path": "fixtures/v2/evidence/4-gate_record.json",
+      "sha256": "bdb33733599c042e1eaebf04ca31fb67bc439da156ac56e5631eb529a1670c28"
+    },
+    {
+      "evidence_id": "ev-lifecycle_history",
+      "path": "fixtures/v2/evidence/5-lifecycle_history.json",
+      "sha256": "fb7a64d2bb2323ed5efd9d6704d03f230d2747729e9f70fad072dde7f926ff4c"
+    }
+  ],
+  "gate_refs": [
+    "ev-gate_record"
+  ],
+  "lifecycle_ref": "ev-lifecycle_history"
+}

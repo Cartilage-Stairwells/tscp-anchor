@@ -625,3 +625,112 @@ against Issue #27:
    — Yes: symbol identity (Invariant 2), binary identity (Invariant 3),
    execution identity (Invariants 4+5), claim scope (Invariant 6). All four
    are separate checks; passing one does not imply passing another.
+
+---
+
+## Executable custody verifier contract (receipt schema 2.1)
+
+The executable verifier is `tests/custody/verify_custody_receipts.py`. Its
+fixture inventory is explicit in `tests/custody/receipt-fixtures.toml`; it
+does not discover fixtures by globbing. The manifest pins each fixture's
+SHA-256, expected disposition, and exact reason-code set. The 12 historical
+JSON files remain at their original paths and are byte-preserved.
+
+### Disposition semantics
+
+Precedence is strict:
+
+1. **FAILED** — an established contradiction, invalid structure/type, invalid
+   digest, path escape, identity substitution, or broken ordered chain.
+2. **HOLD** — required evidence is absent, unresolved, or insufficient to
+   establish a mandatory invariant.
+3. **LIMITED** — the declared limited class is internally consistent and its
+   referenced bytes match their digests, but evidence origin/authenticity is
+   not independently authenticated.
+4. **VERIFIED** — reserved for a future contract with a verifiable trust root
+   and authenticated provenance. The current v2.1 verifier intentionally does
+   not emit VERIFIED.
+
+A digest match establishes byte consistency relative to the declared digest.
+It does not prove who produced the bytes, when they were produced, or that
+their contents are true. An origin label such as
+`INDEPENDENTLY_OBSERVED` is itself a claim, not a cryptographic attestation.
+A LIMITED or VERIFIED disposition is not promotion or authorization.
+
+### Receipt v2.1
+
+A v2.1 receipt binds:
+
+- `subject`: subject identifier, repository, and 40-character commit SHA.
+- `execution`: execution/run IDs, positive integer run attempt (Boolean is
+  rejected), target triple, requested/executed backend, invocation, and
+  explicit fallback Boolean.
+- `claim`: claim ID, scope ID, and description.
+- `build`: compiler, Cargo feature list, build flags, dependency-lock SHA-256
+  and artifact SHA-256.
+- `build.artifact_ref` and `build.dependency_lock_ref`: relative paths and
+  SHA-256 values. The verifier resolves each path within the fixture root,
+  reads the raw bytes, recomputes SHA-256, and compares it to the receipt.
+- `evidence_refs`, ordered `gate_refs`, and `lifecycle_ref`.
+
+Absolute paths, parent traversal, symlinks escaping the fixture root,
+non-regular files, digest mismatch, duplicate evidence paths, and mismatched
+subject/commit/execution identities are rejected.
+
+Each evidence record carries schema version, evidence ID/type, origin,
+subject/commit/execution binding, producer identity/method, timezone-aware
+observation time, and a type-specific payload. Supported evidence types are
+BUILD_IDENTITY, EXECUTION_RECORD, TARGET_BINDING, HARDWARE_PROBE, DISASSEMBLY,
+HARNESS_ISOLATION, SCOPE_RESULT, GATE_RECORD, and LIFECYCLE_HISTORY.
+
+### Enforcement mapping
+
+| Invariant | Required executable relationship |
+|---|---|
+| I1 Authority Neutrality | A receipt cannot contain an authority grant or authorization field. |
+| I2 Target Binding | Claimed and executed symbols and backends must match; execution evidence must bind the same run. |
+| I3 Build Artifact Identity | Artifact and lock bytes are resolved and rehashed; BUILD_IDENTITY must match compiler, features, flags, and both digests. |
+| I4 Hardware Presence | Hardware-specific receipts require an explicit successful feature probe with all required features. |
+| I5 Fallback Prohibition | Invocation must be explicit; fallback must be false and requested/executed backends identical. |
+| I6 Claim Scope Integrity | Scope evidence must bind claim/scope IDs, report PASS, and show a positive, fully passed case count. |
+| I7 Observation Independence | Hardware-specific receipts require disassembly, runtime feature probe, and harness isolation, all bound to the same execution and marked independently observed. |
+| I8 Gate Ordering | Referenced gates must form a contiguous sequence with exact predecessor links. |
+| I9 Receipt Lifecycle Integrity | Lifecycle events must have unique IDs, ordered sequence and predecessor links, attributable actors, continuous state transitions, and timezone-aware nondecreasing timestamps. |
+
+The verifier reports stable reason codes and per-invariant states. A missing
+mandatory reference is HOLD; a resolved reference whose bytes or identity
+contradict the receipt is FAILED.
+
+### Historical migration boundary
+
+The historical corpus is read-only migration input, not a v2 positive-control
+source. Its oracle is maintained separately from verifier logic. The expected
+migration is four HOLD and eight FAILED; no historical receipt is VERIFIED.
+The historical fixture bytes are checked against their baseline Git blob IDs
+and manifest SHA-256 values. In particular, the prior
+`existing_avx512_receipt_closed.json` remains HOLD: sandbox compilation and
+relabeling observations do not retroactively bind the original hardware
+execution to the later build artifact.
+
+The synthetic v2 positive control is deliberately LIMITED. It exercises the
+schema and invariant machinery but cannot authenticate its own synthetic
+origin. Passing the unit, mutation, or CI suite proves only that the tested
+oracle and implementation agreed on those cases; it does not independently
+verify a real execution or promote an artifact.
+
+
+### Strict JSON parsing addendum
+
+The v2.1 verifier rejects duplicate object keys recursively in both receipt and evidence JSON. This avoids parser-differential ambiguity where different consumers could select different values for the same key. Duplicate-key input is treated as malformed, not normalized or silently resolved.
+
+Strict parsing also rejects the non-standard JSON numeric constants NaN, Infinity, and -Infinity in receipts and evidence; these values are not accepted as JSON numbers.
+
+### v2.2 hardening addendum
+
+Independent evaluator review (2026-12-20) identified three adversarial gaps in the v2.1 verifier; all are closed in v2.2 with regression tests:
+
+1. **Parser exception safety.** Receipts that are not valid UTF-8, or that are adversarially deep, previously aborted the verifier with an unhandled `UnicodeDecodeError`/`RecursionError`. Both conditions now yield a clean `FAILED` disposition with `E_RECEIPT_UNREADABLE` (receipts) or `E_EVIDENCE_INVALID_JSON` (evidence bytes) instead of crashing the run. No single fixture can prevent verification of the others.
+2. **Receipt-class consistency (I4/I7).** A receipt whose `requested_backend`/`executed_backend` names a hardware ISA (`avx`, `neon`, `sve`, `sse4`) but whose self-declared `receipt_class` is not `HARDWARE_SPECIFIC_EXECUTION` now records `E_RECEIPT_CLASS_MISMATCH` (HOLD) and forces I4 and I7 to HOLD. The producer can no longer route a hardware claim through a weaker class to skip probe/disassembly/isolation evidence.
+3. **Timestamp normalization.** The trailing `Z` designator is converted only as a suffix, not via whole-string substitution; lifecycle and evidence timestamps are otherwise unchanged in meaning.
+
+The historical-corpus oracle and the synthetic positive control are unaffected; the manifest oracle remains 13/13 and the migration oracle remains four HOLD / eight FAILED.

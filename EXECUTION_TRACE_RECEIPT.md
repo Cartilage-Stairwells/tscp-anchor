@@ -391,3 +391,45 @@ Optimization Receipt           → (performance evidence, post-verification)
 The Execution Binding Gate must pass before the Domain Equivalence Gate can be
 meaningfully evaluated. Without execution binding, domain equivalence is
 proving a property of a code path that was never taken.
+
+---
+
+## Machine-readable receipt v2.1
+
+The executable schema and evidence-resolution contract are enforced by
+`tests/custody/verify_custody_receipts.py`. A v2.1 receipt binds the execution
+to the repository subject and commit, and includes:
+
+- `receipt_id`, `receipt_class`, and `schema_version: "2.1"`.
+- `subject`: `subject_id`, repository, and exact commit SHA.
+- `execution`: `execution_id`, run ID/attempt, target triple, requested and
+  executed backend, invocation Boolean, and fallback Boolean.
+- `claim`: claim ID, scope ID, and bounded description.
+- `build`: compiler, Cargo features, build flags, dependency-lock digest,
+  artifact digest, plus relative `artifact_ref` and `dependency_lock_ref`
+  paths. The verifier reads and hashes the referenced bytes; declared hashes
+  alone are not accepted.
+- Evidence references with per-file SHA-256, ordered gate references, and a
+  lifecycle-history reference.
+
+Evidence files are JSON records with a common header:
+`evidence_schema_version`, `evidence_id`, `evidence_type`, `origin`,
+`subject_id`, `commit_sha`, `execution_id`, producer identity/method,
+timezone-aware `observed_at`, and a typed payload.
+
+Hardware-specific execution requires all three observation records:
+DISASSEMBLY, HARDWARE_PROBE, and HARNESS_ISOLATION. They must bind to the same
+subject, commit, and execution. A feature probe must explicitly establish each
+required CPU feature; a symbol name without invocation evidence is not
+execution evidence.
+
+The receipt is evidence, not authorization. It cannot grant permission,
+expand the authority of its subject, or promote itself. The current verifier
+does not produce VERIFIED because the v2.1 contract does not yet include a
+cryptographically verifiable evidence-origin trust root. Complete but
+unauthenticated synthetic controls are LIMITED, not VERIFIED.
+
+
+JSON parsing is strict: duplicate object keys at any nesting level are rejected in both receipts and evidence records. Consumers must not rely on last-key-wins normalization.
+
+Non-standard numeric constants (NaN, Infinity, and -Infinity) are rejected in receipt and evidence JSON.

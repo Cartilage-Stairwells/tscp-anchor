@@ -1,403 +1,644 @@
 #!/usr/bin/env python3
+"""Strict custody receipt verifier.
+
+Receipt verification is deliberately split into structure, reference integrity,
+consistency, and authenticity. A digest establishes byte consistency only.
+Without an independently authenticated trust root this verifier never emits
+VERIFIED; complete but unauthenticated records are LIMITED.
 """
-verify_custody_receipts.py — Custody receipt verifier
+from __future__ import annotations
 
-Checks each test fixture against all nine invariants from
-VERIFICATION_INVARIANTS.md. Reports ACCEPT or REJECT with the reason.
-
-Usage:
-    python3 tests/custody/verify_custody_receipts.py
-
-Exit codes:
-    0 — all fixtures produced expected results
-    1 — one or more fixtures produced unexpected results
-
-This is the verifier for the Verification Surface Drift test plan.
-It proves that the custody machinery catches the exact failure class
-that created Issue #27.
-"""
-
+import argparse
+import hashlib
+from datetime import datetime
 import json
-import os
-import sys
+import re
+import tomllib
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-# ── Invariant names ────────────────────────────────────────────────────
 INVARIANTS = {
-    1: "Authority Neutrality",
-    2: "Target Binding",
-    3: "Build Artifact Identity",
-    4: "Hardware Presence",
-    5: "Fallback Prohibition",
-    6: "Claim Scope Integrity",
-    7: "Observation Independence",
-    8: "Gate Ordering",
-    9: "Receipt Lifecycle Integrity",
+    "I1": "Authority Neutrality",
+    "I2": "Target Binding",
+    "I3": "Build Artifact Identity",
+    "I4": "Hardware Presence",
+    "I5": "Fallback Prohibition",
+    "I6": "Claim Scope Integrity",
+    "I7": "Observation Independence",
+    "I8": "Gate Ordering",
+    "I9": "Receipt Lifecycle Integrity",
 }
-
-# ── Colors ────────────────────────────────────────────────────────────
-GREEN = "\033[92m"
-RED = "\033[91m"
-YELLOW = "\033[93m"
-BLUE = "\033[94m"
-BOLD = "\033[1m"
-NC = "\033[0m"
-
-# Required build identity fields
-BUILD_IDENTITY_REQUIRED = [
-    "source_commit", "compiler", "target_triple", "cpu_features",
-    "cargo_features", "dependency_lock", "flags", "artifact_hash",
-]
-
-INVALID_VALUES = {"", "not recorded", "none", "null", None}
-
-# Broad-scope keywords that indicate scope inflation
-BROAD_SCOPE_KEYWORDS = {"complete", "entire", "full", "backend correctness", "ntt backend", "all avx512", "whole"}
-SPECIFIC_SCOPE_KEYWORDS = {"equivalence", "element-wise", "butterfly", "function", "radix"}
-
-
-def _is_invalid(value):
-    """Check if a value is missing/invalid."""
-    return value is None or value in INVALID_VALUES or (isinstance(value, str) and value.strip().lower() in INVALID_VALUES)
-
-
-def _looks_like_placeholder(value):
-    """Check if a string looks like a placeholder rather than a real hash."""
-    if not isinstance(value, str):
-        return True
-    v = value.strip()
-    if v.startswith("<") and v.endswith(">"):
-        return True
-    if v.lower() in INVALID_VALUES:
-        return True
-    # Real SHA-256 hashes are 64 hex chars; real SHA-256 of objects are hex
-    # Placeholders often contain spaces or descriptions
-    if " " in v and not all(c in "0123456789abcdef " for c in v.lower()):
-        return True
-    return False
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
+RECEIPT_REQUIRED = {
+    "schema_version", "receipt_id", "receipt_class", "subject", "execution",
+    "claim", "build", "evidence_refs", "gate_refs", "lifecycle_ref",
+}
+SUBJECT_REQUIRED = {"subject_id", "repository", "commit_sha"}
+EXECUTION_REQUIRED = {
+    "execution_id", "run_id", "run_attempt", "target_triple",
+    "requested_backend", "executed_backend", "invoked", "fallback_used",
+}
+CLAIM_REQUIRED = {"claim_id", "scope_id", "description"}
+BUILD_REQUIRED = {
+    "compiler", "cargo_features", "build_flags",
+    "dependency_lock_sha256", "artifact_sha256", "artifact_ref", "dependency_lock_ref",
+}
+EVIDENCE_TYPES = {
+    "BUILD_IDENTITY", "EXECUTION_RECORD", "TARGET_BINDING", "HARDWARE_PROBE",
+    "DISASSEMBLY", "HARNESS_ISOLATION", "SCOPE_RESULT", "GATE_RECORD",
+    "LIFECYCLE_HISTORY",
+}
+ORIGINS = {
+    "SYNTHETIC_TEST_ONLY", "PRODUCER_REPORTED", "PLATFORM_REPORTED",
+    "INDEPENDENTLY_OBSERVED",
+}
+HARDWARE_TYPES = {"DISASSEMBLY", "HARDWARE_PROBE", "HARNESS_ISOLATION"}
+HARDWARE_ISA_HINTS = ("avx", "neon", "sve", "sse4")
 
 
-def check_invariant_1_authority(receipt):
-    """Invariant 1: Authority Neutrality — ∀r: Authority(r) = ⊥"""
-    auth = receipt.get("authority", {})
-    if auth.get("granted", False) is True:
-        return False, "Authority(r) != ⊥ — authority.granted is true. Receipt cannot represent permission."
-    if auth.get("jurisdiction_crossed", False) is True:
-        return False, "Authority(r) != ⊥ — jurisdiction_crossed is true. Receipt crosses authority boundary."
-    return True, None
+@dataclass
+class VerificationResult:
+    receipt_id: str
+    disposition: str
+    reason_codes: list[str] = field(default_factory=list)
+    invariant_results: dict[str, str] = field(default_factory=dict)
+    details: list[str] = field(default_factory=list)
+
+    def add(self, code: str, detail: str, disposition: str = "FAILED") -> None:
+        if code not in self.reason_codes:
+            self.reason_codes.append(code)
+        self.details.append(detail)
+        if disposition == "FAILED":
+            self.disposition = "FAILED"
+        elif disposition == "HOLD" and self.disposition not in {"FAILED"}:
+            self.disposition = "HOLD"
 
 
-def check_invariant_2_target_binding(receipt):
-    """Invariant 2: Target Binding — (ClaimedTarget, ClaimedBackend) = (ExecutedTarget, SelectedBackend)"""
-    # Check target_binding block (for symbol identity trap)
-    tb = receipt.get("target_binding", {})
-    if tb:
-        claim = tb.get("claim", {})
-        execn = tb.get("execution", {})
-        if claim.get("backend") != execn.get("backend"):
-            return False, f"ExecutedBackend != ClaimedBackend: claimed '{claim.get('backend')}', executed '{execn.get('backend')}'"
-    
-    # Check execution.backend_selected vs claim backend
-    claim_scope = receipt.get("claim_scope", {})
-    claimed_scope = claim_scope.get("claimed_scope", "").lower()
-    
-    execution = receipt.get("execution", {})
-    backend_selected = execution.get("backend_selected", "")
-    
-    # If claim mentions avx512, execution must show avx512
-    if "avx512" in claimed_scope or "avx" in claimed_scope:
-        if _is_invalid(backend_selected):
-            return False, f"ExecutedBackend is missing/empty but ClaimedBackend = avx512. No execution backend recorded."
-        if "avx512" not in backend_selected and "scalar" in backend_selected:
-            return False, f"ExecutedBackend != ClaimedBackend: claimed avx512, executed {backend_selected}"
-        if "avx512" not in backend_selected:
-            return False, f"ExecutedBackend != ClaimedBackend: claimed avx512, executed '{backend_selected}'"
-    
-    return True, None
+def _obj(value: Any) -> bool:
+    return isinstance(value, dict)
 
 
-def check_invariant_3_build_artifact(receipt):
-    """Invariant 3: Build Artifact Identity — BuildArtifactHash matches observed"""
-    build = receipt.get("build_identity", {})
-    if not build:
-        return True, None  # No build identity to check (skip for fixtures without it)
-    
-    # Check for missing/incomplete build identity fields
-    missing = [f for f in BUILD_IDENTITY_REQUIRED if _is_invalid(build.get(f))]
+def _nonempty(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _required(obj: Any, fields: set[str], prefix: str, result: VerificationResult) -> bool:
+    if not _obj(obj):
+        result.add("E_SCHEMA_INVALID_TYPE", f"{prefix} must be an object")
+        return False
+    missing = sorted(fields - obj.keys())
     if missing:
-        return False, f"Build identity incomplete — missing/invalid: {', '.join(missing)}"
-    
-    # Check for placeholder artifact hash
-    artifact_hash = build.get("artifact_hash", "")
-    if _looks_like_placeholder(artifact_hash):
-        return False, f"Build artifact hash is a placeholder, not a real hash: '{artifact_hash}'"
-    
-    # Check hash mismatch against observed hash
-    observed_hash = receipt.get("observed_artifact_hash")
-    if observed_hash and artifact_hash and artifact_hash != observed_hash:
-        return False, f"BuildArtifactHash(receipt) != BuildArtifactHash(observed): receipt has '{artifact_hash}', observed has '{observed_hash}'"
-    
-    return True, None
+        result.add("E_SCHEMA_MISSING_FIELD", f"{prefix} missing fields: {', '.join(missing)}", "HOLD")
+        return False
+    return True
 
 
-def check_invariant_4_hardware(receipt):
-    """Invariant 4: Hardware Presence — ClaimedBackend = avx512 ⇒ CpuFeaturePresent"""
-    hardware = receipt.get("hardware", {})
-    claim_scope = receipt.get("claim_scope", {})
-    
-    claimed_scope = claim_scope.get("claimed_scope", "").lower()
-    
-    # If claiming avx512, hardware must be verified
-    if "avx512" in claimed_scope or "avx" in claimed_scope:
-        if not hardware.get("cpu_feature_verified", False):
-            return False, "CpuFeaturePresent = false but ClaimedBackend = avx512. Test was skipped on non-AVX-512 hardware."
-    
-    return True, None
+def _valid_sha(value: Any) -> bool:
+    return isinstance(value, str) and HEX64.fullmatch(value) is not None
 
 
-def check_invariant_5_fallback(receipt):
-    """Invariant 5: Fallback Prohibition — FallbackUsed = true ⇒ Status ≠ VERIFIED"""
-    execution = receipt.get("execution", {})
-    fallback_used = execution.get("fallback_used", False)
-    
-    if fallback_used:
-        return False, "FallbackUsed = true ⇒ Status ≠ VERIFIED. Fallback invalidates the receipt."
-    
-    return True, None
+def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise json.JSONDecodeError(f"duplicate object key: {key!r}", "", 0)
+        result[key] = value
+    return result
 
 
-def check_invariant_6_claim_scope(receipt):
-    """Invariant 6: Claim Scope Integrity — ClaimScope ⊆ VerifiedScope"""
-    claim_scope = receipt.get("claim_scope", {})
-    scope_valid = claim_scope.get("scope_valid", True)
-    
-    if not scope_valid:
-        return False, "ClaimScope ⊄ VerifiedScope. Receipt claims a broader property than the evidence establishes."
-    
-    # Also check: if cases_run is 0, scope cannot be valid
-    test = receipt.get("test", {})
-    if test.get("cases_run", 1) == 0:
-        return False, "VerifiedScope is empty (cases_run = 0). Cannot claim any scope."
-    
-    # Heuristic scope inflation check: if scope_valid is true but the claimed
-    # scope contains broad keywords while the verified scope is specific,
-    # flag it. This catches the case where scope_valid is left true despite
-    # the claim being broader than the evidence.
-    claimed = claim_scope.get("claimed_scope", "").lower()
-    verified = claim_scope.get("verified_scope", "").lower()
-    
-    if claimed and verified:
-        claimed_broad = any(kw in claimed for kw in BROAD_SCOPE_KEYWORDS)
-        verified_specific = any(kw in verified for kw in SPECIFIC_SCOPE_KEYWORDS)
-        # If the claimed scope uses broad language AND the verified scope is
-        # specific (mentions specific functions/equivalence), the scope_valid
-        # field is probably wrong
-        if claimed_broad and verified_specific:
-            # Additional check: the broad claim should NOT appear in the verified scope
-            if not any(kw in verified for kw in BROAD_SCOPE_KEYWORDS):
-                return False, f"ClaimScope ⊄ VerifiedScope (heuristic): claimed scope uses broad language ('{claimed}') but verified scope is specific ('{verified[:80]}...'). scope_valid field is inconsistent."
-    
-    return True, None
+def _reject_nonfinite_json_constant(value: str) -> None:
+    raise json.JSONDecodeError(f"non-standard numeric constant: {value}", "", 0)
 
 
-def check_invariant_7_observation(receipt):
-    """Invariant 7: Observation Independence — Observer ⊥ Target"""
-    observation = receipt.get("observation", {})
-    method = observation.get("method", "")
-    observer = observation.get("observer", "")
-    independence_note = observation.get("independence_note", "").lower()
-    
-    # Check for self-observation
-    if method == "self_reported" or "self" in method.lower():
-        return False, "Observer ⊥ Target violated — observer IS the target (self-reported)"
-    
-    if "same module" in independence_note or "same file" in independence_note:
-        return False, "Observer ⊥ Target violated — observer shares code with target"
-    
-    if "the code under test" in observer.lower():
-        return False, "Observer ⊥ Target violated — observer is the code under test"
-    
-    # Check for "none" in method (handles "none — not recorded" etc.)
-    if not method or method.strip().lower() == "none" or method.strip().lower().startswith("none"):
-        return False, "Observer ⊥ Target violated — no observation method recorded"
-    
-    if not observer or observer.strip().lower() == "none" or observer.strip().lower().startswith("none"):
-        return False, "Observer ⊥ Target violated — no observer recorded"
-    
-    # Check for missing independence verification
-    if "not independently verified" in observer.lower():
-        return False, "Observer ⊥ Target violated — observer is not independently verified"
-    
-    if "no independent observation" in independence_note:
-        return False, "Observer ⊥ Target violated — no independent observation was recorded"
-    
-    # Check for minimum required observation methods
-    required = ["disassembly", "feature_probe", "harness_isolation"]
-    method_lower = method.lower()
-    if not any(r in method_lower for r in required):
-        return False, f"Observation method '{method}' does not meet required minimum (disassembly + feature probe + harness isolation)"
-    
-    return True, None
+def _load_json(path: Path) -> Any:
+    with path.open("r", encoding="utf-8") as stream:
+        return json.load(
+            stream,
+            object_pairs_hook=_reject_duplicate_json_keys,
+            parse_constant=_reject_nonfinite_json_constant,
+        )
 
 
-def check_invariant_8_gate_ordering(receipt):
-    """Invariant 8: Gate Ordering — each gate must pass before the next"""
-    lifecycle = receipt.get("lifecycle", {})
-    status = lifecycle.get("status", "")
-    
-    if status not in ("GENERATED", "AUDITED", "ACTIVE", "SUPERSEDED", "REVOKED"):
-        return False, f"Invalid lifecycle status: {status}"
-    
-    return True, None
+def _safe_evidence_path(root: Path, relative: Any) -> Path:
+    if not _nonempty(relative):
+        raise ValueError("E_EVIDENCE_NOT_FOUND")
+    candidate = Path(relative)
+    if candidate.is_absolute() or any(part == ".." for part in candidate.parts):
+        raise ValueError("E_EVIDENCE_PATH_ESCAPE")
+    resolved_root = root.resolve(strict=True)
+    resolved = (resolved_root / candidate).resolve(strict=True)
+    if resolved != resolved_root and resolved_root not in resolved.parents:
+        raise ValueError("E_EVIDENCE_PATH_ESCAPE")
+    if not resolved.is_file():
+        raise ValueError("E_EVIDENCE_NOT_FOUND")
+    return resolved
 
 
-def check_invariant_9_lifecycle(receipt):
-    """Invariant 9: Receipt Lifecycle Integrity — REVOKED/SUPERSEDED cannot be re-activated"""
-    lifecycle = receipt.get("lifecycle", {})
-    status = lifecycle.get("status", "")
-    
-    # REVOKED and SUPERSEDED are terminal states
-    # This check catches attempts to re-activate a revoked receipt
-    if status in ("REVOKED", "SUPERSEDED"):
-        revoked_at = lifecycle.get("revoked_at")
-        superseded_at = lifecycle.get("superseded_at")
-        audited_at = lifecycle.get("audited_at")
-        
-        terminal_time = revoked_at or superseded_at
-        
-        # If the terminal state time is set and audited_at is later,
-        # someone is trying to re-audit a revoked/superseded receipt
-        if terminal_time and audited_at:
-            if audited_at > terminal_time:
-                return False, f"{status} receipt cannot be re-activated (audited_at ({audited_at}) > {status.lower()}_at ({terminal_time}))"
-        
-        # Also: a REVOKED/SUPERSEDED receipt should not have status = ACTIVE
-        # (handled by the status field itself)
-    
-    # A receipt in REVOKED or SUPERSEDED state is still a valid historical
-    # artifact — the lifecycle is about preventing re-activation, not about
-    # the receipt's existence. The verifier should accept a REVOKED receipt
-    # as a valid historical record but reject attempts to re-verify it.
-    
-    return True, None
+def _verify_content_ref(ref: Any, root: Path, expected_digest: str, label: str, result: VerificationResult) -> None:
+    if not _obj(ref) or not _nonempty(ref.get("path")) or not _valid_sha(ref.get("sha256")):
+        result.add("E_SCHEMA_MISSING_FIELD", f"{label} requires a relative path and SHA-256", "HOLD")
+        return
+    if ref["sha256"] != expected_digest:
+        result.add("E_BUILD_IDENTITY_MISMATCH", f"{label} digest does not match declared build digest")
+        return
+    try:
+        path = _safe_evidence_path(root, ref["path"])
+    except FileNotFoundError:
+        result.add("E_EVIDENCE_NOT_FOUND", f"{label} file not found: {ref['path']}", "HOLD")
+        return
+    except ValueError as exc:
+        result.add(str(exc), f"{label} path rejected: {ref['path']}")
+        return
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != expected_digest:
+        result.add("E_EVIDENCE_DIGEST_MISMATCH", f"{label} bytes do not match declared SHA-256")
 
 
-# ── Verifier ──────────────────────────────────────────────────────────
-CHECKS = [
-    (1, check_invariant_1_authority),
-    (2, check_invariant_2_target_binding),
-    (3, check_invariant_3_build_artifact),
-    (4, check_invariant_4_hardware),
-    (5, check_invariant_5_fallback),
-    (6, check_invariant_6_claim_scope),
-    (7, check_invariant_7_observation),
-    (8, check_invariant_8_gate_ordering),
-    (9, check_invariant_9_lifecycle),
-]
+def _manifest_entries(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    entries = manifest.get("fixtures")
+    if manifest.get("manifest_version") != 1:
+        raise ValueError("unsupported fixture manifest version")
+    if not isinstance(entries, list):
+        raise ValueError("manifest must contain [[fixtures]] entries")
+    result: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        if not _obj(entry) or not _nonempty(entry.get("path")):
+            raise ValueError("manifest fixture entry requires path")
+        path = entry["path"]
+        relpath = Path(path)
+        if relpath.is_absolute() or ".." in relpath.parts:
+            raise ValueError(f"manifest path escapes fixture root: {path}")
+        if path in result:
+            raise ValueError(f"duplicate manifest path: {path}")
+        result[path] = entry
+    return result
 
 
-def verify_receipt(receipt):
-    """Run all nine invariant checks on a receipt. Return (accepted, violations)."""
-    violations = []
-    for inv_num, check_fn in CHECKS:
-        passed, reason = check_fn(receipt)
-        if not passed:
-            violations.append((inv_num, INVARIANTS[inv_num], reason))
-    return len(violations) == 0, violations
+def _legacy_verify(receipt: dict[str, Any], result: VerificationResult) -> VerificationResult:
+    """Conservative migration reader for the immutable v2.0 historical corpus."""
+    execution = receipt.get("execution") if _obj(receipt.get("execution")) else {}
+    hardware = receipt.get("hardware") if _obj(receipt.get("hardware")) else {}
+    test = receipt.get("test") if _obj(receipt.get("test")) else {}
+    scope = receipt.get("claim_scope") if _obj(receipt.get("claim_scope")) else {}
+    authority = receipt.get("authority") if _obj(receipt.get("authority")) else {}
+    observation = receipt.get("observation") if _obj(receipt.get("observation")) else {}
+    build = receipt.get("build_identity") if _obj(receipt.get("build_identity")) else {}
+
+    claimed = str(scope.get("claimed_scope", "")).lower()
+    avx_claim = "avx512" in claimed or "avx-512" in claimed
+    backend = str(execution.get("backend_selected", "")).lower()
+    if authority.get("granted") is True or authority.get("jurisdiction_crossed") is True:
+        result.add("E_AUTHORITY_CLAIMED", "Legacy receipt asserts authority or crosses jurisdiction")
+    if execution.get("fallback_used") is True or (avx_claim and backend == "scalar"):
+        result.add("E_FALLBACK_USED", "AVX-512 claim is paired with fallback or scalar execution")
+    if avx_claim and hardware.get("cpu_feature_verified") is False:
+        result.add("E_HARDWARE_CONTRADICTION", "AVX-512 claim contradicts a failed feature probe")
+    if test.get("test_result") == "PASS" and (
+        isinstance(test.get("cases_run"), bool)
+        or not isinstance(test.get("cases_run"), int)
+        or test.get("cases_run", 0) <= 0
+    ):
+        result.add("E_ZERO_CASE_PASS", "PASS result records zero or invalid executed cases")
+    if scope.get("scope_valid") is False:
+        result.add("E_SCOPE_CONTRADICTION", "Legacy scope record explicitly marks claim invalid")
+    if (observation.get("independent") is False or observation.get("observer_is_subject") is True
+            or str(observation.get("method", "")).lower() in {"self_reported", "self-reported"}
+            or "code under test" in str(observation.get("observer", "")).lower()):
+        result.add("E_OBSERVER_COUPLED", "Observation is explicitly coupled to the subject")
+    if observation and isinstance(observation.get("observer"), str):
+        observer = observation["observer"].lower()
+        if any(token in observer for token in ("implementation itself", "self-report", "producer self")):
+            result.add("E_OBSERVER_COUPLED", "Observation is producer self-report")
+
+    # Malformed or conflicting artifact identity is a contradiction; absent
+    # compiler/lock/artifact binding is unresolved evidence, not a pass.
+    artifact = build.get("artifact_hash")
+    observed = receipt.get("observed_artifact_hash")
+    if artifact is not None and not (isinstance(artifact, str) and artifact.strip().lower().startswith(("not recorded", "none", "null"))) and not _valid_sha(artifact):
+        result.add("E_BUILD_HASH_INVALID", "Legacy artifact hash is not a 64-character SHA-256")
+    if isinstance(observed, str) and isinstance(artifact, str) and observed and artifact and artifact != observed:
+        result.add("E_BUILD_HASH_MISMATCH", "Declared and observed artifact hashes differ")
+    if not receipt.get("evidence_refs"):
+        result.add("E_EVIDENCE_NOT_FOUND", "Legacy receipt has no resolvable evidence references", "HOLD")
+    if result.disposition != "FAILED":
+        missing = []
+        for key in ("compiler", "dependency_lock", "artifact_hash"):
+            value = build.get(key)
+            if not _nonempty(value) or value.strip().lower() in {"not recorded", "none", "null"}:
+                missing.append(key)
+        if missing:
+            result.add("E_BUILD_IDENTITY_INCOMPLETE",
+                       "Legacy build identity unresolved: " + ", ".join(missing), "HOLD")
+        if not observation or not observation.get("observer") or not observation.get("method"):
+            result.add("E_OBSERVATION_INCOMPLETE", "Legacy observation evidence is incomplete", "HOLD")
+        if not execution.get("invoked") or not backend:
+            result.add("E_EXECUTION_UNRESOLVED", "Legacy execution binding is incomplete", "HOLD")
+    legacy_status = {
+        "I1": "FAIL" if "E_AUTHORITY_CLAIMED" in result.reason_codes else "NOT_ESTABLISHED",
+        "I2": "FAIL" if "E_FALLBACK_USED" in result.reason_codes else "NOT_ESTABLISHED",
+        "I3": "FAIL" if any(code in result.reason_codes for code in ("E_BUILD_HASH_INVALID", "E_BUILD_HASH_MISMATCH")) else ("HOLD" if "E_BUILD_IDENTITY_INCOMPLETE" in result.reason_codes else "NOT_ESTABLISHED"),
+        "I4": "FAIL" if "E_HARDWARE_CONTRADICTION" in result.reason_codes else "NOT_ESTABLISHED",
+        "I5": "FAIL" if "E_FALLBACK_USED" in result.reason_codes else "NOT_ESTABLISHED",
+        "I6": "FAIL" if "E_SCOPE_CONTRADICTION" in result.reason_codes else "NOT_ESTABLISHED",
+        "I7": "FAIL" if "E_OBSERVER_COUPLED" in result.reason_codes else "NOT_ESTABLISHED",
+        "I8": "NOT_ESTABLISHED",
+        "I9": "NOT_ESTABLISHED",
+    }
+    result.invariant_results.update(legacy_status)
+    return result
 
 
-def run_test_suite():
-    """Run all test fixtures and report results."""
-    fixture_dir = Path(__file__).parent
-    fixtures = sorted(fixture_dir.glob("*.json"))
-    
-    if not fixtures:
-        print(f"{RED}No test fixtures found in {fixture_dir}{NC}")
-        return 1
-    
-    print(f"{BOLD}{'='*72}{NC}")
-    print(f"{BOLD}Verification Surface Drift Test Suite{NC}")
-    print(f"{BOLD}{'='*72}{NC}")
-    print(f"Fixtures: {len(fixtures)}")
-    print(f"Invariants: 9 (from VERIFICATION_INVARIANTS.md)")
-    print(f"{'='*72}")
-    print()
-    
-    all_passed = True
-    results = []
-    
-    for fixture_path in fixtures:
-        with open(fixture_path) as f:
-            receipt = json.load(f)
-        
-        fixture_id = receipt.get("fixture_id", fixture_path.stem)
-        expected = receipt.get("expected_result", "UNKNOWN")
-        expected_inv = receipt.get("invariant_violated")
-        
-        accepted, violations = verify_receipt(receipt)
-        actual = "ACCEPT" if accepted else "REJECT"
-        
-        # Check if result matches expectation
-        match = (actual == expected)
-        
-        results.append({
-            "fixture": fixture_id,
-            "expected": expected,
-            "actual": actual,
-            "match": match,
-            "violations": violations,
-            "expected_inv": expected_inv,
-        })
-        
-        if not match:
-            all_passed = False
-        
-        # Print result
-        status_color = GREEN if match else RED
-        status_icon = "✓" if match else "✗"
-        
-        print(f"{status_color}{status_icon}{NC} {BOLD}{fixture_id}{NC}")
-        print(f"  Expected: {expected}", end="")
-        if expected_inv:
-            if expected_inv == "multiple":
-                print(" (multiple invariants)")
-            else:
-                print(f" (Invariant {expected_inv}: {INVARIANTS.get(expected_inv, '?')})")
+def verify_receipt(
+    receipt_path: Path,
+    fixture_root: Path,
+    manifest: dict[str, Any] | None = None,
+) -> VerificationResult:
+    result = VerificationResult(receipt_id=receipt_path.stem, disposition="VERIFIED")
+    try:
+        receipt = _load_json(receipt_path)
+    except (OSError, ValueError, RecursionError) as exc:
+        # ValueError covers json.JSONDecodeError and UnicodeDecodeError;
+        # RecursionError covers adversarially deep JSON. Both must yield a
+        # clean FAILED disposition, never an unhandled crash.
+        result.add("E_RECEIPT_UNREADABLE", f"Cannot read receipt: {type(exc).__name__}: {exc}")
+        return result
+    if not _obj(receipt):
+        result.add("E_SCHEMA_INVALID_TYPE", "Receipt root must be an object")
+        return result
+
+    version = receipt.get("schema_version")
+    if version is None:
+        result.add("E_SCHEMA_MISSING_FIELD", "receipt.schema_version is required", "HOLD")
+        return result
+    if version != "2.1":
+        if version in {"1.0_legacy_markdown", "1.0_legacy", "2.0", "2.0_aligned", "2.0_closed"}:
+            return _legacy_verify(receipt, result)
+        result.add("E_SCHEMA_UNSUPPORTED_VERSION", f"Unsupported receipt schema_version: {version!r}")
+        return result
+
+    result.receipt_id = str(receipt.get("receipt_id", receipt_path.stem))
+    if not _required(receipt, RECEIPT_REQUIRED, "receipt", result):
+        return result
+    if "authority" in receipt or "authority_granted" in receipt:
+        result.add("E_AUTHORITY_CLAIMED", "A custody receipt cannot carry or assert authorization")
+        result.invariant_results["I1"] = "FAIL"
+    unexpected_receipt_fields = set(receipt) - RECEIPT_REQUIRED
+    if unexpected_receipt_fields:
+        result.add("E_SCHEMA_INVALID_TYPE", "Unsupported receipt fields: " + ", ".join(sorted(unexpected_receipt_fields)))
+    if receipt.get("receipt_class") not in {"GENERAL_EXECUTION", "HARDWARE_SPECIFIC_EXECUTION", "LIMITED_OBSERVATION"}:
+        result.add("E_SCHEMA_INVALID_TYPE", "Unsupported receipt_class")
+    subject = receipt.get("subject")
+    execution = receipt.get("execution")
+    claim = receipt.get("claim")
+    build = receipt.get("build")
+    ok_subject = _required(subject, SUBJECT_REQUIRED, "subject", result)
+    ok_exec = _required(execution, EXECUTION_REQUIRED, "execution", result)
+    ok_claim = _required(claim, CLAIM_REQUIRED, "claim", result)
+    ok_build = _required(build, BUILD_REQUIRED, "build", result)
+    if not (ok_subject and ok_exec and ok_claim and ok_build):
+        return result
+
+    if not _nonempty(receipt.get("receipt_id")):
+        result.add("E_SCHEMA_INVALID_TYPE", "receipt_id must be a non-empty string")
+    if not _nonempty(subject.get("subject_id")) or not _nonempty(subject.get("repository")):
+        result.add("E_SCHEMA_INVALID_TYPE", "subject_id and repository must be non-empty strings")
+    if not isinstance(subject.get("commit_sha"), str) or not HEX40.fullmatch(subject["commit_sha"]):
+        result.add("E_SCHEMA_INVALID_TYPE", "subject.commit_sha must be a 40-character lowercase commit SHA")
+    if not _nonempty(claim.get("claim_id")) or not _nonempty(claim.get("scope_id")) or not _nonempty(claim.get("description")):
+        result.add("E_SCHEMA_INVALID_TYPE", "claim identifiers and description must be non-empty strings")
+    if not isinstance(receipt.get("gate_refs"), list) or not receipt.get("gate_refs") or any(not _nonempty(x) for x in receipt.get("gate_refs", [])):
+        result.add("E_SCHEMA_MISSING_FIELD", "gate_refs must be a non-empty array of IDs", "HOLD")
+    if not _nonempty(receipt.get("lifecycle_ref")):
+        result.add("E_SCHEMA_MISSING_FIELD", "lifecycle_ref must be a non-empty evidence ID", "HOLD")
+    if not _nonempty(execution.get("execution_id")) or not _nonempty(execution.get("run_id")):
+        result.add("E_SCHEMA_INVALID_TYPE", "execution identifiers must be non-empty strings")
+    attempt = execution.get("run_attempt")
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
+        result.add("E_SCHEMA_INVALID_TYPE", "run_attempt must be a positive integer, not Boolean")
+    for key in ("invoked", "fallback_used"):
+        if not isinstance(execution.get(key), bool):
+            result.add("E_SCHEMA_INVALID_TYPE", f"execution.{key} must be Boolean")
+    for key in ("target_triple", "requested_backend", "executed_backend"):
+        if not _nonempty(execution.get(key)):
+            result.add("E_SCHEMA_MISSING_FIELD", f"execution.{key} must be non-empty", "HOLD")
+    for key in ("compiler", "build_flags"):
+        if not _nonempty(build.get(key)):
+            result.add("E_SCHEMA_MISSING_FIELD", f"build.{key} must be non-empty", "HOLD")
+    features = build.get("cargo_features")
+    if not isinstance(features, list) or not features or any(not _nonempty(item) for item in features):
+        result.add("E_SCHEMA_INVALID_TYPE", "build.cargo_features must be a non-empty array of strings")
+    for key in ("dependency_lock_sha256", "artifact_sha256"):
+        if not _valid_sha(build.get(key)):
+            result.add("E_SCHEMA_INVALID_TYPE", f"build.{key} must be lowercase SHA-256")
+    if result.disposition != "FAILED":
+        _verify_content_ref(build.get("artifact_ref"), fixture_root, build.get("artifact_sha256", ""), "build artifact", result)
+        _verify_content_ref(build.get("dependency_lock_ref"), fixture_root, build.get("dependency_lock_sha256", ""), "dependency lock", result)
+    if result.disposition == "FAILED":
+        return result
+
+    if execution.get("invoked") is not True:
+        result.add("E_EXECUTION_NOT_INVOKED", "Receipt does not establish invocation")
+    if execution.get("fallback_used") is not False:
+        result.add("E_FALLBACK_USED", "Fallback is prohibited for the declared execution")
+    if execution.get("requested_backend") != execution.get("executed_backend"):
+        result.add("E_BACKEND_MISMATCH", "Requested and executed backends differ")
+    # A backend that names a hardware ISA implies hardware-specific custody:
+    # the producer cannot route a hardware claim through a weaker receipt
+    # class to skip probe/disassembly/isolation evidence.
+    backend_text = " ".join(
+        str(execution.get(key, "")).lower()
+        for key in ("requested_backend", "executed_backend")
+    )
+    if (any(hint in backend_text for hint in HARDWARE_ISA_HINTS)
+            and receipt.get("receipt_class") != "HARDWARE_SPECIFIC_EXECUTION"):
+        result.add("E_RECEIPT_CLASS_MISMATCH",
+                   "Hardware ISA backend requires receipt_class HARDWARE_SPECIFIC_EXECUTION", "HOLD")
+
+    refs = receipt.get("evidence_refs")
+    if not isinstance(refs, list) or not refs:
+        result.add("E_EVIDENCE_NOT_FOUND", "evidence_refs must be a non-empty array", "HOLD")
+        refs = []
+    resolved: dict[str, dict[str, Any]] = {}
+    resolved_paths: set[Path] = set()
+    for ref in refs:
+        if not _obj(ref) or not _nonempty(ref.get("evidence_id")):
+            result.add("E_SCHEMA_INVALID_TYPE", "Each evidence ref needs evidence_id")
+            continue
+        evidence_id = ref["evidence_id"]
+        if evidence_id in resolved:
+            result.add("E_SCHEMA_INVALID_TYPE", f"Duplicate evidence_id: {evidence_id}")
+            continue
+        try:
+            evidence_path = _safe_evidence_path(fixture_root, ref.get("path"))
+        except FileNotFoundError:
+            result.add("E_EVIDENCE_NOT_FOUND", f"Evidence file not found: {ref.get('path')}", "HOLD")
+            continue
+        except ValueError as exc:
+            result.add(str(exc), f"Evidence path rejected: {ref.get('path')}")
+            continue
+        if evidence_path in resolved_paths:
+            result.add("E_IDENTITY_MISMATCH", f"Evidence path is reused by multiple references: {evidence_id}")
+            continue
+        resolved_paths.add(evidence_path)
+        raw = evidence_path.read_bytes()
+        actual_digest = hashlib.sha256(raw).hexdigest()
+        if not _valid_sha(ref.get("sha256")):
+            result.add("E_SCHEMA_INVALID_TYPE", f"Evidence ref {evidence_id} has invalid SHA-256")
+            continue
+        if actual_digest != ref["sha256"]:
+            result.add("E_EVIDENCE_DIGEST_MISMATCH", f"Evidence digest mismatch: {evidence_id}")
+            continue
+        try:
+            evidence = json.loads(
+                raw,
+                object_pairs_hook=_reject_duplicate_json_keys,
+                parse_constant=_reject_nonfinite_json_constant,
+            )
+        except (ValueError, RecursionError):
+            result.add("E_EVIDENCE_INVALID_JSON", f"Evidence is not valid UTF-8 JSON: {evidence_id}")
+            continue
+        if not _obj(evidence):
+            result.add("E_SCHEMA_INVALID_TYPE", f"Evidence root must be an object: {evidence_id}")
+            continue
+        header = {"evidence_schema_version", "evidence_id", "evidence_type", "origin",
+                  "subject_id", "commit_sha", "execution_id", "producer", "observed_at", "payload"}
+        if not _required(evidence, header, f"evidence {evidence_id}", result):
+            continue
+        if evidence.get("evidence_schema_version") != "1.0":
+            result.add("E_SCHEMA_UNSUPPORTED_VERSION", f"Unsupported evidence schema version: {evidence_id}")
+        if not _nonempty(evidence.get("observed_at")):
+            result.add("E_SCHEMA_MISSING_FIELD", f"Evidence observed_at is missing: {evidence_id}", "HOLD")
         else:
-            print()
-        print(f"  Actual:   {actual}")
-        
-        if violations:
-            for inv_num, inv_name, reason in violations:
-                print(f"  {RED}→ Invariant {inv_num} ({inv_name}): {reason}{NC}")
-        elif accepted:
-            print(f"  {GREEN}→ All nine invariants passed{NC}")
-        
-        print()
-    
-    # Summary
-    print(f"{'='*72}")
-    total = len(results)
-    passed = sum(1 for r in results if r["match"])
-    failed = total - passed
-    
-    print(f"{BOLD}Summary:{NC} {passed}/{total} fixtures produced expected results")
-    
-    if failed > 0:
-        print(f"{RED}FAILED: {failed} fixture(s) produced unexpected results{NC}")
-        for r in results:
-            if not r["match"]:
-                print(f"  {RED}→ {r['fixture']}: expected {r['expected']}, got {r['actual']}{NC}")
+            try:
+                observed = evidence["observed_at"]
+                if observed.endswith("Z"):
+                    observed = observed[:-1] + "+00:00"
+                observed_time = datetime.fromisoformat(observed)
+                if observed_time.tzinfo is None:
+                    raise ValueError("timezone required")
+            except ValueError:
+                result.add("E_SCHEMA_INVALID_TYPE", f"Evidence observed_at must be timezone-aware ISO-8601: {evidence_id}")
+        if evidence.get("evidence_id") != evidence_id:
+            result.add("E_IDENTITY_MISMATCH", f"Evidence ID mismatch: {evidence_id}")
+        if evidence.get("evidence_type") not in EVIDENCE_TYPES:
+            result.add("E_EVIDENCE_TYPE_MISMATCH", f"Unsupported evidence type: {evidence_id}")
+        if evidence.get("origin") not in ORIGINS:
+            result.add("E_SCHEMA_INVALID_TYPE", f"Invalid evidence origin: {evidence_id}")
+        if evidence.get("subject_id") != subject.get("subject_id") or evidence.get("commit_sha") != subject.get("commit_sha") or evidence.get("execution_id") != execution.get("execution_id"):
+            result.add("E_IDENTITY_MISMATCH", f"Evidence identity is not bound to this receipt: {evidence_id}")
+        if not _obj(evidence.get("producer")) or not _nonempty(evidence["producer"].get("identity")) or not _nonempty(evidence["producer"].get("method")):
+            result.add("E_SCHEMA_INVALID_TYPE", f"Evidence producer identity/method missing: {evidence_id}")
+        if not _obj(evidence.get("payload")):
+            result.add("E_SCHEMA_INVALID_TYPE", f"Evidence payload must be an object: {evidence_id}")
+        resolved[evidence_id] = evidence
+
+    by_type: dict[str, list[dict[str, Any]]] = {}
+    for evidence in resolved.values():
+        by_type.setdefault(evidence.get("evidence_type", ""), []).append(evidence)
+
+    def one(kind: str) -> dict[str, Any] | None:
+        found = by_type.get(kind, [])
+        if not found:
+            result.add("E_EVIDENCE_NOT_FOUND", f"Required evidence type missing: {kind}", "HOLD")
+            return None
+        if len(found) != 1:
+            result.add("E_SCHEMA_INVALID_TYPE", f"Expected exactly one {kind} evidence record")
+            return None
+        return found[0]
+
+    # I1: evidence records cannot grant authority.
+    result.invariant_results["I1"] = "FAIL" if "E_AUTHORITY_CLAIMED" in result.reason_codes else "PASS"
+    # I2: exact subject and backend binding.
+    execution_ev = one("EXECUTION_RECORD")
+    if execution_ev:
+        ep = execution_ev["payload"]
+        for key in ("execution_id", "run_id", "run_attempt", "invoked", "executed_backend"):
+            expected_value = execution.get(key)
+            actual_value = ep.get(key)
+            if key == "run_attempt" and (isinstance(actual_value, bool) or not isinstance(actual_value, int)):
+                result.add("E_EXECUTION_MISMATCH", "Execution evidence run_attempt must be an integer, not Boolean")
+            elif key == "invoked" and not isinstance(actual_value, bool):
+                result.add("E_EXECUTION_MISMATCH", "Execution evidence invoked must be Boolean")
+            elif actual_value != expected_value:
+                result.add("E_EXECUTION_MISMATCH", f"Execution evidence does not match execution.{key}")
+    target = one("TARGET_BINDING")
+    if target:
+        p = target["payload"]
+        if (not _nonempty(p.get("claimed_symbol")) or not _nonempty(p.get("executed_symbol"))
+                or p.get("claimed_symbol") != p.get("executed_symbol")
+                or p.get("requested_backend") != execution.get("requested_backend")
+                or p.get("executed_backend") != execution.get("executed_backend")):
+            result.add("E_TARGET_MISMATCH", "Target binding symbol/backend mismatch")
+    result.invariant_results["I2"] = "FAIL" if any(code in result.reason_codes for code in ("E_TARGET_MISMATCH", "E_EXECUTION_MISMATCH")) else ("HOLD" if target is None or execution_ev is None else "PASS")
+    # I3: build identity evidence must bind exact digest and build inputs.
+    build_ev = one("BUILD_IDENTITY")
+    if build_ev:
+        p = build_ev["payload"]
+        if (p.get("artifact_sha256") != build.get("artifact_sha256")
+                or p.get("dependency_lock_sha256") != build.get("dependency_lock_sha256")
+                or p.get("compiler") != build.get("compiler")
+                or p.get("cargo_features") != build.get("cargo_features")
+                or p.get("build_flags") != build.get("build_flags")):
+            result.add("E_BUILD_IDENTITY_MISMATCH", "Build evidence does not match receipt build identity")
+    result.invariant_results["I3"] = "FAIL" if "E_BUILD_IDENTITY_MISMATCH" in result.reason_codes else ("HOLD" if build_ev is None else "PASS")
+    # I4: hardware feature probe must be explicit and successful.
+    hw = one("HARDWARE_PROBE") if receipt.get("receipt_class") == "HARDWARE_SPECIFIC_EXECUTION" else None
+    if hw:
+        p = hw["payload"]
+        required = p.get("required_features")
+        present = p.get("present_features")
+        if (not isinstance(required, list) or not required or any(not _nonempty(x) for x in required)
+                or not isinstance(present, list) or any(not _nonempty(x) for x in present)):
+            result.add("E_HARDWARE_UNPROVEN", "Required hardware feature evidence is incomplete", "HOLD")
+        elif p.get("probe_passed") is False or not set(required).issubset(set(present)):
+            result.add("E_HARDWARE_CONTRADICTION", "Hardware probe contradicts the required feature claim")
+        elif p.get("probe_passed") is not True:
+            result.add("E_HARDWARE_UNPROVEN", "Hardware probe result is not an explicit Boolean true", "HOLD")
+        elif "avx512" in str(execution.get("requested_backend", "")).lower() and "avx512f" not in set(required):
+            result.add("E_HARDWARE_UNPROVEN", "AVX-512 execution does not declare the AVX512F feature requirement", "HOLD")
+    result.invariant_results["I4"] = ("FAIL" if "E_HARDWARE_CONTRADICTION" in result.reason_codes else "HOLD" if ("E_RECEIPT_CLASS_MISMATCH" in result.reason_codes or (receipt.get("receipt_class") == "HARDWARE_SPECIFIC_EXECUTION" and (hw is None or "E_HARDWARE_UNPROVEN" in result.reason_codes))) else "PASS")
+    # I5: explicit fallback prohibition.
+    result.invariant_results["I5"] = "FAIL" if execution.get("fallback_used") is not False or execution.get("requested_backend") != execution.get("executed_backend") else "PASS"
+    # I6: scope evidence must bind the claim and scope identifiers.
+    scope_ev = one("SCOPE_RESULT")
+    if scope_ev:
+        p = scope_ev["payload"]
+        cases = p.get("cases_run")
+        if (p.get("claim_id") != claim.get("claim_id") or p.get("scope_id") != claim.get("scope_id")
+                or isinstance(cases, bool) or not isinstance(cases, int) or cases <= 0
+                or isinstance(p.get("cases_passed"), bool) or not isinstance(p.get("cases_passed"), int)
+                or p.get("cases_passed") != cases or p.get("result") != "PASS"):
+            result.add("E_SCOPE_CONTRADICTION", "Scope result does not establish the declared non-empty claim")
+    result.invariant_results["I6"] = "FAIL" if "E_SCOPE_CONTRADICTION" in result.reason_codes else ("HOLD" if scope_ev is None else "PASS")
+    # I7: all three independent observations are mandatory for hardware-specific claims.
+    if receipt.get("receipt_class") == "HARDWARE_SPECIFIC_EXECUTION":
+        for kind in sorted(HARDWARE_TYPES):
+            ev = one(kind)
+            if ev and ev.get("origin") != "INDEPENDENTLY_OBSERVED":
+                result.add("E_OBSERVATION_INCOMPLETE", f"{kind} is not independently observed", "HOLD")
+            if ev and kind == "DISASSEMBLY":
+                target_payload = target["payload"] if target else {}
+                if (ev["payload"].get("symbol") != target_payload.get("executed_symbol")
+                        or not _nonempty(ev["payload"].get("instruction_evidence"))):
+                    result.add("E_TARGET_MISMATCH", "Disassembly does not identify the bound executed symbol and instruction evidence")
+            if ev and kind == "HARNESS_ISOLATION" and (ev["payload"].get("isolated") is not True or not _nonempty(ev["payload"].get("harness_id"))):
+                result.add("E_OBSERVATION_INCOMPLETE", "Harness isolation is not established", "HOLD")
+    result.invariant_results["I7"] = "HOLD" if ("E_RECEIPT_CLASS_MISMATCH" in result.reason_codes or (receipt.get("receipt_class") == "HARDWARE_SPECIFIC_EXECUTION" and (any(not by_type.get(k) for k in HARDWARE_TYPES) or "E_OBSERVATION_INCOMPLETE" in result.reason_codes))) else "PASS"
+    # I8: gate chain must be complete and strictly ordered.
+    gates = receipt.get("gate_refs")
+    if not isinstance(gates, list) or not gates:
+        result.add("E_GATE_PREDECESSOR_MISSING", "gate_refs must provide an ordered gate chain", "HOLD")
     else:
-        print(f"{GREEN}ALL TESTS PASSED{NC}")
-        print()
-        print(f"{BOLD}Issue #27 closure condition verified:{NC}")
-        print(f"  A receipt about the wrong implementation path is now impossible to certify.")
-    
-    print(f"{'='*72}{NC}")
-    
-    return 0 if all_passed else 1
+        records = []
+        for gate_id in gates:
+            matches = [e for e in by_type.get("GATE_RECORD", []) if e.get("evidence_id") == gate_id]
+            if len(matches) != 1:
+                result.add("E_GATE_PREDECESSOR_MISSING", f"Gate record unresolved: {gate_id}", "HOLD")
+                continue
+            records.append(matches[0]["payload"])
+        for index, record in enumerate(records):
+            if (isinstance(record.get("sequence"), bool) or record.get("sequence") != index + 1
+                    or (index == 0 and record.get("predecessor_id") is not None)
+                    or (index and record.get("predecessor_id") != records[index - 1].get("gate_id"))):
+                result.add("E_GATE_ORDER_INVALID", "Gate predecessor chain is not contiguous")
+    result.invariant_results["I8"] = "FAIL" if "E_GATE_ORDER_INVALID" in result.reason_codes else ("HOLD" if "E_GATE_PREDECESSOR_MISSING" in result.reason_codes else "PASS")
+    # I9: lifecycle must contain attributable, append-only transitions.
+    lifecycle = one("LIFECYCLE_HISTORY")
+    if lifecycle and receipt.get("lifecycle_ref") != lifecycle.get("evidence_id"):
+        result.add("E_LIFECYCLE_INVALID", "lifecycle_ref does not identify the supplied lifecycle history")
+    if lifecycle:
+        events = lifecycle["payload"].get("events")
+        if not isinstance(events, list) or not events:
+            result.add("E_LIFECYCLE_INVALID", "Lifecycle history has no events")
+        else:
+            previous = None
+            previous_event_id = None
+            previous_time = None
+            seen_event_ids = set()
+            for index, event in enumerate(events):
+                required_event = ("from", "to", "actor", "timestamp", "event_id")
+                if not _obj(event) or not all(_nonempty(event.get(k)) for k in required_event):
+                    result.add("E_LIFECYCLE_INVALID", "Lifecycle event missing attributable transition fields")
+                    break
+                sequence = event.get("sequence")
+                if isinstance(sequence, bool) or sequence != index + 1 or event.get("previous_event_id") != previous_event_id:
+                    result.add("E_LIFECYCLE_INVALID", "Lifecycle sequence or predecessor chain is invalid")
+                    break
+                try:
+                    stamp = event["timestamp"]
+                    if stamp.endswith("Z"):
+                        stamp = stamp[:-1] + "+00:00"
+                    event_time = datetime.fromisoformat(stamp)
+                    if event_time.tzinfo is None or (previous_time is not None and event_time < previous_time):
+                        raise ValueError("invalid lifecycle timestamp ordering")
+                except ValueError:
+                    result.add("E_LIFECYCLE_INVALID", "Lifecycle timestamps must be timezone-aware and nondecreasing")
+                    break
+                if previous is not None and event.get("from") != previous:
+                    result.add("E_LIFECYCLE_INVALID", "Lifecycle transition chain is discontinuous")
+                    break
+                if event["event_id"] in seen_event_ids:
+                    result.add("E_LIFECYCLE_INVALID", "Lifecycle event IDs are not unique")
+                    break
+                seen_event_ids.add(event["event_id"])
+                previous = event["to"]
+                previous_event_id = event["event_id"]
+                previous_time = event_time
+    result.invariant_results["I9"] = "FAIL" if "E_LIFECYCLE_INVALID" in result.reason_codes else ("HOLD" if lifecycle is None else "PASS")
+
+    # A digest is not authenticity. The present schema has no verifiable
+    # signature/trust-root contract, so complete records remain LIMITED.
+    if result.disposition not in {"FAILED", "HOLD"}:
+        result.disposition = "LIMITED"
+        result.add("W_AUTHENTICITY_UNVERIFIED",
+                   "Byte integrity and internal consistency do not authenticate evidence origin",
+                   "LIMITED")
+    return result
+
+
+def load_manifest(path: Path) -> dict[str, Any]:
+    with path.open("rb") as stream:
+        return tomllib.load(stream)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--manifest", type=Path, default=Path(__file__).with_name("receipt-fixtures.toml"))
+    parser.add_argument("--fixture-root", type=Path, default=Path(__file__).parent)
+    args = parser.parse_args()
+    try:
+        manifest = load_manifest(args.manifest)
+        entries = _manifest_entries(manifest)
+    except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+        print(f"MANIFEST ERROR: {exc}")
+        return 2
+    failed = 0
+    print("Custody receipt verification (manifest-driven)")
+    for rel, entry in sorted(entries.items()):
+        path = args.fixture_root / rel
+        if not path.is_file():
+            print(f"[ERROR] {rel}: manifest file missing")
+            failed += 1
+            continue
+        actual_file_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual_file_sha != entry.get("sha256"):
+            print(f"[ERR] {rel}: manifest SHA-256 mismatch")
+            failed += 1
+            continue
+        result = verify_receipt(path, args.fixture_root, manifest)
+        expected = entry.get("expected_disposition")
+        expected_codes = set(entry.get("expected_reason_codes", []))
+        actual_codes = set(result.reason_codes)
+        ok = result.disposition == expected and expected_codes == actual_codes
+        print(f"[{'OK' if ok else 'ERR'}] {rel}: {result.disposition}; reasons={','.join(result.reason_codes) or 'none'}")
+        if not ok:
+            failed += 1
+            print(f"       expected {expected} with {sorted(expected_codes)}")
+    print(f"Summary: {len(entries)-failed}/{len(entries)} manifest entries matched; {failed} failed")
+    return 0 if failed == 0 else 1
 
 
 if __name__ == "__main__":
-    sys.exit(run_test_suite())
+    raise SystemExit(main())
