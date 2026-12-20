@@ -58,6 +58,13 @@ fn canonical(value: BabyBear, field: &'static str, index: usize) -> Result<u32, 
 
 impl WireIdentityProof {
     pub fn encode(out: &IdentityBoundOutput) -> Result<Self, WireError> {
+        if out.queries.len() != out.deep_evals.len() {
+            return Err(WireError::DeepQueryArrayMismatch {
+                points: out.queries.len(),
+                columns: out.queries.len(),
+                evaluations: out.deep_evals.len(),
+            });
+        }
         let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
         let base = WireBoundProof::encode_parts(
             &out.proof,
@@ -142,6 +149,33 @@ impl WireIdentityProof {
             usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
                 field: "trace width",
             })?;
+        if trace_width == 0 {
+            return Err(WireError::TraceWidthZero);
+        }
+        if self.trace_commitment.len() != 1 {
+            return Err(WireError::TraceCommitmentCapShape {
+                digests: self.trace_commitment.len(),
+            });
+        }
+        let expected_path_len = base.domain_size.trailing_zeros() as usize;
+        for (position, opening) in self.openings.iter().enumerate() {
+            if opening.row.len() != trace_width {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "row elements",
+                    expected: trace_width,
+                    got: opening.row.len(),
+                });
+            }
+            if opening.proof_digests.len() != expected_path_len {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "Merkle path digests",
+                    expected: expected_path_len,
+                    got: opening.proof_digests.len(),
+                });
+            }
+        }
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
         for digest in &self.trace_commitment {
             let mut cells = [BabyBear::ZERO; 8];
@@ -713,7 +747,41 @@ mod bounded_identity_wire_tests {
             WireIdentityDegreeBound::encode(&out),
             Err(WireError::DeepQueryArrayMismatch { .. })
         ));
+    }
 
+    #[test]
+    fn bounded_decoder_rejects_wrong_trace_commitment_cap_shape() {
+        let out = honest_bounded_identity();
+        let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        wire.trace_commitment.push(wire.trace_commitment[0]);
+        assert!(matches!(
+            wire.decode(queries(), 3, limits()),
+            Err(WireError::TraceCommitmentCapShape { digests: 2 })
+        ));
+    }
+
+    #[test]
+    fn bounded_decoder_rejects_wrong_trace_opening_shapes_before_conversion() {
+        let out = honest_bounded_identity();
+        let mut row_wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        row_wire.openings[0].row.pop();
+        assert!(matches!(
+            row_wire.decode(queries(), 3, limits()),
+            Err(WireError::TraceOpeningShape {
+                field: "row elements",
+                ..
+            })
+        ));
+
+        let mut path_wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        path_wire.openings[0].proof_digests.pop();
+        assert!(matches!(
+            path_wire.decode(queries(), 3, limits()),
+            Err(WireError::TraceOpeningShape {
+                field: "Merkle path digests",
+                ..
+            })
+        ));
     }
 
     #[test]
