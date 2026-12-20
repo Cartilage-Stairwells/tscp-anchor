@@ -190,6 +190,12 @@ async fn main() {
     let deep_ali_fri_queries = NonZeroUsize::new(deep_ali_fri_queries)
         .expect("TSCP_DEEP_ALI_FRI_QUERIES must be greater than zero");
 
+    // Ceiling admission: positivity is not enough. A count at or above the
+    // field order cannot describe that many independent transcript-sampled
+    // challenges, so it is inadmissible rather than merely expensive.
+    deep_ali_fri::admit_fri_query_count(deep_ali_fri_queries)
+        .unwrap_or_else(|e| panic!("TSCP_DEEP_ALI_FRI_QUERIES is inadmissible: {e}"));
+
     // Resource admission policy. Same discipline as the query count: the
     // mechanism is implemented, the values are the operator's, and startup
     // fails closed rather than inventing a default. These gate allocation, so a

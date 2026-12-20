@@ -47,6 +47,7 @@
 //! unification. The historical two-stream design described above is therefore
 //! not attributed to Issue #39.
 
+use core::num::NonZeroUsize;
 use oracle_layer::fft::Radix2Interpolator;
 use oracle_layer::fri_protocol::Challenger;
 use oracle_layer::fri_query::{fri_prove, fri_verify, FriProof};
@@ -858,6 +859,27 @@ pub fn admit_domain_size(n: usize, limits: VerifierLimits) -> Option<usize> {
         return None;
     }
     Some(n)
+}
+
+/// The order of the BabyBear scalar field, `2^31 - 2^27 + 1`.
+///
+/// FRI query indices are derived from transcript-sampled field challenges,
+/// so a query count at or above the field order cannot describe that many
+/// independent challenges. Such a configuration is inadmissible rather than
+/// merely expensive.
+pub const BABYBEAR_ORDER: u64 = 2_013_265_921;
+
+/// Admit a verifier-owned FRI query count before startup admission.
+///
+/// Positivity is enforced by the caller (`NonZeroUsize`). This adds the
+/// missing ceiling: the count must be strictly below the field order. The
+/// mechanism follows the `TSCP_DEEP_ALI_FRI_QUERIES` precedent — no implicit
+/// default, the value is the operator's, and admission fails closed.
+pub fn admit_fri_query_count(queries: NonZeroUsize) -> Result<(), &'static str> {
+    if (queries.get() as u64) >= BABYBEAR_ORDER {
+        return Err("FRI query count must be strictly less than the field order");
+    }
+    Ok(())
 }
 
 pub fn canonical_two_adic_domain(n: usize) -> Option<Vec<BabyBear>> {
@@ -2369,5 +2391,34 @@ mod codeword_domain_boundary_tests {
             log_degree_bound: MAX_TWO_ADICITY,
         };
         assert!(context.admit().is_err());
+    }
+}
+
+#[cfg(test)]
+mod fri_query_count_admission_tests {
+    use super::*;
+
+    #[test]
+    fn query_count_below_field_order_admits() {
+        for n in [1usize, 32, 1000, BABYBEAR_ORDER as usize - 1] {
+            assert!(
+                admit_fri_query_count(NonZeroUsize::new(n).expect("nonzero")).is_ok(),
+                "query count {n} is below the field order and must admit"
+            );
+        }
+    }
+
+    #[test]
+    fn query_count_at_or_above_field_order_rejects() {
+        for n in [
+            BABYBEAR_ORDER as usize,
+            BABYBEAR_ORDER as usize + 1,
+            usize::MAX,
+        ] {
+            assert!(
+                admit_fri_query_count(NonZeroUsize::new(n).expect("nonzero")).is_err(),
+                "query count {n} is at or above the field order and must reject"
+            );
+        }
     }
 }
