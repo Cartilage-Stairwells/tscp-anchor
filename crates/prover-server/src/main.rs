@@ -389,6 +389,21 @@ async fn verify_deep_ali_full_handler(
             .into_response();
     }
     let log_degree_bound = state.verification_context.log_degree_bound;
+    // Admit the trusted identity shape before the decoder allocates its
+    // canonical codeword domain or proof-side evaluation vectors.
+    if let Err(e) = state.verification_context.bind_identity_codeword(
+        req.trace_height,
+        req.quotient_len,
+        req.domain_size,
+    ) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: e.to_string(),
+            }),
+        )
+            .into_response();
+    }
     let (out, num_queries) = match req.decode(
         state.deep_ali_fri_queries,
         log_degree_bound,
@@ -399,19 +414,6 @@ async fn verify_deep_ali_full_handler(
             return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response()
         }
     };
-    if let Err(e) = state.verification_context.bind_codeword(
-        out.trace_height,
-        out.quotient_len,
-        out.domain_size,
-    ) {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(VerifyVerdict::Wire {
-                error: e.to_string(),
-            }),
-        )
-            .into_response();
-    }
     let mut challenger =
         oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
     match deep_ali_identity::verify_identity_degree_bounded(
