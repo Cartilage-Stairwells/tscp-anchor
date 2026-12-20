@@ -374,6 +374,20 @@ async fn verify_deep_ali_full_handler(
         )
             .into_response();
     }
+    let required_deep_queries = state.required_identity_columns.len();
+    if req.base.deep_points.len() != required_deep_queries
+        || req.deep_evals.len() != required_deep_queries
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: format!(
+                    "identity query arrays must each contain {required_deep_queries} entries"
+                ),
+            }),
+        )
+            .into_response();
+    }
     let log_degree_bound = state.verification_context.log_degree_bound;
     let (out, num_queries) = match req.decode(
         state.deep_ali_fri_queries,
@@ -1035,6 +1049,20 @@ mod tests {
         too_narrow_width.trace_width = 1;
         assert_eq!(
             post_full_identity(state.clone(), &too_narrow_width).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut too_many_deep_points = valid_wire.clone();
+        too_many_deep_points.base.deep_points.push(0);
+        assert_eq!(
+            post_full_identity(state.clone(), &too_many_deep_points).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut too_many_deep_evals = valid_wire.clone();
+        too_many_deep_evals.deep_evals.push(0);
+        assert_eq!(
+            post_full_identity(state.clone(), &too_many_deep_evals).await,
             StatusCode::BAD_REQUEST
         );
 
