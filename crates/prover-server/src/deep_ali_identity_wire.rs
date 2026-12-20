@@ -594,11 +594,10 @@ impl WireIdentityDegreeBound {
         // The exponent fixes the codeword envelope. The identity quotient
         // has the stricter algebraic coefficient ceiling H-1, so derive the
         // terminal degree cap from both trusted values before any allocation.
-        let trace_height = usize::try_from(self.base.trace_height).map_err(|_| {
-            WireError::LengthOverflow {
+        let trace_height =
+            usize::try_from(self.base.trace_height).map_err(|_| WireError::LengthOverflow {
                 field: "trace_height",
-            }
-        })?;
+            })?;
         let degree_bound = 1usize
             .checked_shl(required_log_degree_bound)
             .ok_or(WireError::DegreeBoundShape(required_log_degree_bound))?;
