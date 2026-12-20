@@ -80,9 +80,11 @@ impl WireIdentityProof {
         let mut columns = Vec::with_capacity(out.queries.len());
         let mut deep_evals = Vec::with_capacity(out.deep_evals.len());
         for (i, q) in out.queries.iter().enumerate() {
-            columns.push(u32::try_from(q.column).map_err(|_| WireError::LengthOverflow {
-                field: "identity column",
-            })?);
+            columns.push(
+                u32::try_from(q.column).map_err(|_| WireError::LengthOverflow {
+                    field: "identity column",
+                })?,
+            );
             deep_evals.push(canonical(out.deep_evals[i], "deep_evals", i)?);
         }
 
@@ -136,9 +138,10 @@ impl WireIdentityProof {
         }
 
         let order = BabyBear::ORDER_U64 as u32;
-        let trace_width = usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
-            field: "trace width",
-        })?;
+        let trace_width =
+            usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace width",
+            })?;
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
         for digest in &self.trace_commitment {
             let mut cells = [BabyBear::ZERO; 8];
