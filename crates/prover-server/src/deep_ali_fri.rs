@@ -953,9 +953,16 @@ impl VerificationContext {
 
     /// Bind proof-declared metadata to this trusted context.
     ///
-    /// This is the check that stops a proof from selecting its own job
-    /// parameters. Agreement among the proof's own fields is not binding;
-    /// agreement with an independently supplied context is.
+    /// This stops a proof from selecting its own *shape* parameters. Agreement
+    /// among the proof's own fields is not binding; agreement with an
+    /// independently supplied context is.
+    ///
+    /// Scope limit, stated plainly: this is **metadata/profile binding, not
+    /// unique job binding.** The wire carries no job identifier, and the
+    /// context is one process-wide configuration. Two distinct jobs that share
+    /// a trace height, quotient length and domain size are not distinguished
+    /// here. Calling this "job binding" would overstate it until an
+    /// independently trusted job identity, or an equivalent binding, exists.
     pub fn bind(
         &self,
         trace_height: usize,
@@ -1498,7 +1505,6 @@ mod degree_bound_audit {
     }
 
     #[test]
-    #[test]
     fn verification_context_refuses_an_inadmissible_profile() {
         // Bound tighter than the quotient: 7 coefficients cannot be covered
         // by "degree < 2^2".
@@ -1583,6 +1589,7 @@ mod degree_bound_audit {
         );
     }
 
+    #[test]
     fn degree_bounded_round_trip_accepts_at_the_stated_bound() {
         let quotient = high_degree_poly(9);
         let points = vec![BabyBear::from_u64(31)];

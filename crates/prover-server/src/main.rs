@@ -20,6 +20,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
+use axum::extract::DefaultBodyLimit;
 use deep_ali_wire::{VerifyVerdict, WireBoundProof};
 use oracle_layer::folded::FoldedOracleBuilder;
 use oracle_layer::oracle::MleOracle;
@@ -34,6 +35,22 @@ type F = BabyBear;
 
 type Perm = Poseidon2BabyBear<16>;
 type Challenger = DuplexChallenger<F, Perm, 16, 8>;
+
+/// Build the HTTP surface.
+///
+/// `max_request_bytes` is a verifier-owned resource policy applied at the
+/// router layer. It has to be here rather than inside `decode`: axum's `Json`
+/// extractor deserializes the body before any handler runs, so by the time
+/// `decode` is called the request vectors are already allocated. Decoder
+/// ordering cannot protect an allocation that happened earlier.
+fn build_router(state: AppState, max_request_bytes: usize) -> Router {
+    Router::new()
+        .route("/prove/sumcheck", post(prove_handler))
+        .route("/verify/deep-ali", post(verify_deep_ali_handler))
+        .route("/verify/deep-ali/full", post(verify_deep_ali_full_handler))
+        .layer(DefaultBodyLimit::max(max_request_bytes))
+        .with_state(state)
+}
 
 #[derive(Clone)]
 struct AppState {
@@ -159,11 +176,11 @@ async fn main() {
         verifier_limits,
         verification_context,
     };
-    let app = Router::new()
-        .route("/prove/sumcheck", post(prove_handler))
-        .route("/verify/deep-ali", post(verify_deep_ali_handler))
-        .route("/verify/deep-ali/full", post(verify_deep_ali_full_handler))
-        .with_state(state);
+    let max_request_bytes = std::env::var("TSCP_MAX_REQUEST_BYTES")
+        .expect("TSCP_MAX_REQUEST_BYTES must be set by the verifier operator")
+        .parse::<usize>()
+        .expect("TSCP_MAX_REQUEST_BYTES must be a positive usize");
+    let app = build_router(state, max_request_bytes);
     let addr = SocketAddr::from(([127, 0, 0, 1], 3030));
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -919,5 +936,33 @@ mod golden_check {
             .await
             .into_response();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn request_body_limit_is_enforced_before_deserialization() {
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let state = AppState {
+            proving_permits: Arc::new(Semaphore::new(1)),
+            edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
+            owsl_status_path: None,
+            deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+            verifier_limits: deep_ali_fri::TEST_LIMITS,
+            verification_context: deep_ali_fri::test_context(),
+        };
+        let app = build_router(state, 1024);
+        // Deliberately larger than the configured limit. The content is
+        // irrelevant: the point is that the limit applies at the router layer,
+        // before the `Json` extractor allocates the request vectors.
+        let body = format!("{{\"filler\":\"{}\"}}", "x".repeat(8192));
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/verify/deep-ali")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("request");
+        let response = app.oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 }
