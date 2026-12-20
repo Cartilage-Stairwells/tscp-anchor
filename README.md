@@ -278,7 +278,7 @@ This repository is suitable for research evaluation, technical due diligence, an
 
 - [TSCP Specification](tscp-docs/) — protocol governance documents
 - [Lean 4 scaffold](TraceCoreProver.lean) — formal semantics, outside the 11 audited build roots (4 theorems, 1 `axiom`, 12 `sorry` across `Kernel.lean`, `Element.lean` and `Verifier.lean`)
-- [Triune-Oracle](https://github.com/Triune-Oracle) — legacy organization (billing-locked, CI non-functional); the canonical repository is [`Cartilage-Stairwells/tscp-anchor`](https://github.com/Cartilage-Stairwells/tscp-anchor)
+- [Triune-Oracle](https://github.com/Triune-Oracle) — legacy organization; the canonical repository is [`Cartilage-Stairwells/tscp-anchor`](https://github.com/Cartilage-Stairwells/tscp-anchor)
 - `tscp-pl-phase1` — frozen Phase 1 AVX-512 research artifact ([access restricted](#reviewer-access))
 - `avx512-butterfly` — AVX-512 BabyBear NTT kernel benchmark artifact (access restricted; contact for access)
 - [PROJECT_FACTS.md](PROJECT_FACTS.md) — verified project facts, evidence boundaries, and reviewer reference
