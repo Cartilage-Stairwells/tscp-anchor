@@ -46,8 +46,8 @@ use p3_matrix::{Dimensions, Matrix};
 
 use crate::deep_ali::interpolate_subgroup;
 use crate::deep_ali_fri::{
-    check_points_out_of_domain, check_points_outside_codeword_domain, check_trace_height,
-    codeword_domain_contains, two_adic_domain, BoundError,
+    check_points_outside_codeword_domain, check_trace_height, codeword_domain_contains,
+    two_adic_domain, BoundError,
 };
 
 pub type TraceCommitment = <BatchMerkle as Mmcs<BabyBear>>::Commitment;
@@ -1474,7 +1474,7 @@ mod binding_repair_tests {
     fn derived_points_are_out_of_domain_and_distinct() {
         let mut ch = challenger();
         let out = prove_identity_bound(&trace(), &distinct(), &mut ch, 4).expect("prove");
-        assert!(check_points_out_of_domain(
+        assert!(crate::deep_ali_fri::check_points_out_of_domain(
             &out.queries.iter().map(|q| q.point).collect::<Vec<_>>(),
             out.trace_height
         )
