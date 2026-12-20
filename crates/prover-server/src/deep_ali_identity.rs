@@ -627,6 +627,10 @@ pub fn prove_identity_degree_bounded(
             trace_height: height,
         });
     }
+    // The power-of-two exponent fixes the codeword geometry. The actual
+    // algebraic quotient has at most H-1 coefficients, so its exclusive degree
+    // bound is min(2^k, H-1), not merely 2^k.
+    let quotient_degree_bound = degree_bound.min(height - 1);
     let omega = crate::deep_ali_fri::primitive_root(n);
     let mut ext_cols: Vec<Vec<BabyBear>> = Vec::with_capacity(width);
     for c in 0..width {
@@ -722,7 +726,7 @@ pub fn prove_identity_degree_bounded(
 
     // Step 4: commit the quotient and run FRI on the same stream, over the same
     // codeword domain the trace was committed over.
-    if combined.len() > degree_bound {
+    if combined.len() > quotient_degree_bound {
         return Err(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
         )));
@@ -739,8 +743,11 @@ pub fn prove_identity_degree_bounded(
             log_degree_bound,
         )));
     }
-    let degree_bound = 1usize << log_degree_bound;
-    let terminal_len = exact_terminal_len(n, degree_bound);
+    // For the usual H-sized envelope, H-1 is odd. An exact binary-fold
+    // terminal bound cannot shrink that non-power-of-two degree claim without
+    // rounding slack, so exact_terminal_len deliberately keeps the full
+    // codeword layer. The terminal coefficients then bind deg(Q) < H-1 exactly.
+    let terminal_len = exact_terminal_len(n, quotient_degree_bound);
     if terminal_len > n {
         return Err(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
@@ -753,7 +760,7 @@ pub fn prove_identity_degree_bounded(
         challenger,
         num_queries,
         terminal_len,
-        degree_bound,
+        quotient_degree_bound,
     );
 
     let mut openings: Vec<TraceRowOpening> = Vec::with_capacity(proof.query_indices.len());
@@ -1126,13 +1133,14 @@ where
             max: limits.max_domain_size,
         }));
     }
+    check_trace_height(out.trace_height)?;
     let degree_bound = 1usize << log_degree_bound;
     if degree_bound > out.trace_height {
         return Err(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
         )));
     }
-    if out.quotient_len > out.trace_height.saturating_sub(1) {
+    if out.quotient_len > out.trace_height - 1 {
         return Err(IdentityError::QuotientLengthExceedsTraceBound {
             quotient_len: out.quotient_len,
             trace_height: out.trace_height,
@@ -1157,7 +1165,10 @@ where
         }));
     }
 
-    let terminal_len = exact_terminal_len(out.domain_size, degree_bound);
+    // The trusted exponent determines the codeword envelope, but the quotient
+    // degree cap is the tighter algebraic ceiling H-1 when 2^k == H.
+    let quotient_degree_bound = degree_bound.min(out.trace_height - 1);
+    let terminal_len = exact_terminal_len(out.domain_size, quotient_degree_bound);
     if terminal_len > limits.max_terminal_layer {
         return Err(IdentityError::Bound(
             BoundError::TerminalLayerExceedsLimit {
@@ -1187,7 +1198,7 @@ where
             ch,
             num_queries,
             terminal_len,
-            degree_bound,
+            quotient_degree_bound,
         ) {
             // At zero rounds the terminal layer is the whole codeword, already
             // authenticated against the initial root, so it supplies q(x).
@@ -1531,17 +1542,13 @@ mod identity_tests {
     }
 
     /// Direct evidence that the terminal reconstruction authenticates the
-    /// codeword, rather than that being inferred.
-    ///
-    /// Changing one terminal coefficient must be caught by the root comparison
-    /// inside `fri_verify_bounded`, which runs before the identity check. If the
-    /// reconstruction were not authenticating, the error would be
-    /// `IdentityMismatch`; instead it must be `FriRejected`. This held at rounds 0
-    /// before the split and still holds now that the codeword domain folds.
+    /// codeword, rather than that being inferred. The exact H-1 quotient cap
+    /// uses a zero-fold full-codeword terminal layer.
     #[test]
     fn tampering_the_terminal_polynomial_is_caught_by_the_fri_layer() {
         let mut out = honest_bounded_identity();
-        assert!(out.proof.roots.len() > 1, "the split geometry folds");
+        assert_eq!(out.proof.terminal_len, out.domain_size);
+        assert_eq!(out.proof.roots.len(), 1, "the exact non-power-of-two cap does not fold");
         out.proof.terminal_coeffs[0] += BabyBear::ONE;
         let mut vch = challenger();
         assert!(
@@ -1766,19 +1773,16 @@ mod binding_repair_tests {
         assert_eq!(challenger.samples, 3, "the repeated draw must be rejected");
     }
 
-    /// Audit pin, not a desired property: the current verifier accepts a
-    /// degree-H trace polynomial and a degree-(H-1) quotient while the wire
-    /// metadata claims only H-1 quotient coefficients. The FRI envelope is
-    /// degree < H, and quotient_len is transcript-bound but not tied to the
-    /// committed polynomial's actual degree.
+    /// Regression for the prior degree/length binding gap: a degree-H trace
+    /// polynomial and degree-(H-1) quotient must be rejected under the exact
+    /// H-1-coefficient quotient ceiling.
     ///
     /// The committed codeword is T(X)=X^H on the 2H domain. Its restriction
     /// to the H-point trace subgroup is constant, so this is not the LDE of
-    /// any trace whose interpolant has degree < H. Yet the current verifier
-    /// accepts it. Keep this pin until the exact quotient/trace bound is
-    /// enforced; then invert the assertion to require rejection.
+    /// any trace whose interpolant has degree < H. The old verifier accepted
+    /// it because the FRI envelope only enforced degree < H.
     #[test]
-    fn audit_pin_currently_accepts_degree_h_trace_under_h_minus_one_length_claim() {
+    fn degree_h_trace_under_h_minus_one_length_claim_is_rejected() {
         let height = 8usize;
         let width = 1usize;
         let n = 16usize;
@@ -1877,8 +1881,8 @@ mod binding_repair_tests {
                 num_queries,
                 crate::deep_ali_fri::TEST_LIMITS,
             )
-            .is_ok(),
-            "this is an audit pin for the current degree/length binding gap"
+            .is_err(),
+            "the exact quotient coefficient ceiling must reject degree H-1"
         );
     }
 
