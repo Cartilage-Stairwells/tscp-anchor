@@ -32,7 +32,10 @@
 use batch_merkle::{new_batch_merkle, BatchMerkle};
 use oracle_layer::fft::Radix2Interpolator;
 use oracle_layer::fri_protocol::Challenger;
-use oracle_layer::fri_query::{fri_prove, fri_verify, FriProof};
+use oracle_layer::fri_query::{
+    exact_terminal_len, fri_prove, fri_prove_bounded, fri_verify, fri_verify_bounded,
+    BoundedFriProof, FriProof, FriQueryRound,
+};
 use oracle_layer::merkle::Commitment;
 use p3_baby_bear::BabyBear;
 use p3_challenger::{CanObserve, CanSample, FieldChallenger};
@@ -93,6 +96,27 @@ pub struct IdentityBoundOutput {
     /// `t_i(z_i)`, one per query, in query order.
     pub deep_evals: Vec<BabyBear>,
     pub openings: Vec<TraceRowOpening>,
+}
+
+/// A degree-bounded identity-bound output.
+///
+/// Same DEEP membership data as [`IdentityBoundOutput`], with a bounded FRI proof
+/// that carries the terminal layer. `log_degree_bound` records the claim the
+/// prover built against; the verifier compares it to its own trusted value and
+/// refuses a disagreement rather than adopting the transported one.
+pub struct IdentityDegreeBoundOutput {
+    pub proof: BoundedFriProof,
+    pub domain: Vec<BabyBear>,
+    pub quotient_len: usize,
+    pub domain_size: usize,
+    pub trace_height: usize,
+    pub trace_width: usize,
+    pub trace_commitment: TraceCommitment,
+    pub queries: Vec<IdentityQuery>,
+    /// `t_i(z_i)`, one per query, in query order.
+    pub deep_evals: Vec<BabyBear>,
+    pub openings: Vec<TraceRowOpening>,
+    pub log_degree_bound: u32,
 }
 
 impl core::fmt::Debug for IdentityBoundOutput {
@@ -412,114 +436,71 @@ pub fn prove_identity_bound(
     })
 }
 
-/// Verify a fully bound output: replay the stream, verify FRI, authenticate
-/// every trace opening, and then check the DEEP-ALI identity at each sampled
-/// point. Nothing here trusts a transported `alpha_i`, and nothing trusts a
-/// transported quotient evaluation: `q(x)` is read from the FRI opening at an
-/// index the verifier derived itself.
-pub fn verify_identity_bound<C>(
-    out: &IdentityBoundOutput,
-    challenger: &mut C,
+pub fn prove_identity_degree_bounded(
+    trace: &RowMajorMatrix<BabyBear>,
+    columns: &[usize],
+    challenger: &mut Challenger,
     num_queries: usize,
-) -> Result<(), IdentityError>
-where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
-{
-    if num_queries == 0
-        || out.proof.query_indices.len() != num_queries
-        || out.proof.query_proofs.len() != num_queries
-        || out.openings.len() != num_queries
-    {
-        return Err(IdentityError::FriQueryCountMismatch {
-            required: num_queries,
-            indices: out.proof.query_indices.len(),
-            proofs: out.proof.query_proofs.len(),
-            openings: out.openings.len(),
-        });
+    log_degree_bound: u32,
+) -> Result<IdentityDegreeBoundOutput, IdentityError> {
+    let height = trace.height();
+    let width = trace.width();
+    check_trace_height(height)?;
+    if width == 0 {
+        return Err(IdentityError::TraceWidth(width));
     }
-    check_trace_height(out.trace_height)?;
-    if out.trace_width == 0 {
-        return Err(IdentityError::TraceWidth(0));
-    }
-    if out.queries.is_empty() {
+    if columns.is_empty() {
         return Err(IdentityError::QueryAbsent);
     }
-    for (i, q) in out.queries.iter().enumerate() {
-        if q.column >= out.trace_width {
+    for (i, &column) in columns.iter().enumerate() {
+        if column >= width {
             return Err(IdentityError::ColumnOutOfBounds {
                 query: i,
-                column: q.column,
-                width: out.trace_width,
+                column,
+                width,
             });
         }
     }
-    if out.deep_evals.len() != out.queries.len() {
-        return Err(IdentityError::DeepEvalCount {
-            expected: out.queries.len(),
-            got: out.deep_evals.len(),
-        });
-    }
 
-    let expected_size = out.quotient_len.next_power_of_two().max(2);
-    if out.domain_size != expected_size || out.domain.len() != out.domain_size {
-        return Err(IdentityError::Bound(BoundError::DomainMismatch {
-            claimed_size: out.domain_size,
-            expected_size,
-            domain_len: out.domain.len(),
-        }));
-    }
-    let canonical = two_adic_domain(out.domain_size);
-    for (index, (claimed, expected)) in out.domain.iter().zip(canonical.iter()).enumerate() {
-        if claimed != expected {
-            return Err(IdentityError::Bound(BoundError::DomainNotCanonical {
-                index,
-            }));
-        }
-    }
-    if out.domain_size != out.trace_height {
-        return Err(IdentityError::DomainTraceMismatch {
-            domain_size: out.domain_size,
-            trace_height: out.trace_height,
-        });
-    }
-
-    // Replay the stream: commitment, then the DEEP points, which are drawn
-    // here rather than accepted from the prover. A transported point that is
-    // not the derived one is refused before any evaluation or weight is
-    // consumed.
-    for digest in out.trace_commitment.roots() {
+    // Stream order, step 1: the trace commitment.
+    let mmcs = new_batch_merkle();
+    let (commitment, prover_data) = mmcs.commit_matrix(trace.clone());
+    for digest in commitment.roots() {
         challenger.observe(*digest);
     }
-    let mut points: Vec<BabyBear> = Vec::with_capacity(out.queries.len());
-    for (i, q) in out.queries.iter().enumerate() {
-        challenger.observe(BabyBear::from_u64(q.column as u64));
-        let derived = sample_out_of_domain(challenger, out.trace_height);
-        if q.point != derived {
-            return Err(IdentityError::DeepPointNotDerived { index: i });
-        }
-        challenger.observe(derived);
-        points.push(derived);
-    }
-    check_points_out_of_domain(&points, out.trace_height)?;
 
-    // Bind the claimed evaluations before any weight is drawn; the prover
-    // does the same, so an adaptive choice of deep_evals is refused.
-    for e in &out.deep_evals {
+    // Step 2: the query metadata, and the DEEP points drawn from the stream.
+    // The prover does not choose the points. Columns are observed first, then
+    // each point is sampled out of domain and observed, so the draw is
+    // unpredictable to anyone holding the trace and the point set is bound into
+    // every later challenge.
+    let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
+    for &column in columns {
+        challenger.observe(BabyBear::from_u64(column as u64));
+        let point = sample_out_of_domain(challenger, height);
+        challenger.observe(point);
+        queries.push(IdentityQuery { point, column });
+    }
+
+    // Step 3: the claimed evaluations, computed and bound BEFORE any
+    // combination weight is drawn. A prover that can choose them after
+    // seeing alpha controls the identity sum.
+    let mut cols: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
+    let mut deep_evals: Vec<BabyBear> = Vec::with_capacity(queries.len());
+    for q in &queries {
+        let col = column_evals(trace, q.column);
+        let coeffs = interpolate_subgroup(&col).expect("column interpolation");
+        deep_evals.push(horner(&coeffs, q.point));
+        cols.push(col);
+    }
+    for e in &deep_evals {
         challenger.observe(*e);
     }
 
-    // A repeated point collapses the identity sum: prod_others vanishes for
-    // every copy, so distinctness is a soundness condition, not hygiene.
-    for i in 0..out.queries.len() {
-        for j in (i + 1)..out.queries.len() {
-            if out.queries[i].point == out.queries[j].point {
-                return Err(IdentityError::DuplicateDeepPoint { i, j });
-            }
-        }
-    }
-
-    let mut alphas: Vec<BabyBear> = Vec::with_capacity(out.queries.len());
-    for _ in &out.queries {
+    // Step 4: the combination weights, from the same stream. A zero weight
+    // would drop a query from the sum, so zero draws are rejected.
+    let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
+    for _ in 0..queries.len() {
         let mut a: BabyBear = challenger.sample();
         while a == BabyBear::ZERO {
             a = challenger.sample();
@@ -527,18 +508,222 @@ where
         alphas.push(a);
     }
 
-    if !fri_verify(&out.domain, &out.proof, challenger, num_queries) {
+    let mut quotients: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
+    let mut max_len = 0usize;
+    for (q, col) in queries.iter().zip(cols.iter()) {
+        let qi = single_quotient(col, q.point);
+        max_len = max_len.max(qi.len());
+        quotients.push(qi);
+    }
+
+    let mut combined = vec![BabyBear::ZERO; max_len];
+    for (qi, alpha) in quotients.iter().zip(alphas.iter()) {
+        for (j, &coeff) in qi.iter().enumerate() {
+            combined[j] += *alpha * coeff;
+        }
+    }
+    while combined.last() == Some(&BabyBear::ZERO) {
+        combined.pop();
+    }
+    if combined.is_empty() {
+        return Err(IdentityError::Bound(BoundError::QuotientAbsent));
+    }
+
+    // Step 4: commit the quotient and run FRI on the same stream.
+    let n = combined.len().next_power_of_two().max(2);
+    let mut padded = combined.clone();
+    padded.resize(n, BabyBear::ZERO);
+    let omega = crate::deep_ali_fri::primitive_root(n);
+    let evals = Radix2Interpolator::fft(&padded, omega);
+    let domain = two_adic_domain(n);
+    // The terminal layer is derived from the verifier-owned bound, exactly as
+    // `deep_ali_fri_prove_degree_bounded` does, so a proof cannot pick a slack
+    // shape and be accepted as a weaker claim.
+    if !(1..=crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
+    let degree_bound = 1usize << log_degree_bound;
+    let terminal_len = exact_terminal_len(n, degree_bound);
+    if terminal_len > n {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
+    let proof = fri_prove_bounded(
+        evals,
+        domain.clone(),
+        challenger,
+        num_queries,
+        terminal_len,
+        degree_bound,
+    );
+
+    let mut openings: Vec<TraceRowOpening> = Vec::with_capacity(proof.query_indices.len());
+    for &idx in &proof.query_indices {
+        let batch = mmcs.open_batch(idx, &prover_data);
+        openings.push(TraceRowOpening {
+            index: idx,
+            row: batch.opened_values[0].clone(),
+            proof: batch.opening_proof,
+        });
+    }
+
+    Ok(IdentityDegreeBoundOutput {
+        proof,
+        domain,
+        quotient_len: combined.len(),
+        domain_size: n,
+        trace_height: height,
+        trace_width: width,
+        trace_commitment: commitment,
+        queries,
+        deep_evals,
+        openings,
+        log_degree_bound,
+    })
+}
+
+/// Verify a fully bound output: replay the stream, verify FRI, authenticate
+/// every trace opening, and then check the DEEP-ALI identity at each sampled
+/// point. Nothing here trusts a transported `alpha_i`, and nothing trusts a
+/// transported quotient evaluation: `q(x)` is read from the FRI opening at an
+/// index the verifier derived itself.
+fn verify_identity_core<C, F>(
+    trace_height: usize,
+    trace_width: usize,
+    trace_commitment: &TraceCommitment,
+    queries: &[IdentityQuery],
+    deep_evals: &[BabyBear],
+    openings: &[TraceRowOpening],
+    domain: &[BabyBear],
+    quotient_len: usize,
+    domain_size: usize,
+    num_queries: usize,
+    query_indices: &[usize],
+    query_proofs: &[Vec<FriQueryRound>],
+    challenger: &mut C,
+    fri_check: F,
+) -> Result<(), IdentityError>
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    F: FnOnce(&mut C) -> bool,
+{
+    if num_queries == 0
+        || query_indices.len() != num_queries
+        || query_proofs.len() != num_queries
+        || openings.len() != num_queries
+    {
+        return Err(IdentityError::FriQueryCountMismatch {
+            required: num_queries,
+            indices: query_indices.len(),
+            proofs: query_proofs.len(),
+            openings: openings.len(),
+        });
+    }
+    check_trace_height(trace_height)?;
+    if trace_width == 0 {
+        return Err(IdentityError::TraceWidth(0));
+    }
+    if queries.is_empty() {
+        return Err(IdentityError::QueryAbsent);
+    }
+    for (i, q) in queries.iter().enumerate() {
+        if q.column >= trace_width {
+            return Err(IdentityError::ColumnOutOfBounds {
+                query: i,
+                column: q.column,
+                width: trace_width,
+            });
+        }
+    }
+    if deep_evals.len() != queries.len() {
+        return Err(IdentityError::DeepEvalCount {
+            expected: queries.len(),
+            got: deep_evals.len(),
+        });
+    }
+
+    let expected_size = quotient_len.next_power_of_two().max(2);
+    if domain_size != expected_size || domain.len() != domain_size {
+        return Err(IdentityError::Bound(BoundError::DomainMismatch {
+            claimed_size: domain_size,
+            expected_size,
+            domain_len: domain.len(),
+        }));
+    }
+    let canonical = two_adic_domain(domain_size);
+    for (index, (claimed, expected)) in domain.iter().zip(canonical.iter()).enumerate() {
+        if claimed != expected {
+            return Err(IdentityError::Bound(BoundError::DomainNotCanonical {
+                index,
+            }));
+        }
+    }
+    if domain_size != trace_height {
+        return Err(IdentityError::DomainTraceMismatch {
+            domain_size: domain_size,
+            trace_height: trace_height,
+        });
+    }
+
+    // Replay the stream: commitment, then the DEEP points, which are drawn
+    // here rather than accepted from the prover. A transported point that is
+    // not the derived one is refused before any evaluation or weight is
+    // consumed.
+    for digest in trace_commitment.roots() {
+        challenger.observe(*digest);
+    }
+    let mut points: Vec<BabyBear> = Vec::with_capacity(queries.len());
+    for (i, q) in queries.iter().enumerate() {
+        challenger.observe(BabyBear::from_u64(q.column as u64));
+        let derived = sample_out_of_domain(challenger, trace_height);
+        if q.point != derived {
+            return Err(IdentityError::DeepPointNotDerived { index: i });
+        }
+        challenger.observe(derived);
+        points.push(derived);
+    }
+    check_points_out_of_domain(&points, trace_height)?;
+
+    // Bind the claimed evaluations before any weight is drawn; the prover
+    // does the same, so an adaptive choice of deep_evals is refused.
+    for e in deep_evals {
+        challenger.observe(*e);
+    }
+
+    // A repeated point collapses the identity sum: prod_others vanishes for
+    // every copy, so distinctness is a soundness condition, not hygiene.
+    for i in 0..queries.len() {
+        for j in (i + 1)..queries.len() {
+            if queries[i].point == queries[j].point {
+                return Err(IdentityError::DuplicateDeepPoint { i, j });
+            }
+        }
+    }
+
+    let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
+    for _ in queries {
+        let mut a: BabyBear = challenger.sample();
+        while a == BabyBear::ZERO {
+            a = challenger.sample();
+        }
+        alphas.push(a);
+    }
+
+    if !fri_check(challenger) {
         return Err(IdentityError::Bound(BoundError::FriRejected));
     }
 
     let mmcs = new_batch_merkle();
     let dims = [Dimensions {
-        width: out.trace_width,
-        height: out.trace_height,
+        width: trace_width,
+        height: trace_height,
     }];
 
-    for (position, opening) in out.openings.iter().enumerate() {
-        let expected_index = out.proof.query_indices[position];
+    for (position, opening) in openings.iter().enumerate() {
+        let expected_index = query_indices[position];
         if opening.index != expected_index {
             return Err(IdentityError::OpeningIndexMismatch {
                 position,
@@ -546,17 +731,17 @@ where
                 got: opening.index,
             });
         }
-        if opening.row.len() != out.trace_width {
+        if opening.row.len() != trace_width {
             return Err(IdentityError::OpeningShape {
                 position,
-                expected: out.trace_width,
+                expected: trace_width,
                 got: opening.row.len(),
             });
         }
         let batch: Vec<Vec<BabyBear>> = vec![opening.row.clone()];
         if mmcs
             .verify_batch(
-                &out.trace_commitment,
+                &trace_commitment,
                 &dims,
                 opening.index,
                 BatchOpeningRef::new(&batch, &opening.proof),
@@ -568,7 +753,7 @@ where
 
         // The identity, at a point the prover committed to before it learned
         // which indices would be sampled.
-        let x = out.domain[opening.index];
+        let x = domain[opening.index];
         let mut prod_all = BabyBear::ONE;
         for &zk in &points {
             prod_all *= x - zk;
@@ -582,19 +767,18 @@ where
                 }
             }
             let _ = zk;
-            let tx = opening.row[out.queries[i].column];
-            sum += alphas[i] * (tx - out.deep_evals[i]) * prod_others;
+            let tx = opening.row[queries[i].column];
+            sum += alphas[i] * (tx - deep_evals[i]) * prod_others;
         }
-        let round_zero =
-            out.proof.query_proofs[position]
-                .first()
-                .ok_or(IdentityError::IdentityMismatch {
-                    position,
-                    point_index: opening.index,
-                })?;
+        let round_zero = query_proofs[position]
+            .first()
+            .ok_or(IdentityError::IdentityMismatch {
+                position,
+                point_index: opening.index,
+            })?;
         // Round 0's tree stores leaf `i` as the pair (eval i, eval i + n/2), so
         // the sampled index lands on the x or the -x side of its leaf.
-        let half = out.domain_size / 2;
+        let half = domain_size / 2;
         let qx = if opening.index < half {
             round_zero.opening_x.leaf_value
         } else {
@@ -609,6 +793,120 @@ where
     }
 
     Ok(())
+}
+
+/// Verify a fully bound output: replay the stream, verify FRI, authenticate
+/// every trace opening, and then check the DEEP-ALI identity at each sampled
+/// point.
+pub fn verify_identity_bound<C>(
+    out: &IdentityBoundOutput,
+    challenger: &mut C,
+    num_queries: usize,
+) -> Result<(), IdentityError>
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
+    verify_identity_core(
+        out.trace_height,
+        out.trace_width,
+        &out.trace_commitment,
+        &out.queries,
+        &out.deep_evals,
+        &out.openings,
+        &out.domain,
+        out.quotient_len,
+        out.domain_size,
+        num_queries,
+        &out.proof.query_indices,
+        &out.proof.query_proofs,
+        challenger,
+        |ch| fri_verify(&out.domain, &out.proof, ch, num_queries),
+    )
+}
+
+/// Verify a degree-bounded identity output.
+///
+/// **DO NOT ROUTE `/verify/deep-ali/full` TO THIS FUNCTION.** It is not yet able
+/// to accept an honest proof. The shared core reads `q(x)` from round 0's
+/// openings, and an honest degree claim on this path forces rounds = 0, because
+/// the identity verifier pins `domain_size` to `trace_height` and the quotient
+/// reaches length `trace_height - 1`. Every call on an honest proof therefore
+/// fails at the identity step. See
+/// `an_honest_bounded_identity_proof_has_no_round_zero_to_read_q_from`.
+///
+/// What this function does establish, and is tested: the transported
+/// `log_degree_bound` cannot override the verifier's, resource admission runs
+/// before the canonical domain is materialised, and the terminal layer is derived
+/// from the bound rather than read from the proof.
+///
+/// The degree bound is verifier-owned: the transported `log_degree_bound` is
+/// compared against `log_degree_bound` and a disagreement is refused, so a proof
+/// cannot select or raise the claim it is judged against. Resource admission runs
+/// before the canonical domain is materialised, and the terminal layer is derived
+/// from the bound rather than read from the proof.
+pub fn verify_identity_degree_bounded<C>(
+    out: &IdentityDegreeBoundOutput,
+    log_degree_bound: u32,
+    challenger: &mut C,
+    num_queries: usize,
+    limits: crate::deep_ali_fri::VerifierLimits,
+) -> Result<(), IdentityError>
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
+    if !(1..=crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
+    if out.log_degree_bound != log_degree_bound {
+        return Err(IdentityError::Bound(BoundError::DegreeBoundMismatch {
+            claimed: out.log_degree_bound,
+            required: log_degree_bound,
+        }));
+    }
+    // Admission before the canonical domain vector is built.
+    if out.domain_size > limits.max_domain_size {
+        return Err(IdentityError::Bound(BoundError::DomainExceedsLimit {
+            declared: out.domain_size,
+            max: limits.max_domain_size,
+        }));
+    }
+    let degree_bound = 1usize << log_degree_bound;
+    let terminal_len = exact_terminal_len(out.domain_size, degree_bound);
+    if terminal_len > limits.max_terminal_layer {
+        return Err(IdentityError::Bound(
+            BoundError::TerminalLayerExceedsLimit {
+                declared: terminal_len,
+                max: limits.max_terminal_layer,
+            },
+        ));
+    }
+    verify_identity_core(
+        out.trace_height,
+        out.trace_width,
+        &out.trace_commitment,
+        &out.queries,
+        &out.deep_evals,
+        &out.openings,
+        &out.domain,
+        out.quotient_len,
+        out.domain_size,
+        num_queries,
+        &out.proof.query_indices,
+        &out.proof.query_proofs,
+        challenger,
+        |ch| {
+            fri_verify_bounded(
+                &out.domain,
+                &out.proof,
+                ch,
+                num_queries,
+                terminal_len,
+                degree_bound,
+            )
+        },
+    )
 }
 
 #[cfg(test)]
@@ -641,6 +939,68 @@ mod identity_tests {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
         prove_identity_bound(&t, &columns(), &mut ch, 4).expect("honest production")
+    }
+
+    /// The same trace, proved against a `degree < 8` claim. The quotient has
+    /// length 7, so its degree is at most 6 and the claim is honest.
+    pub(super) fn honest_bounded_identity() -> IdentityDegreeBoundOutput {
+        let t = trace(8, 2, 0xC0FFEE);
+        let mut ch = challenger();
+        prove_identity_degree_bounded(&t, &columns(), &mut ch, 4, 3)
+            .expect("honest bounded production")
+    }
+
+    fn limits() -> crate::deep_ali_fri::VerifierLimits {
+        crate::deep_ali_fri::TEST_LIMITS
+    }
+
+    /// RECORDED STRUCTURAL BLOCKER (2026-12-19). Not a defect being repaired
+    /// here, and not a proposed change.
+    ///
+    /// The bounded identity path cannot be produced by reusing the identity
+    /// core, because the core obtains `q(x)` from round 0's openings:
+    ///
+    ///     let round_zero = query_proofs[position].first()...
+    ///
+    /// An honest degree claim forces that round not to exist. The identity
+    /// verifier requires `domain_size == trace_height`, so `n` is pinned to the
+    /// trace height, and a generic column leaves the quotient at length
+    /// `trace_height - 1`. Covering that degree needs `2^k >= trace_height = n`,
+    /// and `exact_terminal_len(n, n) == n`, so rounds = 0 and there is no round-0
+    /// opening to read.
+    ///
+    /// This is why `/verify/deep-ali/full` has not been converted, and why the
+    /// conversion is not mechanical: it needs the identity check to obtain `q(x)`
+    /// without round-0 openings.
+    ///
+    /// Note also that an opening-tampering test on this path would pass
+    /// vacuously, since verification already fails at the identity step. None is
+    /// written, rather than one that proves nothing.
+    #[test]
+    fn an_honest_bounded_identity_proof_has_no_round_zero_to_read_q_from() {
+        let out = honest_bounded_identity();
+        assert_eq!(
+            out.domain_size, out.trace_height,
+            "the identity path pins n to the trace height"
+        );
+        assert_eq!(
+            out.quotient_len,
+            out.trace_height - 1,
+            "a generic column leaves the quotient at trace_height - 1"
+        );
+        assert_eq!(
+            out.proof.roots.len() - 1,
+            0,
+            "an honest claim forces rounds = 0"
+        );
+        let mut vch = challenger();
+        assert!(
+            matches!(
+                verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+                Err(IdentityError::IdentityMismatch { .. })
+            ),
+            "the identity check fails because there is no round-0 opening"
+        );
     }
 
     #[test]
