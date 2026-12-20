@@ -1028,6 +1028,17 @@ impl VerificationContext {
                 domain_size: 0,
                 reason: "quotient_len is zero or its next power of two overflows usize",
             })?;
+        if self.trace_height < 2
+            || !self.trace_height.is_power_of_two()
+            || self.trace_height.trailing_zeros() > MAX_TWO_ADICITY
+        {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "trace_height is not a supported two-adic domain",
+            });
+        }
         if k == 0 || k > MAX_TWO_ADICITY {
             return Err(ContextError::ProfileInadmissible {
                 log_degree_bound: k,
@@ -1037,6 +1048,14 @@ impl VerificationContext {
             });
         }
         let bound = 1usize << k;
+        if bound > self.trace_height {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "degree bound exceeds the trace-height envelope",
+            });
+        }
         if self.quotient_len > bound {
             return Err(ContextError::ProfileInadmissible {
                 log_degree_bound: k,
@@ -1135,6 +1154,29 @@ impl VerificationContext {
     /// The identity route keeps [`Self::bind`], because its declared domain is
     /// the trace evaluation domain. Keeping them separate is the point: one
     /// value cannot serve both.
+    /// Bind the bounded identity route's codeword metadata and its tighter
+    /// algebraic quotient-length ceiling. For trace height H, each divided
+    /// difference has degree at most H-2, and a linear combination over any
+    /// number of DEEP columns keeps that degree; therefore at most H-1
+    /// coefficients are possible.
+    pub fn bind_identity_codeword(
+        &self,
+        trace_height: usize,
+        quotient_len: usize,
+        domain_size: usize,
+    ) -> Result<(), ContextError> {
+        self.bind_codeword(trace_height, quotient_len, domain_size)?;
+        if quotient_len > trace_height - 1 {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: self.log_degree_bound,
+                quotient_len,
+                domain_size: self.expected_domain_size().unwrap_or(0),
+                reason: "identity quotient length exceeds trace_height - 1 coefficients",
+            });
+        }
+        Ok(())
+    }
+
     pub fn bind_codeword(
         &self,
         trace_height: usize,
@@ -1721,6 +1763,39 @@ mod degree_bound_audit {
             log_degree_bound: 3,
         };
         assert_eq!(ok.admit(), Ok(8));
+    }
+
+    #[test]
+    fn verification_context_rejects_degree_envelopes_above_trace_height() {
+        let context = VerificationContext {
+            trace_height: 8,
+            quotient_len: 4,
+            log_degree_bound: 4,
+        };
+        assert!(matches!(
+            context.admit(),
+            Err(ContextError::ProfileInadmissible { .. })
+        ));
+    }
+
+    #[test]
+    fn identity_context_rejects_quotient_length_above_trace_height_minus_one() {
+        let context = VerificationContext {
+            trace_height: 8,
+            quotient_len: 8,
+            log_degree_bound: 3,
+        };
+        assert!(matches!(
+            context.bind_identity_codeword(8, 8, 16),
+            Err(ContextError::ProfileInadmissible { .. })
+        ));
+
+        let exact = VerificationContext {
+            trace_height: 8,
+            quotient_len: 7,
+            log_degree_bound: 3,
+        };
+        assert_eq!(exact.bind_identity_codeword(8, 7, 16), Ok(()));
     }
 
     #[test]
