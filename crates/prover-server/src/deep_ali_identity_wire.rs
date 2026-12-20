@@ -65,6 +65,13 @@ impl WireIdentityProof {
                 evaluations: out.deep_evals.len(),
             });
         }
+        let required_openings = out.proof.query_indices.len();
+        if out.openings.len() != required_openings {
+            return Err(WireError::QueryCountMismatch {
+                declared: required_openings,
+                transported: out.openings.len(),
+            });
+        }
         let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
         let base = WireBoundProof::encode_parts(
             &out.proof,
