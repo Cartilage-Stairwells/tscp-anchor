@@ -389,12 +389,30 @@ async fn verify_deep_ali_full_handler(
             .into_response();
     }
     let log_degree_bound = state.verification_context.log_degree_bound;
+    // Wire dimensions are u64; convert with checks before the decoder can
+    // materialise a domain or proof-side evaluation vectors.
+    let (trace_height, quotient_len, domain_size) = match (
+        usize::try_from(req.base.trace_height),
+        usize::try_from(req.base.quotient_len),
+        usize::try_from(req.base.domain_size),
+    ) {
+        (Ok(height), Ok(quotient), Ok(domain)) => (height, quotient, domain),
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(VerifyVerdict::Wire {
+                    error: "identity shape dimensions exceed platform usize".to_owned(),
+                }),
+            )
+                .into_response()
+        }
+    };
     // Admit the trusted identity shape before the decoder allocates its
     // canonical codeword domain or proof-side evaluation vectors.
     if let Err(e) = state.verification_context.bind_identity_codeword(
-        req.base.trace_height,
-        req.base.quotient_len,
-        req.base.domain_size,
+        trace_height,
+        quotient_len,
+        domain_size,
     ) {
         return (
             StatusCode::BAD_REQUEST,
