@@ -36,6 +36,31 @@ type F = BabyBear;
 type Perm = Poseidon2BabyBear<16>;
 type Challenger = DuplexChallenger<F, Perm, 16, 8>;
 
+/// Parse a required, strictly positive `usize` from a raw configuration string.
+///
+/// Split out from the environment read so the zero case is testable without
+/// mutating process environment. `usize::from_str` accepts `0`, so a plain
+/// `parse::<usize>()` would let a zero ceiling through while the error message
+/// claimed otherwise: `max_request_bytes = 0` would disable the body guard
+/// entirely, and a zero resource ceiling would reject every request.
+fn parse_positive_usize(var: &str, raw: &str) -> Result<usize, String> {
+    let parsed = raw
+        .parse::<usize>()
+        .map_err(|_| format!("{var} must be a positive usize, got {raw:?}"))?;
+    NonZeroUsize::new(parsed)
+        .map(NonZeroUsize::get)
+        .ok_or_else(|| format!("{var} must be greater than zero"))
+}
+
+/// Read a required, strictly positive `usize` from the environment.
+///
+/// No implicit default: startup fails closed if the variable is absent.
+fn required_positive_usize(var: &str) -> usize {
+    let raw =
+        std::env::var(var).unwrap_or_else(|_| panic!("{var} must be set by the verifier operator"));
+    parse_positive_usize(var, &raw).unwrap_or_else(|e| panic!("{e}"))
+}
+
 /// Build the HTTP surface.
 ///
 /// `max_request_bytes` is a verifier-owned resource policy applied at the
@@ -131,18 +156,17 @@ async fn main() {
     // mechanism is implemented, the values are the operator's, and startup
     // fails closed rather than inventing a default. These gate allocation, so a
     // proof-declared domain size cannot request an arbitrary allocation.
-    let max_domain_size = std::env::var("TSCP_MAX_DOMAIN_SIZE")
-        .expect("TSCP_MAX_DOMAIN_SIZE must be set by the verifier operator")
-        .parse::<usize>()
-        .expect("TSCP_MAX_DOMAIN_SIZE must be a usize");
-    let max_terminal_layer = std::env::var("TSCP_MAX_TERMINAL_LAYER")
-        .expect("TSCP_MAX_TERMINAL_LAYER must be set by the verifier operator")
-        .parse::<usize>()
-        .expect("TSCP_MAX_TERMINAL_LAYER must be a usize");
+    let max_domain_size = required_positive_usize("TSCP_MAX_DOMAIN_SIZE");
+    let max_terminal_layer = required_positive_usize("TSCP_MAX_TERMINAL_LAYER");
     let verifier_limits = deep_ali_fri::VerifierLimits {
         max_domain_size,
         max_terminal_layer,
     };
+    // A zero ceiling is rejected by the parser, and a terminal ceiling above the
+    // domain ceiling is rejected here: it would be unreachable policy.
+    verifier_limits
+        .admit()
+        .unwrap_or_else(|e| panic!("verifier resource policy is inadmissible: {e}"));
     // Trusted verification context. Like the FRI query count these are
     // verifier-owned protocol values: no implicit default, fail closed if
     // absent or inadmissible. The proof may declare the same quantities, but
@@ -176,10 +200,7 @@ async fn main() {
         verifier_limits,
         verification_context,
     };
-    let max_request_bytes = std::env::var("TSCP_MAX_REQUEST_BYTES")
-        .expect("TSCP_MAX_REQUEST_BYTES must be set by the verifier operator")
-        .parse::<usize>()
-        .expect("TSCP_MAX_REQUEST_BYTES must be a positive usize");
+    let max_request_bytes = required_positive_usize("TSCP_MAX_REQUEST_BYTES");
     let app = build_router(state, max_request_bytes);
     let addr = SocketAddr::from(([127, 0, 0, 1], 3030));
     let listener = tokio::net::TcpListener::bind(addr)
@@ -964,5 +985,29 @@ mod golden_check {
             .expect("request");
         let response = app.oneshot(request).await.expect("response");
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn resource_limits_reject_zero_and_malformed_values() {
+        for var in [
+            "TSCP_MAX_REQUEST_BYTES",
+            "TSCP_MAX_DOMAIN_SIZE",
+            "TSCP_MAX_TERMINAL_LAYER",
+        ] {
+            assert!(
+                parse_positive_usize(var, "0").is_err(),
+                "{var} must reject zero"
+            );
+            assert!(
+                parse_positive_usize(var, "").is_err(),
+                "{var} must reject an empty value"
+            );
+            assert!(
+                parse_positive_usize(var, "not-a-number").is_err(),
+                "{var} must reject non-numeric input"
+            );
+            assert_eq!(parse_positive_usize(var, "1"), Ok(1));
+            assert_eq!(parse_positive_usize(var, "4096"), Ok(4096));
+        }
     }
 }

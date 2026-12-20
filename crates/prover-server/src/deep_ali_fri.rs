@@ -289,6 +289,7 @@ pub fn deep_ali_fri_verify_degree_bounded(
     log_degree_bound: u32,
     fri_challenger: &mut Challenger,
     num_queries: usize,
+    limits: VerifierLimits,
 ) -> Result<(), BoundError> {
     if num_queries == 0 {
         return Err(BoundError::ZeroQueries);
@@ -332,9 +333,25 @@ pub fn deep_ali_fri_verify_degree_bounded(
     }
 
     let degree_bound = 1usize << log_degree_bound;
+    // Resource admission before any large allocation. The domain ceiling is
+    // re-checked here as well as in the wire decoder so this entry point is
+    // safe on its own, and the terminal ceiling is applied before the terminal
+    // vector is reconstructed.
+    if out.domain_size > limits.max_domain_size {
+        return Err(BoundError::DomainExceedsLimit {
+            declared: out.domain_size,
+            max: limits.max_domain_size,
+        });
+    }
     // Same derivation as the prover: a proof whose terminal layer was chosen for
     // a slack shape is refused on shape rather than accepted as a weaker claim.
     let terminal_len = oracle_layer::fri_query::exact_terminal_len(out.domain_size, degree_bound);
+    if terminal_len > limits.max_terminal_layer {
+        return Err(BoundError::TerminalLayerExceedsLimit {
+            declared: terminal_len,
+            max: limits.max_terminal_layer,
+        });
+    }
     if oracle_layer::fri_query::fri_verify_bounded(
         &out.domain,
         &out.proof,
@@ -708,6 +725,12 @@ pub enum BoundError {
     /// The proof was produced for a different degree bound than the verifier
     /// requires. The bound belongs to the verifier; a proof cannot raise it.
     DegreeBoundMismatch { claimed: u32, required: u32 },
+    /// The proof's domain exceeds the verifier's configured ceiling.
+    DomainExceedsLimit { declared: usize, max: usize },
+    /// The derived terminal layer exceeds the verifier's configured ceiling.
+    /// Checked before the terminal vector is reconstructed or any Merkle tree
+    /// is built over it.
+    TerminalLayerExceedsLimit { declared: usize, max: usize },
 }
 
 impl core::fmt::Display for BoundError {
@@ -741,6 +764,14 @@ impl core::fmt::Display for BoundError {
                 f,
                 "proof claims degree bound 2^{claimed}, verifier requires 2^{required}"
             ),
+            BoundError::DomainExceedsLimit { declared, max } => write!(
+                f,
+                "proof domain size {declared} exceeds the verifier ceiling of {max}"
+            ),
+            BoundError::TerminalLayerExceedsLimit { declared, max } => write!(
+                f,
+                "derived terminal layer {declared} exceeds the verifier ceiling of {max}"
+            ),
         }
     }
 }
@@ -765,6 +796,27 @@ pub struct VerifierLimits {
     pub max_domain_size: usize,
     /// Largest accepted terminal layer, in field elements.
     pub max_terminal_layer: usize,
+}
+
+impl VerifierLimits {
+    /// Admit the policy itself.
+    ///
+    /// Both ceilings must be positive, and the terminal ceiling may not exceed
+    /// the domain ceiling: the terminal layer is a subdomain of the evaluation
+    /// domain, so a larger ceiling is unreachable and means the policy is
+    /// misconfigured rather than merely generous.
+    pub fn admit(&self) -> Result<(), &'static str> {
+        if self.max_domain_size == 0 {
+            return Err("max_domain_size must be greater than zero");
+        }
+        if self.max_terminal_layer == 0 {
+            return Err("max_terminal_layer must be greater than zero");
+        }
+        if self.max_terminal_layer > self.max_domain_size {
+            return Err("max_terminal_layer may not exceed max_domain_size");
+        }
+        Ok(())
+    }
 }
 
 /// Cheap, allocation-free shape predicate for a proof-declared domain size.
@@ -1471,7 +1523,7 @@ mod degree_bound_audit {
 
         let mut vch = challenger();
         assert_eq!(
-            deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8),
+            deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8, TEST_LIMITS),
             Err(BoundError::FriRejected),
             "degree 100 must be refused under a degree < 16 claim"
         );
@@ -1590,6 +1642,62 @@ mod degree_bound_audit {
     }
 
     #[test]
+    fn verify_refuses_a_terminal_layer_above_the_configured_ceiling() {
+        let quotient = high_degree_poly(9);
+        let points = vec![BabyBear::from_u64(31)];
+        let mut pch = challenger();
+        let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, 4, &mut pch, 8)
+            .expect("produce");
+        // This shape derives a terminal layer of 16.
+        let tight = VerifierLimits {
+            max_domain_size: 1 << 20,
+            max_terminal_layer: 8,
+        };
+        tight
+            .admit()
+            .expect("a tight ceiling is still a coherent policy");
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch, 8, tight),
+            Err(BoundError::TerminalLayerExceedsLimit {
+                declared: 16,
+                max: 8
+            })
+        );
+        // The same proof passes once the ceiling admits its derived layer.
+        let mut vch2 = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch2, 8, TEST_LIMITS),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn verifier_limits_must_be_a_coherent_policy() {
+        let zero_domain = VerifierLimits {
+            max_domain_size: 0,
+            max_terminal_layer: 0,
+        };
+        assert!(zero_domain.admit().is_err());
+        let zero_terminal = VerifierLimits {
+            max_domain_size: 1024,
+            max_terminal_layer: 0,
+        };
+        assert!(zero_terminal.admit().is_err());
+        // A terminal ceiling above the domain ceiling is unreachable policy.
+        let inverted = VerifierLimits {
+            max_domain_size: 1024,
+            max_terminal_layer: 2048,
+        };
+        assert!(inverted.admit().is_err());
+        let ok = VerifierLimits {
+            max_domain_size: 1024,
+            max_terminal_layer: 1024,
+        };
+        assert!(ok.admit().is_ok());
+    }
+
+    #[test]
     fn degree_bounded_round_trip_accepts_at_the_stated_bound() {
         let quotient = high_degree_poly(9);
         let points = vec![BabyBear::from_u64(31)];
@@ -1603,7 +1711,7 @@ mod degree_bound_audit {
         );
         let mut vch = challenger();
         assert_eq!(
-            deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch, 8),
+            deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch, 8, TEST_LIMITS),
             Ok(())
         );
     }
@@ -1617,7 +1725,7 @@ mod degree_bound_audit {
             .expect("produce");
         let mut vch = challenger();
         assert_eq!(
-            deep_ali_fri_verify_degree_bounded(&out, 5, &mut vch, 8),
+            deep_ali_fri_verify_degree_bounded(&out, 5, &mut vch, 8, TEST_LIMITS),
             Err(BoundError::DegreeBoundMismatch {
                 claimed: 4,
                 required: 5
@@ -1653,7 +1761,7 @@ mod degree_bound_audit {
         let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, 7, &mut pch, 8)
             .expect("produce");
         let mut vch = challenger();
-        let verdict = deep_ali_fri_verify_degree_bounded(&out, 7, &mut vch, 8);
+        let verdict = deep_ali_fri_verify_degree_bounded(&out, 7, &mut vch, 8, TEST_LIMITS);
         println!(
             "AUDIT bounded degree=100 bound=2^7 domain={} rounds={} verdict={:?}",
             out.domain_size,
@@ -1687,7 +1795,7 @@ mod degree_bound_audit {
                 .unwrap_or_else(|e| panic!("prove deg={deg} k={k}: {e:?}"));
             let mut vch = challenger();
             assert_eq!(
-                deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8),
+                deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8, TEST_LIMITS),
                 Err(BoundError::FriRejected),
                 "degree {deg} must be refused under a claim of degree < {}",
                 1usize << k
@@ -1714,7 +1822,7 @@ mod degree_bound_audit {
                 .expect("produce");
             let mut vch = challenger();
             assert!(
-                deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8).is_err(),
+                deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8, TEST_LIMITS).is_err(),
                 "C-DEG: degree {deg} must be refused under a claim of degree < {}",
                 1u32 << k
             );
@@ -1733,7 +1841,7 @@ mod degree_bound_audit {
             .expect("produce");
         let mut vch = challenger();
         assert_eq!(
-            deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8),
+            deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8, TEST_LIMITS),
             Ok(()),
             "positive control: an in-bound quotient must still verify"
         );
