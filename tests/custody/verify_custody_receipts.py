@@ -55,7 +55,15 @@ ORIGINS = {
     "INDEPENDENTLY_OBSERVED",
 }
 HARDWARE_TYPES = {"DISASSEMBLY", "HARDWARE_PROBE", "HARNESS_ISOLATION"}
-HARDWARE_ISA_HINTS = ("avx", "neon", "sve", "sse4")
+# Match ISA-family tokens rather than arbitrary substrings. Token-prefix
+# matching accepts concrete variants (SSE2/SSE3/SSSE3/SSE4.2, AVX2/AVX512F,
+# SVE2) while avoiding unrelated words that merely contain an ISA spelling.
+HARDWARE_ISA_TOKEN_PREFIXES = ("avx", "sse", "ssse", "neon", "sve", "asimd")
+
+
+def _uses_hardware_isa(backend_text: str) -> bool:
+    tokens = re.findall(r"[a-z0-9]+", backend_text.lower())
+    return any(token.startswith(prefix) for token in tokens)
 
 
 @dataclass
@@ -351,7 +359,7 @@ def verify_receipt(
         str(execution.get(key, "")).lower()
         for key in ("requested_backend", "executed_backend")
     )
-    if (any(hint in backend_text for hint in HARDWARE_ISA_HINTS)
+    if (_uses_hardware_isa(backend_text)
             and receipt.get("receipt_class") != "HARDWARE_SPECIFIC_EXECUTION"):
         result.add("E_RECEIPT_CLASS_MISMATCH",
                    "Hardware ISA backend requires receipt_class HARDWARE_SPECIFIC_EXECUTION", "HOLD")
