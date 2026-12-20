@@ -193,8 +193,8 @@ pub enum IdentityError {
     TraceOpeningRejected {
         position: usize,
     },
-    /// The quotient domain and the trace domain must coincide for a domain
-    /// point to be a trace row index; they do not here.
+    /// The trace subgroup must divide the expanded codeword domain so every
+    /// authenticated identity opening has a corresponding trace-polynomial value.
     DomainTraceMismatch {
         domain_size: usize,
         trace_height: usize,
@@ -257,7 +257,7 @@ impl core::fmt::Display for IdentityError {
             }
             IdentityError::DomainTraceMismatch { domain_size, trace_height } => write!(
                 f,
-                "quotient domain {domain_size} and trace height {trace_height} differ"
+                "trace height {trace_height} does not divide codeword domain {domain_size}"
             ),
             IdentityError::IdentityMismatch { position, point_index } => write!(
                 f,
