@@ -52,7 +52,7 @@ use oracle_layer::fri_protocol::Challenger;
 use oracle_layer::fri_query::{fri_prove, fri_verify, FriProof};
 use p3_baby_bear::BabyBear;
 use p3_challenger::CanObserve;
-use p3_field::{PrimeCharacteristicRing, PrimeField32, PrimeField64};
+use p3_field::{PrimeCharacteristicRing, PrimeField32};
 
 /// Errors of the DEEP-ALI → FRI pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,13 +253,15 @@ pub fn deep_ali_fri_prove_degree_bounded(
     check_points_distinct(deep_points)?;
     observe_deep_ali_fri_profile(
         fri_challenger,
-        true,
-        trace_height,
-        quotient_coeffs.len(),
-        n,
-        log_degree_bound,
-        num_queries,
-        deep_points.len(),
+        DeepAliFriTranscriptProfile {
+            bounded: true,
+            trace_height,
+            quotient_len: quotient_coeffs.len(),
+            domain_size: n,
+            log_degree_bound,
+            num_queries,
+            deep_point_count: deep_points.len(),
+        },
     );
 
     for &z in deep_points {
@@ -367,13 +369,15 @@ pub fn deep_ali_fri_verify_degree_bounded(
     check_points_distinct(&out.deep_points)?;
     observe_deep_ali_fri_profile(
         fri_challenger,
-        true,
-        out.trace_height,
-        out.quotient_len,
-        out.domain_size,
-        log_degree_bound,
-        num_queries,
-        out.deep_points.len(),
+        DeepAliFriTranscriptProfile {
+            bounded: true,
+            trace_height: out.trace_height,
+            quotient_len: out.quotient_len,
+            domain_size: out.domain_size,
+            log_degree_bound,
+            num_queries,
+            deep_point_count: out.deep_points.len(),
+        },
     );
     for &z in &out.deep_points {
         fri_challenger.observe(z);
@@ -1300,8 +1304,8 @@ pub(crate) fn check_points_distinct(points: &[BabyBear]) -> Result<(), BoundErro
 /// Bind the statement inputs for the quotient-only DEEP-ALI route before
 /// observing its externally supplied DEEP points. Numeric IDs are draft
 /// protocol identifiers, not a frozen production profile.
-fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
-    challenger: &mut C,
+#[derive(Clone, Copy)]
+struct DeepAliFriTranscriptProfile {
     bounded: bool,
     trace_height: usize,
     quotient_len: usize,
@@ -1309,6 +1313,14 @@ fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
     log_degree_bound: u32,
     num_queries: usize,
     deep_point_count: usize,
+}
+
+/// Bind the statement inputs for the quotient-only DEEP-ALI route before
+/// observing its externally supplied DEEP points. Numeric IDs are draft
+/// protocol identifiers, not a frozen production profile.
+fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
+    challenger: &mut C,
+    profile: DeepAliFriTranscriptProfile,
 ) {
     let values = [
         0x54534350u64, // TSCP
@@ -1316,7 +1328,7 @@ fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
         0x46524931,    // FRI1
         0x52415731,    // RAW1: caller-supplied DEEP statement points
         1,             // transcript profile version
-        if bounded { 2 } else { 1 },
+        if profile.bounded { 2 } else { 1 },
         1, // BabyBear field identifier
         1, // DuplexChallenger<BabyBear, Poseidon2BabyBear<16>, 16, 8>
         1, // Merkle commitment identifier
@@ -1324,12 +1336,12 @@ fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
         1, // caller-supplied point statement encoding
         1, // rejection-sampled FRI query indices
         1, // FRI queries with replacement
-        u64::try_from(trace_height).expect("trace height fits u64"),
-        u64::try_from(quotient_len).expect("quotient length fits u64"),
-        u64::try_from(domain_size).expect("domain size fits u64"),
-        u64::from(log_degree_bound),
-        u64::try_from(num_queries).expect("query count fits u64"),
-        u64::try_from(deep_point_count).expect("DEEP point count fits u64"),
+        u64::try_from(profile.trace_height).expect("trace height fits u64"),
+        u64::try_from(profile.quotient_len).expect("quotient length fits u64"),
+        u64::try_from(profile.domain_size).expect("domain size fits u64"),
+        u64::from(profile.log_degree_bound),
+        u64::try_from(profile.num_queries).expect("query count fits u64"),
+        u64::try_from(profile.deep_point_count).expect("DEEP point count fits u64"),
         0, // no grinding is applied in this profile
     ];
     for value in values {
@@ -1339,8 +1351,8 @@ fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
         );
         challenger.observe(BabyBear::from_u64(value));
     }
-    challenger.observe(primitive_root(trace_height));
-    challenger.observe(primitive_root(domain_size));
+    challenger.observe(primitive_root(profile.trace_height));
+    challenger.observe(primitive_root(profile.domain_size));
 }
 
 pub(crate) fn check_points_outside_codeword_domain(
@@ -1391,13 +1403,15 @@ pub fn deep_ali_fri_prove_bound(
     let n = quotient_coeffs.len().next_power_of_two().max(2);
     observe_deep_ali_fri_profile(
         fri_challenger,
-        false,
-        trace_height,
-        quotient_coeffs.len(),
-        n,
-        0,
-        num_queries,
-        deep_points.len(),
+        DeepAliFriTranscriptProfile {
+            bounded: false,
+            trace_height,
+            quotient_len: quotient_coeffs.len(),
+            domain_size: n,
+            log_degree_bound: 0,
+            num_queries,
+            deep_point_count: deep_points.len(),
+        },
     );
 
     // Binding step: the points enter the transcript BEFORE the commitment, so
@@ -1472,13 +1486,15 @@ pub fn deep_ali_fri_verify_bound(
     check_points_distinct(&out.deep_points)?;
     observe_deep_ali_fri_profile(
         fri_challenger,
-        false,
-        out.trace_height,
-        out.quotient_len,
-        out.domain_size,
-        0,
-        num_queries,
-        out.deep_points.len(),
+        DeepAliFriTranscriptProfile {
+            bounded: false,
+            trace_height: out.trace_height,
+            quotient_len: out.quotient_len,
+            domain_size: out.domain_size,
+            log_degree_bound: 0,
+            num_queries,
+            deep_point_count: out.deep_points.len(),
+        },
     );
 
     for &z in &out.deep_points {
@@ -1607,11 +1623,23 @@ mod bound_tests {
     #[test]
     fn raw_deep_ali_transcript_binds_statement_profile() {
         let mut k3 = challenger();
-        observe_deep_ali_fri_profile(&mut k3, true, 8, 4, 16, 3, 4, 1);
+        observe_deep_ali_fri_profile(
+            &mut k3,
+            DeepAliFriTranscriptProfile {
+                bounded: true, trace_height: 8, quotient_len: 4, domain_size: 16,
+                log_degree_bound: 3, num_queries: 4, deep_point_count: 1,
+            },
+        );
         let k3_challenge: BabyBear = k3.sample();
 
         let mut k4 = challenger();
-        observe_deep_ali_fri_profile(&mut k4, true, 8, 4, 16, 4, 4, 1);
+        observe_deep_ali_fri_profile(
+            &mut k4,
+            DeepAliFriTranscriptProfile {
+                bounded: true, trace_height: 8, quotient_len: 4, domain_size: 16,
+                log_degree_bound: 4, num_queries: 4, deep_point_count: 1,
+            },
+        );
         let k4_challenge: BabyBear = k4.sample();
 
         assert_ne!(
