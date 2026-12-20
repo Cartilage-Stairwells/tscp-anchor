@@ -213,6 +213,9 @@ pub fn fri_prove(
     let mut trees = Vec::with_capacity(expected_rounds + 1);
 
     observe_fri_profile(challenger, false, &current_domain, 1, 0, num_queries);
+    let initial_tree = MerkleTree::build(current_evals.clone());
+    let initial_root = initial_tree.root();
+    challenger.observe(initial_root.clone());
 
     roots.push(initial_root);
     trees.push(initial_tree);
@@ -1209,6 +1212,9 @@ pub fn fri_prove_bounded(
         degree_bound,
         num_queries,
     );
+    let initial_tree = MerkleTree::build(current_evals.clone());
+    let initial_root = initial_tree.root();
+    challenger.observe(initial_root.clone());
 
     roots.push(initial_root);
     trees.push(initial_tree);
