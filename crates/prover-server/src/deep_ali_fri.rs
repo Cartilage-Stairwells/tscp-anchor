@@ -1900,6 +1900,46 @@ mod degree_bound_audit {
         );
     }
 
+    /// The identity path cannot reach a non-vacuous blowup by choosing a profile.
+    ///
+    /// `verify_identity_bound` requires `domain_size == trace_height`, and the
+    /// generic column leaves `quotient_len == trace_height - 1`, so
+    /// `expected_domain_size()` returns `trace_height`. Admission then requires
+    /// `quotient_len <= 2^k`, whose smallest solution for a power-of-two trace
+    /// height is `2^k == trace_height`, giving blowup 1. Every larger k gives a
+    /// smaller blowup, so no admissible profile on this path reaches blowup 2.
+    ///
+    /// This forecloses "just pick a smaller k" as a fix. A non-vacuous degree
+    /// claim on the identity path needs the FRI codeword domain separated from
+    /// the trace evaluation domain, because the two are currently one value and
+    /// are being asked to be two different sizes.
+    #[test]
+    fn no_admissible_identity_profile_reaches_blowup_two() {
+        for trace_height in [8usize, 16, 32, 64] {
+            let quotient_len = trace_height - 1;
+            let base_k = (usize::BITS - quotient_len.leading_zeros()) as u32;
+            for k in base_k..=base_k + 3 {
+                let ctx = VerificationContext {
+                    trace_height,
+                    quotient_len,
+                    log_degree_bound: k,
+                };
+                let Ok(domain) = ctx.admit() else { continue };
+                assert_eq!(
+                    domain, trace_height,
+                    "the identity path pins domain_size to trace_height"
+                );
+                let degree_bound = 1usize << k;
+                let blowup = domain / degree_bound;
+                assert!(
+                    blowup <= 1,
+                    "no admissible identity profile may reach blowup 2 \
+                     (h={trace_height} k={k} blowup={blowup})"
+                );
+            }
+        }
+    }
+
     #[test]
     fn degree_bounded_route_still_accepts_a_quotient_above_the_stated_bound() {
         let quotient = high_degree_poly(100);
