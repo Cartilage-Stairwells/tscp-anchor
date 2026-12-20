@@ -237,7 +237,10 @@ where
     challenger.observe(BabyBear::from_u64(0x4652_4955)); // "FRIU"
     let query_bits = initial_leaf_count.trailing_zeros() as usize;
     for q in 0..num_queries {
-        let expected_index = challenger.sample_uniform_bits::<true>(query_bits).ok()?;
+        let expected_index = match challenger.sample_uniform_bits::<true>(query_bits) {
+            Ok(index) => index,
+            Err(_) => return false,
+        };
         if proof.query_indices[q] != expected_index {
             return false;
         }
