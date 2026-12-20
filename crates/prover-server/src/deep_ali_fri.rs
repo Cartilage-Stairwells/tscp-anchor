@@ -1722,7 +1722,10 @@ mod degree_bound_audit {
         let mut pch = challenger();
         let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, k, &mut pch, 8)
             .expect("produce under k = 4");
-        assert_eq!(out.proof.terminal_len, 8, "four exact folds leave eight evaluations");
+        assert_eq!(
+            out.proof.terminal_len, 8,
+            "four exact folds leave eight evaluations"
+        );
 
         let mut vch = challenger();
         assert_eq!(
