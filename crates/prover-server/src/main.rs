@@ -61,6 +61,40 @@ fn required_positive_usize(var: &str) -> usize {
     parse_positive_usize(var, &raw).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// Parse the verifier-owned identity column list. The order is protocol-significant
+/// because columns are absorbed into the Fiat-Shamir transcript in that order.
+fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<Vec<u32>, String> {
+    let mut columns = Vec::new();
+    for (position, part) in raw.split(',').enumerate() {
+        let token = part.trim();
+        if token.is_empty() {
+            return Err(format!(
+                "TSCP_REQUIRED_IDENTITY_COLUMNS contains an empty entry at position {position}"
+            ));
+        }
+        let column = token.parse::<u32>().map_err(|_| {
+            format!("TSCP_REQUIRED_IDENTITY_COLUMNS entry {token:?} is not a u32")
+        })?;
+        let index = usize::try_from(column)
+            .map_err(|_| format!("identity column {column} does not fit usize"))?;
+        if index >= max_trace_width {
+            return Err(format!(
+                "identity column {column} is outside TSCP_MAX_TRACE_WIDTH={max_trace_width}"
+            ));
+        }
+        if columns.contains(&column) {
+            return Err(format!(
+                "TSCP_REQUIRED_IDENTITY_COLUMNS contains duplicate column {column}"
+            ));
+        }
+        columns.push(column);
+    }
+    if columns.is_empty() {
+        return Err("TSCP_REQUIRED_IDENTITY_COLUMNS must not be empty".to_string());
+    }
+    Ok(columns)
+}
+
 /// Build the HTTP surface.
 ///
 /// `max_request_bytes` is a verifier-owned resource policy applied at the
@@ -93,6 +127,10 @@ struct AppState {
     /// Verifier-owned protocol context. Proof-declared metadata is checked
     /// against this, never trusted as the source of truth.
     verification_context: deep_ali_fri::VerificationContext,
+    /// Exact operator-owned identity columns, in transcript order.
+    required_identity_columns: Vec<u32>,
+    /// Operator-owned upper bound on the width of an admitted identity trace.
+    max_trace_width: u64,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +230,15 @@ async fn main() {
         "TSCP_TRACE_HEIGHT / TSCP_QUOTIENT_LEN / TSCP_LOG_DEGREE_BOUND must admit an exact degree bound",
     );
 
+    let max_trace_width = required_positive_usize("TSCP_MAX_TRACE_WIDTH");
+    let required_columns_raw = std::env::var("TSCP_REQUIRED_IDENTITY_COLUMNS")
+        .expect("TSCP_REQUIRED_IDENTITY_COLUMNS must be set by the verifier operator");
+    let required_identity_columns =
+        parse_required_identity_columns(&required_columns_raw, max_trace_width)
+            .unwrap_or_else(|e| panic!("{e}"));
+    let max_trace_width =
+        u64::try_from(max_trace_width).expect("TSCP_MAX_TRACE_WIDTH must fit u64");
+
     let state = AppState {
         proving_permits: Arc::new(Semaphore::new(4)), // max 4 concurrent proofs; tune as needed
         edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(16))),
@@ -199,6 +246,8 @@ async fn main() {
         deep_ali_fri_queries,
         verifier_limits,
         verification_context,
+        required_identity_columns,
+        max_trace_width,
     };
     let max_request_bytes = required_positive_usize("TSCP_MAX_REQUEST_BYTES");
     let app = build_router(state, max_request_bytes);
@@ -287,6 +336,30 @@ async fn verify_deep_ali_full_handler(
     State(state): State<AppState>,
     Json(req): Json<deep_ali_identity_wire::WireIdentityDegreeBound>,
 ) -> impl IntoResponse {
+    // These are protocol policy, not prover-selected metadata. Check them before
+    // the decoder allocates trace rows or accepts a prover-selected column set.
+    if req.trace_width == 0 || req.trace_width > state.max_trace_width {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: format!(
+                    "trace width {} is outside verifier policy 1..={}",
+                    req.trace_width, state.max_trace_width
+                ),
+            }),
+        )
+            .into_response();
+    }
+    if req.columns != state.required_identity_columns {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: "identity columns differ from verifier-required ordered column set"
+                    .to_string(),
+            }),
+        )
+            .into_response();
+    }
     let log_degree_bound = state.verification_context.log_degree_bound;
     let (out, num_queries) = match req.decode(
         state.deep_ali_fri_queries,
@@ -664,6 +737,8 @@ mod tests {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
 
         let req = ProofRequest {
@@ -830,6 +905,8 @@ mod tests {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
 
         let mut zero = valid_wire.clone();
@@ -901,6 +978,8 @@ mod tests {
                 quotient_len: 7,
                 log_degree_bound: 3,
             },
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
         state
             .verification_context
@@ -921,6 +1000,20 @@ mod tests {
         reduced.base.num_queries = 3;
         assert_eq!(
             post_full_identity(state.clone(), &reduced).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut wrong_columns = valid_wire.clone();
+        wrong_columns.columns.pop();
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_columns).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut excessive_width = valid_wire.clone();
+        excessive_width.trace_width = 17;
+        assert_eq!(
+            post_full_identity(state.clone(), &excessive_width).await,
             StatusCode::BAD_REQUEST
         );
 
@@ -1000,6 +1093,8 @@ mod tests {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
         let app = build_router(state, 1024);
         let body = format!("{{\"filler\":\"{}\"}}", "x".repeat(8192));
@@ -1087,6 +1182,8 @@ mod golden_check {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: foreign,
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
 
         let response = verify_deep_ali_handler(State(state), Json(valid_wire))
@@ -1107,6 +1204,8 @@ mod golden_check {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
         let app = build_router(state, 1024);
         // Deliberately larger than the configured limit. The content is
@@ -1151,6 +1250,8 @@ mod golden_check {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
         build_router(state, 1 << 20)
     }
