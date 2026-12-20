@@ -262,7 +262,7 @@ This repository is suitable for research evaluation, technical due diligence, an
 
 | Component | Status |
 |---|---|
-| FRI prove/verify | In review / hardening (open issues #84, #86, #88, #102) |
+| FRI prove/verify | In review / hardening (open issues #84, #86, #88) |
 | Sumcheck (full soundness) | Complete |
 | DEEP-ALI | In review / hardening (open issues #86, #87, #96, #102; draft PRs #89–#98, #100–#101, #103–#110) |
 | Poseidon2 Fiat-Shamir | Complete |
