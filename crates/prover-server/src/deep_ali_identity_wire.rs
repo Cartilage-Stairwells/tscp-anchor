@@ -80,7 +80,9 @@ impl WireIdentityProof {
         let mut columns = Vec::with_capacity(out.queries.len());
         let mut deep_evals = Vec::with_capacity(out.deep_evals.len());
         for (i, q) in out.queries.iter().enumerate() {
-            columns.push(q.column as u32);
+            columns.push(u32::try_from(q.column).map_err(|_| WireError::LengthOverflow {
+                field: "identity column",
+            })?);
             deep_evals.push(canonical(out.deep_evals[i], "deep_evals", i)?);
         }
 
@@ -99,7 +101,9 @@ impl WireIdentityProof {
                 proof_digests.push(cells);
             }
             openings.push(WireTraceOpening {
-                index: opening.index as u64,
+                index: u64::try_from(opening.index).map_err(|_| WireError::LengthOverflow {
+                    field: "trace opening index",
+                })?,
                 row,
                 proof_digests,
             });
@@ -107,7 +111,9 @@ impl WireIdentityProof {
 
         Ok(Self {
             base,
-            trace_width: out.trace_width as u64,
+            trace_width: u64::try_from(out.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace width",
+            })?,
             trace_commitment,
             columns,
             deep_evals,
@@ -130,6 +136,9 @@ impl WireIdentityProof {
         }
 
         let order = BabyBear::ORDER_U64 as u32;
+        let trace_width = usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
+            field: "trace width",
+        })?;
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
         for digest in &self.trace_commitment {
             let mut cells = [BabyBear::ZERO; 8];
@@ -160,7 +169,9 @@ impl WireIdentityProof {
         for (i, &column) in self.columns.iter().enumerate() {
             queries.push(IdentityQuery {
                 point: base.deep_points[i],
-                column: column as usize,
+                column: usize::try_from(column).map_err(|_| WireError::LengthOverflow {
+                    field: "identity column",
+                })?,
             });
         }
 
@@ -205,7 +216,9 @@ impl WireIdentityProof {
                 proof_digests.push(cells);
             }
             openings.push(TraceRowOpening {
-                index: w.index as usize,
+                index: usize::try_from(w.index).map_err(|_| WireError::LengthOverflow {
+                    field: "trace opening index",
+                })?,
                 row,
                 proof: proof_digests,
             });
@@ -218,7 +231,7 @@ impl WireIdentityProof {
                 quotient_len: base.quotient_len,
                 domain_size: base.domain_size,
                 trace_height: base.trace_height,
-                trace_width: self.trace_width as usize,
+                trace_width,
                 trace_commitment,
                 queries,
                 deep_evals,
@@ -432,6 +445,20 @@ pub struct WireIdentityDegreeBound {
 
 impl WireIdentityDegreeBound {
     pub fn encode(out: &IdentityDegreeBoundOutput) -> Result<Self, WireError> {
+        // Validate parallel identity arrays before indexing one by another.
+        if out.queries.len() != out.deep_evals.len() {
+            return Err(WireError::DeepQueryArrayMismatch {
+                points: out.queries.len(),
+                columns: out.queries.len(),
+                evaluations: out.deep_evals.len(),
+            });
+        }
+        if out.openings.len() != out.queries.len() {
+            return Err(WireError::QueryCountMismatch {
+                declared: out.queries.len(),
+                transported: out.openings.len(),
+            });
+        }
         let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
         // The identity output is not a plain FRI output, so the base codec is fed
         // the fields it needs. Cloning here keeps `encode_bounded`'s signature and
@@ -663,6 +690,35 @@ mod bounded_identity_wire_tests {
         );
         assert_eq!(back.openings.len(), out.openings.len(), "opening count");
         assert_eq!(num_queries, 4, "the derived query count is returned");
+    }
+
+    #[test]
+    fn encoder_refuses_mismatched_parallel_identity_arrays_without_panicking() {
+        let mut out = honest_bounded_identity();
+        out.deep_evals.pop();
+        assert!(matches!(
+            WireIdentityDegreeBound::encode(&out),
+            Err(WireError::DeepQueryArrayMismatch { .. })
+        ));
+
+        let mut out = honest_bounded_identity();
+        out.openings.pop();
+        assert!(matches!(
+            WireIdentityDegreeBound::encode(&out),
+            Err(WireError::QueryCountMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn encoder_refuses_columns_that_do_not_fit_the_wire_integer() {
+        let mut out = honest_bounded_identity();
+        out.queries[0].column = usize::MAX;
+        assert!(matches!(
+            WireIdentityDegreeBound::encode(&out),
+            Err(WireError::LengthOverflow {
+                field: "identity column"
+            })
+        ));
     }
 
     #[test]
