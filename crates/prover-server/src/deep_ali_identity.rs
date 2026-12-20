@@ -13,14 +13,14 @@
 //! versioned order:
 //!
 //! 1. domain-separation tags and the statement prefix: trace height, trace
-//!    width, FRI query count, ordered identity columns, and the optional degree
-//!    bound;
+//!    width, codeword-domain size, FRI query count, ordered identity columns,
+//!    and the optional degree-bound mode;
 //! 2. the trace commitment (Merkle cap digests);
 //! 3. one transcript-derived out-of-domain point per identity column, each
 //!    absorbed after sampling;
 //! 4. the corresponding `t_i(z_i)` evaluations, absorbed before challenges;
 //! 5. one nonzero `alpha_i` per identity query;
-//! 6. the derived quotient length and codeword-domain size;
+//! 6. the alpha-dependent quotient length, absorbed before FRI challenges;
 //! 7. the quotient/FRI commitment, then FRI betas and query indices.
 //!
 //! The verifier replays the same schedule and checks, at every FRI query point
