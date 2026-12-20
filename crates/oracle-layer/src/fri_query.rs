@@ -50,6 +50,20 @@ fn sample_uniform_index<C: FieldChallenger<BabyBear>>(
     sample_uniform_index_with(domain_size, || challenger.sample())
 }
 
+/// Historical v1 query mapping. Kept only for byte/transcript compatibility
+/// with proofs produced before rejection sampling was introduced.
+fn legacy_index_from_field_sample(raw: BabyBear, domain_size: usize) -> usize {
+    debug_assert!(domain_size >= 2 && domain_size.is_power_of_two());
+    (raw.as_canonical_u32() as usize) % domain_size
+}
+
+fn sample_legacy_index<C: FieldChallenger<BabyBear>>(
+    challenger: &mut C,
+    domain_size: usize,
+) -> usize {
+    legacy_index_from_field_sample(challenger.sample(), domain_size)
+}
+
 /// Check that the supplied domain is the canonical natural-order
 /// unshifted two-adic subgroup expected by the fold map.
 fn is_canonical_domain(domain: &[BabyBear]) -> bool {
@@ -303,7 +317,11 @@ fn fri_prove_inner(
     let mut query_proofs = Vec::with_capacity(num_queries);
 
     for _ in 0..num_queries {
-        let index = sample_uniform_index(challenger, initial_leaf_count);
+        let index = if bind_profile {
+            sample_uniform_index(challenger, initial_leaf_count)
+        } else {
+            sample_legacy_index(challenger, initial_leaf_count)
+        };
         query_indices.push(index);
 
         let mut rounds_for_this_query = Vec::with_capacity(expected_rounds);
@@ -409,7 +427,11 @@ where
     }
 
     for q in 0..num_queries {
-        let expected_index = sample_uniform_index(challenger, initial_leaf_count);
+        let expected_index = if bind_profile {
+            sample_uniform_index(challenger, initial_leaf_count)
+        } else {
+            sample_legacy_index(challenger, initial_leaf_count)
+        };
         if proof.query_indices[q] != expected_index {
             return false;
         }
@@ -1632,6 +1654,20 @@ mod bounded_tests {
         assert!(
             !fri_verify_bounded(&domain, &proof, &mut vch, 4, 2, 16),
             "a proof for degree < 8 must not replay under the degree < 16 profile"
+        );
+    }
+
+    #[test]
+    fn legacy_v1_query_mapping_preserves_historical_modulo_transcript() {
+        let n = 16usize;
+        let modulus = u64::from(BabyBear::ORDER_U32);
+        let accepted_range = modulus - (modulus % n as u64);
+        let first_rejected = BabyBear::from_u64(accepted_range);
+        assert_eq!(legacy_index_from_field_sample(first_rejected, n), 0);
+        assert_eq!(
+            uniform_index_from_field_sample(first_rejected, n),
+            None,
+            "the profile-bound sampler rejects this value and consumes another challenge"
         );
     }
 
