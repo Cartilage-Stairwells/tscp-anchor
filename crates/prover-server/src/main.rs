@@ -1146,7 +1146,8 @@ mod tests {
         // but lies inside the full FRI codeword subgroup. The HTTP verifier
         // must not admit this point even though it is trace-out-of-domain.
         bad_deep_point.base.deep_points[0] =
-            crate::deep_ali_fri::primitive_root(16).as_canonical_u32();
+            u32::try_from(crate::deep_ali_fri::primitive_root(16).as_canonical_u64())
+                .expect("BabyBear canonical representative fits u32");
         assert_eq!(
             post_full_identity(state.clone(), &bad_deep_point).await,
             StatusCode::UNPROCESSABLE_ENTITY
