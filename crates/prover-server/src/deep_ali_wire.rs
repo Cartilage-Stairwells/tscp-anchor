@@ -64,6 +64,17 @@ pub enum WireError {
     /// The terminal polynomial carries more coefficients than the bound allows,
     /// or none at all.
     TerminalCoeffCount { declared: usize, max: usize },
+    /// `quotient_len` is so large that the domain size it implies does not fit
+    /// `usize`. `next_power_of_two` would panic in debug builds on such a value,
+    /// so the derivation is checked.
+    DomainDerivationOverflow { quotient_len: usize },
+    /// The transported `quotient_len` does not imply the transported
+    /// `domain_size`. The verifier derives the domain from the quotient length,
+    /// so a disagreement is a malformed claim rather than a weaker one.
+    QuotientDomainMismatch {
+        domain_size: usize,
+        expected_size: usize,
+    },
     /// A length did not fit the platform's `usize`.
     LengthOverflow { field: &'static str },
     /// A verifier request must contain a positive number of FRI queries.
@@ -116,6 +127,17 @@ impl core::fmt::Display for WireError {
             WireError::TerminalCoeffCount { declared, max } => write!(
                 f,
                 "terminal polynomial carries {declared} coefficients; the bound allows 1..={max}"
+            ),
+            WireError::DomainDerivationOverflow { quotient_len } => write!(
+                f,
+                "quotient_len {quotient_len} implies a domain size that does not fit usize"
+            ),
+            WireError::QuotientDomainMismatch {
+                domain_size,
+                expected_size,
+            } => write!(
+                f,
+                "domain_size {domain_size} is not the power of two implied by quotient_len ({expected_size})"
             ),
             WireError::LengthOverflow { field } => write!(f, "{field} length exceeds usize"),
             WireError::ZeroQueries => write!(f, "FRI query count must be positive"),
@@ -546,6 +568,25 @@ impl WireBoundedProof {
                 max: limits.max_domain_size,
             });
         }
+
+        // Scalar conversions and the quotient/domain consistency check are
+        // hoisted above every allocation. On a 32-bit target a `u64` that does
+        // not fit `usize` is refused here rather than after the canonical
+        // domain vector has been materialised, and an inconsistent quotient
+        // length never reaches the allocation at all.
+        let quotient_len = len_to_usize(self.quotient_len, "quotient_len")?;
+        let trace_height = len_to_usize(self.trace_height, "trace_height")?;
+        let expected_size = quotient_len
+            .checked_next_power_of_two()
+            .ok_or(WireError::DomainDerivationOverflow { quotient_len })?
+            .max(2);
+        if domain_size != expected_size {
+            return Err(WireError::QuotientDomainMismatch {
+                domain_size,
+                expected_size,
+            });
+        }
+
         if log_degree_bound == 0 || log_degree_bound > crate::deep_ali_fri::MAX_TWO_ADICITY {
             return Err(WireError::DegreeBoundShape(log_degree_bound));
         }
@@ -683,9 +724,9 @@ impl WireBoundedProof {
                 },
                 // Allocation last, after every admission check above.
                 domain: two_adic_domain(domain_size),
-                quotient_len: len_to_usize(self.quotient_len, "quotient_len")?,
+                quotient_len,
                 domain_size,
-                trace_height: len_to_usize(self.trace_height, "trace_height")?,
+                trace_height,
                 deep_points,
                 log_degree_bound,
             },
@@ -1011,6 +1052,43 @@ mod wire_tests {
                 bounded_limits()
             ),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn an_inconsistent_quotient_length_is_refused_before_the_domain_is_allocated() {
+        // `quotient_len` implies `domain_size`, so a disagreement is a malformed
+        // claim rather than a weaker one. The check lives in the admission block,
+        // which sits above the canonical-domain allocation, so a malformed length
+        // never reaches the allocation.
+        //
+        // The adjacent `len_to_usize` conversions are hoisted into that same
+        // block. Their `LengthOverflow` branch is unreachable on a 64-bit target
+        // because every `u64` fits `usize`, so this test pins the ordering
+        // through the portable check instead of pretending to exercise a path
+        // the host cannot take.
+        let out = honest_bounded();
+        let mut wire = WireBoundedProof::encode_bounded(&out).expect("encode");
+        wire.quotient_len *= 4;
+        assert!(matches!(
+            wire.decode_bounded(NonZeroUsize::new(8).unwrap(), bounded_limits(), 2),
+            Err(WireError::QuotientDomainMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn a_quotient_length_that_is_not_a_power_of_two_still_derives_its_domain() {
+        // Control for the test above: the check is a consistency test, not a
+        // power-of-two test. A non-power-of-two quotient length is legitimate,
+        // because the domain is its next power of two, rounded up to 2.
+        let out = honest_bounded();
+        let mut wire = WireBoundedProof::encode_bounded(&out).expect("encode");
+        wire.quotient_len = 9;
+        wire.domain_size = 16;
+        assert!(
+            wire.decode_bounded(NonZeroUsize::new(8).unwrap(), bounded_limits(), 2)
+                .is_ok(),
+            "quotient_len 9 derives domain 16, so this must be admitted"
         );
     }
 
