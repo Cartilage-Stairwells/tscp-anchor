@@ -52,7 +52,7 @@ use oracle_layer::fri_protocol::Challenger;
 use oracle_layer::fri_query::{fri_prove, fri_verify, FriProof};
 use p3_baby_bear::BabyBear;
 use p3_challenger::CanObserve;
-use p3_field::{PrimeCharacteristicRing, PrimeField64};
+use p3_field::{PrimeCharacteristicRing, PrimeField32, PrimeField64};
 
 /// Errors of the DEEP-ALI → FRI pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
