@@ -238,13 +238,8 @@ pub fn deep_ali_fri_prove_degree_bounded(
     if quotient_coeffs.is_empty() {
         return Err(BoundError::QuotientAbsent);
     }
-    check_points_out_of_domain(deep_points, trace_height)?;
     if !(1..=MAX_TWO_ADICITY).contains(&log_degree_bound) {
         return Err(BoundError::DegreeBound(log_degree_bound));
-    }
-
-    for &z in deep_points {
-        fri_challenger.observe(z);
     }
 
     let degree_bound = 1usize << log_degree_bound;
@@ -252,6 +247,11 @@ pub fn deep_ali_fri_prove_degree_bounded(
     // the claim being checked cannot be refuted.
     let n = codeword_domain_for(quotient_coeffs.len(), log_degree_bound)
         .ok_or(BoundError::DegreeBound(log_degree_bound))?;
+    check_points_outside_codeword_domain(deep_points, n)?;
+
+    for &z in deep_points {
+        fri_challenger.observe(z);
+    }
     // Terminal layer length is derived, not assumed equal to the bound. It must
     // cover a `deg < degree_bound` claim and keep the terminal degree bound
     // exact; when the blowup `n / 2^k` exceeds `2^k`, `1 << k` is too small and
@@ -351,7 +351,7 @@ pub fn deep_ali_fri_verify_degree_bounded(
         }
     }
 
-    check_points_out_of_domain(&out.deep_points, out.trace_height)?;
+    check_points_outside_codeword_domain(&out.deep_points, out.domain_size)?;
     for &z in &out.deep_points {
         fri_challenger.observe(z);
     }
@@ -713,6 +713,8 @@ pub enum BoundError {
     /// A DEEP point lies in the trace evaluation domain. The quotient at such
     /// a point divides by a vanishing difference and proves nothing.
     PointInTraceDomain { index: usize },
+    /// A DEEP point lies inside the full FRI codeword subgroup.
+    PointInCodewordDomain { index: usize },
     /// The claimed domain size is not the next power of two above the claimed
     /// quotient length (minimum 2), or the domain vector length disagrees.
     DomainMismatch {
@@ -757,6 +759,9 @@ impl core::fmt::Display for BoundError {
             }
             BoundError::PointInTraceDomain { index } => {
                 write!(f, "DEEP point {index} lies in the trace evaluation domain")
+            }
+            BoundError::PointInCodewordDomain { index } => {
+                write!(f, "DEEP point {index} lies in the FRI codeword domain")
             }
             BoundError::DomainMismatch { claimed_size, expected_size, domain_len } => write!(
                 f,
@@ -1190,6 +1195,12 @@ pub fn trace_domain_contains(z: BabyBear, height: usize) -> bool {
     z.exp_u64(height as u64) == BabyBear::ONE
 }
 
+/// Membership in the complete canonical two-adic FRI evaluation subgroup.
+pub(crate) fn codeword_domain_contains(z: BabyBear, domain_size: usize) -> bool {
+    debug_assert!(domain_size >= 2 && domain_size.is_power_of_two());
+    z.exp_u64(domain_size as u64) == BabyBear::ONE
+}
+
 /// A bound DEEP-ALI to FRI output: the FRI proof plus the point set that was
 /// observed into its transcript and the trace domain it was checked against.
 pub struct DeepAliFriBoundOutput {
@@ -1236,6 +1247,30 @@ pub(crate) fn check_points_out_of_domain(
     for (index, &z) in points.iter().enumerate() {
         if trace_domain_contains(z, trace_height) {
             return Err(BoundError::PointInTraceDomain { index });
+        }
+    }
+    Ok(())
+}
+
+/// Reject DEEP points in the full FRI evaluation domain, not merely in the
+/// smaller trace subgroup. The identity denominator is evaluated at FRI query
+/// points, so every point in the codeword subgroup must be excluded.
+pub(crate) fn check_points_outside_codeword_domain(
+    points: &[BabyBear],
+    codeword_domain_size: usize,
+) -> Result<(), BoundError> {
+    if codeword_domain_size < 2 || !codeword_domain_size.is_power_of_two()
+        || codeword_domain_size.trailing_zeros() > MAX_TWO_ADICITY
+    {
+        return Err(BoundError::DomainMismatch {
+            claimed_size: codeword_domain_size,
+            expected_size: 0,
+            domain_len: 0,
+        });
+    }
+    for (index, &z) in points.iter().enumerate() {
+        if codeword_domain_contains(z, codeword_domain_size) {
+            return Err(BoundError::PointInCodewordDomain { index });
         }
     }
     Ok(())
