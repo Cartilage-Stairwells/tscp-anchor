@@ -1,4 +1,11 @@
+pub mod deep_ali;
+pub mod deep_ali_fri;
+pub mod deep_ali_identity;
+pub mod deep_ali_identity_wire;
+pub mod deep_ali_wire;
+
 pub mod edia;
+pub mod owsl_bridge;
 
 #[cfg(test)]
 mod tests {
