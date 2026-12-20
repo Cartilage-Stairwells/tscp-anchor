@@ -46,7 +46,7 @@ use oracle_layer::fri_query::{
 };
 use oracle_layer::merkle::Commitment;
 use p3_baby_bear::BabyBear;
-use p3_challenger::{CanObserve, CanSample, FieldChallenger};
+use p3_challenger::{CanObserve, CanSample, CanSampleUniformBits, FieldChallenger};
 use p3_commit::{BatchOpeningRef, Mmcs};
 use p3_field::PrimeCharacteristicRing;
 use p3_matrix::dense::RowMajorMatrix;
@@ -1062,7 +1062,10 @@ pub fn verify_identity_degree_bounded<C>(
     limits: crate::deep_ali_fri::VerifierLimits,
 ) -> Result<(), IdentityError>
 where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
 {
     if !(1..=crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
         return Err(IdentityError::Bound(BoundError::DegreeBound(
