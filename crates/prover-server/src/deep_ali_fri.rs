@@ -1955,7 +1955,9 @@ mod degree_bound_audit {
         assert_eq!(out.proof.terminal_len, 2);
         assert_eq!(
             out.proof.roots.len(),
-            out.domain_size.trailing_zeros() as usize - 4 + 1
+            out.domain_size.trailing_zeros() as usize
+                - out.proof.terminal_len.trailing_zeros() as usize
+                + 1
         );
         let mut vch = challenger();
         assert_eq!(
