@@ -1,12 +1,11 @@
 //! Wire format for the fully bound path (membership + trace commitment +
 //! checked DEEP-ALI identity), exposed at `POST /verify/deep-ali/full`.
 //!
-//! The quotient proof is carried by the existing `WireBoundProof` codec, so the
-//! invariants already established there — canonical residues, derived domain,
-//! transported query count — apply unchanged. This module adds only what the
-//! identity check needs: the trace commitment, the query metadata the weights
-//! are sampled from, the transported DEEP evaluations, and one authenticated
-//! trace opening per sampled index.
+//! The quotient proof uses the existing `WireBoundedProof` structural codec
+//! for canonical residues, domain and query admission, with an identity-specific
+//! terminal degree cap derived from the trace height. This module adds the trace
+//! commitment, query metadata, transported DEEP evaluations, and one
+//! authenticated trace opening per sampled index.
 
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
@@ -483,7 +482,8 @@ pub struct WireIdentityDegreeBound {
     /// `t_i(z_i)`, one per query, in query order.
     pub deep_evals: Vec<u32>,
     pub openings: Vec<WireTraceOpening>,
-    /// `k` in "the quotient is close to a polynomial of degree < 2^k".
+    /// Trusted power-of-two codeword envelope exponent. Decode derives the
+    /// quotient cap as `min(2^k, trace_height - 1)`.
     pub log_degree_bound: u32,
 }
 
