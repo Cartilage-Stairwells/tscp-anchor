@@ -289,23 +289,43 @@ async fn verify_deep_ali_full_handler(
 ) -> impl IntoResponse {
     let log_degree_bound = state.verification_context.log_degree_bound;
     let (out, num_queries) = match req.decode(
-        state.deep_ali_fri_queries, log_degree_bound, state.verifier_limits,
+        state.deep_ali_fri_queries,
+        log_degree_bound,
+        state.verifier_limits,
     ) {
         Ok(v) => v,
-        Err(e) => return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response(),
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response()
+        }
     };
     if let Err(e) = state.verification_context.bind_codeword(
-        out.trace_height, out.quotient_len, out.domain_size,
+        out.trace_height,
+        out.quotient_len,
+        out.domain_size,
     ) {
-        return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::Wire { error: e.to_string() })).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: e.to_string(),
+            }),
+        )
+            .into_response();
     }
     let mut challenger =
         oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
     match deep_ali_identity::verify_identity_degree_bounded(
-        &out, log_degree_bound, &mut challenger, num_queries, state.verifier_limits,
+        &out,
+        log_degree_bound,
+        &mut challenger,
+        num_queries,
+        state.verifier_limits,
     ) {
         Ok(()) => (StatusCode::OK, Json(VerifyVerdict::Ok { num_queries })).into_response(),
-        Err(e) => (StatusCode::UNPROCESSABLE_ENTITY, Json(VerifyVerdict::from_identity(e))).into_response(),
+        Err(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(VerifyVerdict::from_identity(e)),
+        )
+            .into_response(),
     }
 }
 
@@ -877,55 +897,93 @@ mod tests {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: deep_ali_fri::VerificationContext {
-                trace_height: 8, quotient_len: 7, log_degree_bound: 3,
+                trace_height: 8,
+                quotient_len: 7,
+                log_degree_bound: 3,
             },
         };
-        state.verification_context.admit().expect("trusted profile is admissible");
+        state
+            .verification_context
+            .admit()
+            .expect("trusted profile is admissible");
 
         let mut zero = valid_wire.clone();
         zero.base.num_queries = 0;
         zero.base.proof.query_proofs.clear();
         zero.base.proof.query_indices.clear();
         zero.openings.clear();
-        assert_eq!(post_full_identity(state.clone(), &zero).await, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            post_full_identity(state.clone(), &zero).await,
+            StatusCode::BAD_REQUEST
+        );
 
         let mut reduced = valid_wire.clone();
         reduced.base.num_queries = 3;
-        assert_eq!(post_full_identity(state.clone(), &reduced).await, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            post_full_identity(state.clone(), &reduced).await,
+            StatusCode::BAD_REQUEST
+        );
 
         let mut wrong_bound = valid_wire.clone();
         wrong_bound.log_degree_bound = 2;
-        assert_eq!(post_full_identity(state.clone(), &wrong_bound).await, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_bound).await,
+            StatusCode::BAD_REQUEST
+        );
 
         let mut wrong_terminal_shape = valid_wire.clone();
         wrong_terminal_shape.base.terminal_len *= 2;
-        assert_eq!(post_full_identity(state.clone(), &wrong_terminal_shape).await, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_terminal_shape).await,
+            StatusCode::BAD_REQUEST
+        );
 
         let mut excess_terminal = valid_wire.clone();
         excess_terminal.base.terminal_coeffs = vec![0; 64];
-        assert_eq!(post_full_identity(state.clone(), &excess_terminal).await, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            post_full_identity(state.clone(), &excess_terminal).await,
+            StatusCode::BAD_REQUEST
+        );
 
         let mut wrong_context = state.clone();
         wrong_context.verification_context.quotient_len = 6;
-        wrong_context.verification_context.admit().expect("foreign profile is admissible");
-        assert_eq!(post_full_identity(wrong_context, &valid_wire).await, StatusCode::BAD_REQUEST);
+        wrong_context
+            .verification_context
+            .admit()
+            .expect("foreign profile is admissible");
+        assert_eq!(
+            post_full_identity(wrong_context, &valid_wire).await,
+            StatusCode::BAD_REQUEST
+        );
 
         let mut bad_root = valid_wire.clone();
         bad_root.base.proof.roots[0][0][0] ^= 1;
-        assert_eq!(post_full_identity(state.clone(), &bad_root).await, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            post_full_identity(state.clone(), &bad_root).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
 
         let mut bad_index = valid_wire.clone();
         let original = bad_index.base.proof.query_indices[0];
         bad_index.base.proof.query_indices[0] = (original + 1) % bad_index.base.domain_size;
-        assert_eq!(post_full_identity(state.clone(), &bad_index).await, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            post_full_identity(state.clone(), &bad_index).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
 
         let mut bad_deep_eval = valid_wire.clone();
         bad_deep_eval.deep_evals[0] = (bad_deep_eval.deep_evals[0] + 1) % 2013265921;
-        assert_eq!(post_full_identity(state.clone(), &bad_deep_eval).await, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            post_full_identity(state.clone(), &bad_deep_eval).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
 
         let mut bad_opening = valid_wire.clone();
         bad_opening.openings[0].row[0] = (bad_opening.openings[0].row[0] + 1) % 2013265921;
-        assert_eq!(post_full_identity(state.clone(), &bad_opening).await, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            post_full_identity(state.clone(), &bad_opening).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
 
         assert_eq!(post_full_identity(state, &valid_wire).await, StatusCode::OK);
     }

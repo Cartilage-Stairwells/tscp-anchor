@@ -507,7 +507,8 @@ impl WireIdentityDegreeBound {
     ) -> Result<(IdentityDegreeBoundOutput, usize), WireError> {
         if self.log_degree_bound != required_log_degree_bound {
             return Err(WireError::DegreeBoundMismatch {
-                claimed: self.log_degree_bound, required: required_log_degree_bound,
+                claimed: self.log_degree_bound,
+                required: required_log_degree_bound,
             });
         }
         // The trusted exponent constrains terminal shape before allocation.
@@ -671,7 +672,10 @@ mod bounded_identity_wire_tests {
         wire.log_degree_bound = 2;
         assert!(matches!(
             wire.decode(queries(), 3, limits()),
-            Err(WireError::DegreeBoundMismatch { claimed: 2, required: 3 })
+            Err(WireError::DegreeBoundMismatch {
+                claimed: 2,
+                required: 3
+            })
         ));
     }
 
