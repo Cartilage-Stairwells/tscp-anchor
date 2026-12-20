@@ -247,6 +247,17 @@ pub fn deep_ali_fri_prove_degree_bounded(
     let n = codeword_domain_for(quotient_coeffs.len(), log_degree_bound)
         .ok_or(BoundError::DegreeBound(log_degree_bound))?;
     check_points_outside_codeword_domain(deep_points, n)?;
+    check_points_distinct(deep_points)?;
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        true,
+        trace_height,
+        quotient_coeffs.len(),
+        n,
+        log_degree_bound,
+        num_queries,
+        deep_points.len(),
+    );
 
     for &z in deep_points {
         fri_challenger.observe(z);
@@ -350,6 +361,17 @@ pub fn deep_ali_fri_verify_degree_bounded(
     }
 
     check_points_outside_codeword_domain(&out.deep_points, out.domain_size)?;
+    check_points_distinct(&out.deep_points)?;
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        true,
+        out.trace_height,
+        out.quotient_len,
+        out.domain_size,
+        log_degree_bound,
+        num_queries,
+        out.deep_points.len(),
+    );
     for &z in &out.deep_points {
         fri_challenger.observe(z);
     }
@@ -713,6 +735,8 @@ pub enum BoundError {
     PointInTraceDomain { index: usize },
     /// A DEEP point lies inside the full FRI codeword subgroup.
     PointInCodewordDomain { index: usize },
+    /// Two DEEP queries use the same point, collapsing the product denominator.
+    DuplicateDeepPoint { first: usize, second: usize },
     /// The claimed domain size is not the next power of two above the claimed
     /// quotient length (minimum 2), or the domain vector length disagrees.
     DomainMismatch {
@@ -760,6 +784,9 @@ impl core::fmt::Display for BoundError {
             }
             BoundError::PointInCodewordDomain { index } => {
                 write!(f, "DEEP point {index} lies in the FRI codeword domain")
+            }
+            BoundError::DuplicateDeepPoint { first, second } => {
+                write!(f, "DEEP points {first} and {second} are duplicates")
             }
             BoundError::DomainMismatch { claimed_size, expected_size, domain_len } => write!(
                 f,
@@ -1253,7 +1280,65 @@ pub(crate) fn check_points_out_of_domain(
 /// Reject DEEP points in the full FRI evaluation domain, not merely in the
 /// smaller trace subgroup. The identity denominator is evaluated at FRI query
 /// points, so every point in the codeword subgroup must be excluded.
-pub(crate) fn check_points_outside_codeword_domain(
+pub(crate) fn check_points_distinct(points: &[BabyBear]) -> Result<(), BoundError> {
+    for i in 0..points.len() {
+        for j in (i + 1)..points.len() {
+            if points[i] == points[j] {
+                return Err(BoundError::DuplicateDeepPoint {
+                    first: i,
+                    second: j,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bind the statement inputs for the quotient-only DEEP-ALI route before
+/// observing its externally supplied DEEP points. Numeric IDs are draft
+/// protocol identifiers, not a frozen production profile.
+fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
+    challenger: &mut C,
+    bounded: bool,
+    trace_height: usize,
+    quotient_len: usize,
+    domain_size: usize,
+    log_degree_bound: u32,
+    num_queries: usize,
+    deep_point_count: usize,
+) {
+    let values = [
+        0x54534350u64, // TSCP
+        0x4445414c,    // DEEP
+        0x46524931,    // FRI1
+        0x52415731,    // RAW1: caller-supplied DEEP statement points
+        1,             // transcript profile version
+        if bounded { 2 } else { 1 },
+        1,             // BabyBear field identifier
+        1,             // Merkle commitment identifier
+        0,             // unshifted two-adic subgroup/coset identifier
+        1,             // caller-supplied point statement encoding
+        1,             // rejection-sampled FRI query indices
+        1,             // FRI queries with replacement
+        u64::try_from(trace_height).expect("trace height fits u64"),
+        u64::try_from(quotient_len).expect("quotient length fits u64"),
+        u64::try_from(domain_size).expect("domain size fits u64"),
+        u64::from(log_degree_bound),
+        u64::try_from(num_queries).expect("query count fits u64"),
+        u64::try_from(deep_point_count).expect("DEEP point count fits u64"),
+    ];
+    for value in values {
+        assert!(
+            value < BabyBear::ORDER_U64,
+            "DEEP-ALI transcript profile values must be canonical BabyBear elements"
+        );
+        challenger.observe(BabyBear::from_u64(value));
+    }
+    challenger.observe(primitive_root(trace_height));
+    challenger.observe(primitive_root(domain_size));
+}
+
+fn check_points_outside_codeword_domain(
     points: &[BabyBear],
     codeword_domain_size: usize,
 ) -> Result<(), BoundError> {
@@ -1293,6 +1378,19 @@ pub fn deep_ali_fri_prove_bound(
         return Err(BoundError::QuotientAbsent);
     }
     check_points_out_of_domain(deep_points, trace_height)?;
+    check_points_distinct(deep_points)?;
+
+    let n = quotient_coeffs.len().next_power_of_two().max(2);
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        false,
+        trace_height,
+        quotient_coeffs.len(),
+        n,
+        0,
+        num_queries,
+        deep_points.len(),
+    );
 
     // Binding step: the points enter the transcript BEFORE the commitment, so
     // the betas and query indices depend on them and a substituted point set
@@ -1301,7 +1399,6 @@ pub fn deep_ali_fri_prove_bound(
         fri_challenger.observe(z);
     }
 
-    let n = quotient_coeffs.len().next_power_of_two().max(2);
     let mut padded = quotient_coeffs.to_vec();
     padded.resize(n, BabyBear::ZERO);
 
@@ -1364,6 +1461,17 @@ pub fn deep_ali_fri_verify_bound(
     }
 
     check_points_out_of_domain(&out.deep_points, out.trace_height)?;
+    check_points_distinct(&out.deep_points)?;
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        false,
+        out.trace_height,
+        out.quotient_len,
+        out.domain_size,
+        0,
+        num_queries,
+        out.deep_points.len(),
+    );
 
     for &z in &out.deep_points {
         fri_challenger.observe(z);
