@@ -1281,9 +1281,9 @@ pub(crate) fn check_points_out_of_domain(
 /// smaller trace subgroup. The identity denominator is evaluated at FRI query
 /// points, so every point in the codeword subgroup must be excluded.
 pub(crate) fn check_points_distinct(points: &[BabyBear]) -> Result<(), BoundError> {
-    for i in 0..points.len() {
-        for j in (i + 1)..points.len() {
-            if points[i] == points[j] {
+    for (i, first) in points.iter().enumerate() {
+        for (j, second) in points.iter().enumerate().skip(i + 1) {
+            if first == second {
                 return Err(BoundError::DuplicateDeepPoint {
                     first: i,
                     second: j,
