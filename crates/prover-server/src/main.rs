@@ -1376,10 +1376,7 @@ mod golden_check {
 
     #[test]
     fn required_identity_columns_are_ordered_unique_and_bounded() {
-        assert_eq!(
-            parse_required_identity_columns("0, 1", 2),
-            Ok(vec![0, 1])
-        );
+        assert_eq!(parse_required_identity_columns("0, 1", 2), Ok(vec![0, 1]));
         assert_eq!(
             parse_required_identity_columns("1,0", 2),
             Ok(vec![1, 0]),
