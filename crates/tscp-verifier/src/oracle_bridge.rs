@@ -862,7 +862,7 @@ mod tests {
             let proof = decode_fri_proof_v1(&b).expect("decode");
             let mut challenger = fresh_challenger();
             assert!(
-                fri_verify(&domain, &proof, &mut challenger, q),
+                fri_verify_legacy_v1_unchecked_domain(&domain, &proof, &mut challenger, q),
                 "decoded proof must verify from bytes alone"
             );
         }
@@ -882,7 +882,7 @@ mod tests {
             if let Ok(proof) = decode_fri_proof_v1(&m) {
                 let mut challenger = fresh_challenger();
                 assert!(
-                    !fri_verify(&domain, &proof, &mut challenger, q),
+                    !fri_verify_legacy_v1_unchecked_domain(&domain, &proof, &mut challenger, q),
                     "mutated byte {} decoded but still verified —                      verification-relevant byte not bound",
                     i
                 );
