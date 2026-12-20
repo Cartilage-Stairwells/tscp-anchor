@@ -1692,6 +1692,31 @@ mod degree_bound_audit {
     /// `floor((2^k - 1) / 2^rounds) + 1`. A degree-100 quotient cannot
     /// reproduce the committed terminal root at that length, so it is refused.
     #[test]
+    fn bounded_verifier_rejects_a_point_in_codeword_domain_but_outside_trace_domain() {
+        let quotient = high_degree_poly(9);
+        let mut pch = challenger();
+        let mut out = deep_ali_fri_prove_degree_bounded(
+            &quotient,
+            &[point(31)],
+            8,
+            3,
+            &mut pch,
+            4,
+        )
+        .expect("produce an honest bounded proof");
+        let z = primitive_root(out.domain_size);
+        assert!(!trace_domain_contains(z, out.trace_height));
+        assert!(codeword_domain_contains(z, out.domain_size));
+        out.deep_points[0] = z;
+
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, 3, &mut vch, 4, TEST_LIMITS),
+            Err(BoundError::PointInCodewordDomain { index: 0 })
+        );
+    }
+
+    #[test]
     fn bounded_verifier_rejects_degree_100_under_a_degree_16_claim() {
         let quotient = high_degree_poly(100);
         let points = vec![BabyBear::from_u64(31)];
