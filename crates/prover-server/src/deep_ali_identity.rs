@@ -453,8 +453,8 @@ pub fn prove_identity_bound(
 
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
     for &column in columns {
-        // The expanded FRI codeword domain is the exclusion set for this path.
-        let point = sample_out_of_domain(challenger, n);
+        // The unbounded quotient domain is no larger than the trace domain.
+        let point = sample_out_of_domain(challenger, height);
         challenger.observe(point);
         queries.push(IdentityQuery { point, column });
     }
@@ -632,7 +632,8 @@ pub fn prove_identity_degree_bounded(
 
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
     for &column in columns {
-        let point = sample_out_of_domain(challenger, height);
+        // The expanded FRI codeword domain is the exclusion set for this path.
+        let point = sample_out_of_domain(challenger, n);
         challenger.observe(point);
         queries.push(IdentityQuery { point, column });
     }
