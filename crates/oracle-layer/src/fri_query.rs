@@ -3,7 +3,7 @@ use crate::fri::{fold_domain, fri_fold_step};
 use crate::fri_protocol::{Challenger, FriCommitment};
 use crate::merkle::{verify_opening, Commitment, MerkleOpening, MerkleTree};
 use p3_baby_bear::BabyBear;
-use p3_challenger::{CanObserve, CanSample, FieldChallenger};
+use p3_challenger::{CanObserve, CanSample, CanSampleUniformBits, FieldChallenger, ResamplingError};
 #[allow(unused_imports)]
 use p3_field::{Field, PrimeCharacteristicRing, PrimeField32, PrimeField64};
 
@@ -194,7 +194,10 @@ pub fn fri_verify<C>(
     num_queries: usize,
 ) -> bool
 where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
 {
     let initial_leaf_count = domain.len();
     if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
@@ -228,9 +231,13 @@ where
         domains.push(current_domain.clone());
     }
 
+    // Match the prover's versioned, rejection-backed uniform query sampler.
+    challenger.observe(BabyBear::from_u64(0x4652_4955)); // "FRIU"
+    let query_bits = initial_leaf_count.trailing_zeros() as usize;
     for q in 0..num_queries {
-        let raw: BabyBear = challenger.sample();
-        let expected_index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
+        let expected_index = challenger
+            .sample_uniform_bits::<true>(query_bits)
+            .ok()?;
         if proof.query_indices[q] != expected_index {
             return false;
         }
@@ -1166,11 +1173,16 @@ pub fn fri_prove_bounded(
     terminal_coeffs.truncate(max_terminal_coeffs);
 
     let initial_leaf_count = trees[0].leaves.len();
+    let query_bits = initial_leaf_count.trailing_zeros() as usize;
     let mut query_indices = Vec::with_capacity(num_queries);
     let mut query_proofs = Vec::with_capacity(num_queries);
+    // Version the bounded query sampler and use rejection-backed uniform bits.
+    // The legacy FRI API retains its v1 field-modulo mapping for compatibility.
+    challenger.observe(BabyBear::from_u64(0x4652_4955)); // "FRIU"
     for _ in 0..num_queries {
-        let raw: BabyBear = challenger.sample();
-        let index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
+        let index = challenger
+            .sample_uniform_bits::<true>(query_bits)
+            .expect("a supported power-of-two FRI domain has uniform BabyBear bits");
         query_indices.push(index);
         let mut rounds_for_this_query = Vec::with_capacity(rounds);
         for r in 0..rounds {
@@ -1321,7 +1333,10 @@ pub fn fri_verify_bounded<C>(
     degree_bound: usize,
 ) -> bool
 where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
 {
     fri_verify_bounded_terminal(
         domain,
