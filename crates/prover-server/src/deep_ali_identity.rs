@@ -350,7 +350,8 @@ fn observe_identity_profile<C: CanObserve<BabyBear>>(
         1, // FRI queries sampled with replacement
         u64::try_from(profile.trace_height).expect("trace height fits u64"),
         u64::try_from(profile.trace_width).expect("trace width fits u64"),
-        u64::try_from(profile.trace_commitment_domain_size).expect("trace commitment domain fits u64"),
+        u64::try_from(profile.trace_commitment_domain_size)
+            .expect("trace commitment domain fits u64"),
         u64::from(profile.log_degree_bound),
         u64::try_from(profile.num_fri_queries).expect("FRI query count fits u64"),
         u64::try_from(profile.num_identity_queries).expect("identity query count fits u64"),
@@ -1282,9 +1283,13 @@ mod identity_tests {
         observe_identity_profile(
             &mut k3,
             IdentityTranscriptProfile {
-                bounded: true, trace_height: 8, trace_width: 2,
-                trace_commitment_domain_size: 16, log_degree_bound: 3,
-                num_fri_queries: 4, num_identity_queries: 2,
+                bounded: true,
+                trace_height: 8,
+                trace_width: 2,
+                trace_commitment_domain_size: 16,
+                log_degree_bound: 3,
+                num_fri_queries: 4,
+                num_identity_queries: 2,
             },
         );
         let k3_challenge: BabyBear = k3.sample();
@@ -1293,9 +1298,13 @@ mod identity_tests {
         observe_identity_profile(
             &mut k4,
             IdentityTranscriptProfile {
-                bounded: true, trace_height: 8, trace_width: 2,
-                trace_commitment_domain_size: 16, log_degree_bound: 4,
-                num_fri_queries: 4, num_identity_queries: 2,
+                bounded: true,
+                trace_height: 8,
+                trace_width: 2,
+                trace_commitment_domain_size: 16,
+                log_degree_bound: 4,
+                num_fri_queries: 4,
+                num_identity_queries: 2,
             },
         );
         let k4_challenge: BabyBear = k4.sample();
