@@ -65,6 +65,13 @@ impl WireIdentityProof {
                 evaluations: out.deep_evals.len(),
             });
         }
+        // Trace openings follow FRI query indices, not DEEP identity queries.
+        if out.openings.len() != out.proof.query_indices.len() {
+            return Err(WireError::QueryCountMismatch {
+                declared: out.proof.query_indices.len(),
+                transported: out.openings.len(),
+            });
+        }
         let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
         let base = WireBoundProof::encode_parts(
             &out.proof,
@@ -781,6 +788,21 @@ mod bounded_identity_wire_tests {
                 field: "Merkle path digests",
                 ..
             })
+        ));
+    }
+
+    #[test]
+    fn encoder_requires_one_trace_opening_per_fri_query() {
+        let mut out = honest_bounded_identity();
+        let required = out.proof.query_indices.len();
+        assert_eq!(out.openings.len(), required);
+        out.openings.pop();
+        assert!(matches!(
+            WireIdentityDegreeBound::encode(&out),
+            Err(WireError::QueryCountMismatch {
+                declared,
+                transported
+            }) if declared == required && transported + 1 == required
         ));
     }
 
