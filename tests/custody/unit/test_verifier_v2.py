@@ -386,6 +386,49 @@ class StrictVerifierTests(unittest.TestCase):
         self.assertEqual(result.invariant_results["I7"], "HOLD")
         self.assertNotEqual(result.disposition, "LIMITED")
 
+    def test_sse_isa_family_requires_hardware_specific_class(self):
+        for backend in ("sse", "sse2", "sse3", "ssse3", "sse4", "sse4.1", "sse4.2"):
+            with self.subTest(backend=backend):
+                def patch(receipt):
+                    receipt["execution"].update(
+                        requested_backend=backend, executed_backend=backend
+                    )
+
+                def bind_target(evidence):
+                    evidence["payload"].update(
+                        requested_backend=backend,
+                        executed_backend=backend,
+                        claimed_symbol="sse_kernel",
+                        executed_symbol="sse_kernel",
+                    )
+
+                def bind_execution(evidence):
+                    evidence["payload"]["executed_backend"] = backend
+
+                self.path, _ = make_case(
+                    self.root,
+                    patch,
+                    {"TARGET_BINDING": bind_target, "EXECUTION_RECORD": bind_execution},
+                )
+                result = self.verify()
+                self.assertIn("E_RECEIPT_CLASS_MISMATCH", result.reason_codes)
+                self.assertEqual(result.invariant_results["I4"], "HOLD")
+                self.assertEqual(result.invariant_results["I7"], "HOLD")
+                self.assertNotEqual(result.disposition, "LIMITED")
+
+    def test_hardware_isa_detection_avoids_unrelated_substrings(self):
+        for backend in ("passenger", "message-queue", "scalar", "baseline"):
+            with self.subTest(backend=backend):
+                self.path, _ = make_case(
+                    self.root,
+                    lambda receipt: receipt["execution"].update(
+                        requested_backend=backend, executed_backend=backend
+                    ),
+                )
+                result = self.verify()
+                self.assertNotIn("E_RECEIPT_CLASS_MISMATCH", result.reason_codes)
+                self.assertEqual(result.disposition, "LIMITED")
+
     def test_first_gate_must_not_claim_predecessor(self):
         def patch(evidence):
             evidence["payload"]["predecessor_id"] = "unbound-predecessor"
