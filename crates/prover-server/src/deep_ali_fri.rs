@@ -1845,6 +1845,61 @@ mod degree_bound_audit {
         );
     }
 
+    /// RECORDED OBSERVATION (2026-12-19), refining the vacuity note below.
+    ///
+    /// FRI's low-degree test needs redundancy: the evaluation domain must be
+    /// larger than the degree bound, `blowup = domain_size / 2^k > 1`. With
+    /// `blowup <= 1`, any codeword of length `domain_size` is already a polynomial
+    /// of degree below `domain_size <= 2^k`, so the claim cannot be false and
+    /// there is nothing to test.
+    ///
+    /// `VerificationContext::admit` requires `quotient_len <= 2^k`, and
+    /// `domain_size == next_pow2(quotient_len)`, hence `domain_size <= 2^k` and
+    /// `blowup <= 1` for every admitted context. The admission rule therefore
+    /// pins exactly the regime in which the degree test is vacuous.
+    ///
+    /// The verifier is not at fault. Judged directly, it refuses degree 100 under
+    /// a `degree < 16` claim, which is the blowup-8 case in
+    /// `audit_bounded_degree_claim_is_enforced_across_degrees`. What removes the
+    /// test's redundancy is the relationship among `quotient_len`, `domain_size`
+    /// and the bound, not the verifier.
+    ///
+    /// Consequence for condition D: still open, and owner-reserved. No change is
+    /// proposed here.
+    #[test]
+    fn an_admitted_context_forces_blowup_at_most_one() {
+        for (quotient_len, k) in [(2usize, 1u32), (4, 2), (7, 3), (16, 4), (100, 7)] {
+            let ctx = VerificationContext {
+                trace_height: 128,
+                quotient_len,
+                log_degree_bound: k,
+            };
+            let domain = ctx.admit().expect("profile is admissible");
+            let degree_bound = 1usize << k;
+            assert!(
+                domain <= degree_bound,
+                "admit must imply domain_size <= 2^k for q={quotient_len} k={k}"
+            );
+            let blowup = domain / degree_bound;
+            assert!(
+                blowup <= 1,
+                "an admitted context must not exceed blowup 1 (q={quotient_len} k={k} blowup={blowup})"
+            );
+        }
+
+        // The non-vacuous contrast: blowup 8 needs `quotient_len > 2^k`, and
+        // admission refuses that shape, so it never reaches the verifier.
+        let non_vacuous = VerificationContext {
+            trace_height: 128,
+            quotient_len: 101,
+            log_degree_bound: 4,
+        };
+        assert!(
+            non_vacuous.admit().is_err(),
+            "a blowup-8 profile is inadmissible under the current rule"
+        );
+    }
+
     #[test]
     fn degree_bounded_route_still_accepts_a_quotient_above_the_stated_bound() {
         let quotient = high_degree_poly(100);
