@@ -1315,6 +1315,7 @@ fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
         1,             // transcript profile version
         if bounded { 2 } else { 1 },
         1, // BabyBear field identifier
+        1, // DuplexChallenger<BabyBear, Poseidon2BabyBear<16>, 16, 8>
         1, // Merkle commitment identifier
         0, // unshifted two-adic subgroup/coset identifier
         1, // caller-supplied point statement encoding
