@@ -1153,6 +1153,17 @@ mod tests {
             StatusCode::UNPROCESSABLE_ENTITY
         );
 
+        assert!(
+            valid_wire.base.deep_points.len() >= 2,
+            "the identity fixture must carry multiple DEEP queries"
+        );
+        let mut duplicate_deep_point = valid_wire.clone();
+        duplicate_deep_point.base.deep_points[1] = duplicate_deep_point.base.deep_points[0];
+        assert_eq!(
+            post_full_identity(state.clone(), &duplicate_deep_point).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
         let mut bad_deep_eval = valid_wire.clone();
         bad_deep_eval.deep_evals[0] = (bad_deep_eval.deep_evals[0] + 1) % 2013265921;
         assert_eq!(
