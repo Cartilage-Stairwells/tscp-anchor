@@ -8,26 +8,33 @@
 //! rate 8). A verifier could not re-derive the weights, so accepting them
 //! from the wire would have been no check at all.
 //!
-//! Here both are derived from the single oracle-layer challenger in a fixed
-//! order:
+//! Here both are derived from one oracle-layer challenger in a fixed,
+//! versioned order:
 //!
-//! 1. the trace commitment (Merkle cap digests);
-//! 2. per DEEP query, its point and its column index;
-//! 3. `alpha_i` per query, sampled in order;
-//! 4. the quotient commitment, then FRI betas and query indices.
+//! 1. domain-separation tags and the statement prefix: trace height, trace
+//!    width, FRI query count, ordered identity columns, and the optional degree
+//!    bound;
+//! 2. the trace commitment (Merkle cap digests);
+//! 3. one transcript-derived out-of-domain point per identity column, each
+//!    absorbed after sampling;
+//! 4. the corresponding `t_i(z_i)` evaluations, absorbed before challenges;
+//! 5. one nonzero `alpha_i` per identity query;
+//! 6. the derived quotient length and codeword-domain size;
+//! 7. the quotient/FRI commitment, then FRI betas and query indices.
 //!
-//! The verifier replays 1-3 and checks, at every FRI query point `x`:
+//! The verifier replays the same schedule and checks, at every FRI query point
+//! `x` in the codeword domain:
 //!
 //! ```text
 //! q(x) * PROD_k (x - z_k) == SUM_i alpha_i * (t_i(x) - t_i(z_i)) * PROD_{k != i} (x - z_k)
 //! ```
 //!
-//! `t_i(x)` comes from the opened trace row at `x` (the quotient domain and the
-//! trace domain are both the size-`h` two-adic subgroup, so a domain point is a
-//! trace row index). `t_i(z_i)` is transported, and it is admissible only
-//! because this identity holds at points the prover did not choose: that is the
-//! DEEP argument. The out-of-domain rule keeps `PROD_k (x - z_k)` non-zero, so
-//! the check cannot degenerate to `0 == 0`.
+//! `t_i(x)` comes from the authenticated trace opening at the sampled codeword
+//! index. The trace polynomial still has `trace_height` rows; it is evaluated
+//! and committed over the expanded codeword domain, of which the trace subgroup
+//! is a divisor. `t_i(z_i)` is transported but transcript-bound before the
+//! random weights are drawn. The out-of-domain rule keeps
+//! `PROD_k (x - z_k)` non-zero, so the check cannot degenerate to `0 == 0`.
 
 use batch_merkle::{new_batch_merkle, BatchMerkle};
 use oracle_layer::fft::Radix2Interpolator;
