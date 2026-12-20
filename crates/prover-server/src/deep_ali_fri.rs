@@ -1596,6 +1596,31 @@ mod bound_tests {
     // ── Round trip ──────────────────────────────────────────────────────
 
     #[test]
+    fn duplicate_deep_points_are_rejected() {
+        assert_eq!(
+            check_points_distinct(&[point(31), point(31)]),
+            Err(BoundError::DuplicateDeepPoint {
+                first: 0,
+                second: 1
+            })
+        );
+        assert_eq!(check_points_distinct(&[point(31), point(37)]), Ok(()));
+    }
+
+    #[test]
+    fn bounded_prover_rejects_duplicate_deep_points() {
+        let points = [point(31), point(31)];
+        let mut ch = challenger();
+        assert_eq!(
+            deep_ali_fri_prove_degree_bounded(&quotient(), &points, 8, 3, &mut ch, 4).err(),
+            Some(BoundError::DuplicateDeepPoint {
+                first: 0,
+                second: 1
+            })
+        );
+    }
+
+    #[test]
     fn bounded_prover_rejects_a_point_in_codeword_domain_but_outside_trace_domain() {
         let h = 8usize;
         let n = 16usize;
@@ -1819,6 +1844,24 @@ mod degree_bound_audit {
         assert_eq!(
             deep_ali_fri_verify_degree_bounded(&out, 3, &mut vch, 4, TEST_LIMITS),
             Err(BoundError::PointInCodewordDomain { index: 0 })
+        );
+    }
+
+    #[test]
+    fn bounded_verifier_rejects_duplicate_deep_points() {
+        let points = [point(31), point(37)];
+        assert!(points.iter().all(|z| !codeword_domain_contains(*z, 16)));
+        let mut pch = challenger();
+        let mut out = deep_ali_fri_prove_degree_bounded(&quotient(), &points, 8, 3, &mut pch, 4)
+            .expect("produce an honest bounded proof");
+        out.deep_points[1] = out.deep_points[0];
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, 3, &mut vch, 4, TEST_LIMITS),
+            Err(BoundError::DuplicateDeepPoint {
+                first: 0,
+                second: 1
+            })
         );
     }
 
