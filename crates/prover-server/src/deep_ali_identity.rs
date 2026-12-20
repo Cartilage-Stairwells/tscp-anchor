@@ -342,8 +342,7 @@ fn observe_identity_profile<C: CanObserve<BabyBear>>(
         1, // FRI queries sampled with replacement
         u64::try_from(trace_height).expect("trace height fits u64"),
         u64::try_from(trace_width).expect("trace width fits u64"),
-        u64::try_from(trace_commitment_domain_size)
-            .expect("trace commitment domain fits u64"),
+        u64::try_from(trace_commitment_domain_size).expect("trace commitment domain fits u64"),
         u64::from(log_degree_bound),
         u64::try_from(num_fri_queries).expect("FRI query count fits u64"),
         u64::try_from(num_identity_queries).expect("identity query count fits u64"),
@@ -357,7 +356,9 @@ fn observe_identity_profile<C: CanObserve<BabyBear>>(
         challenger.observe(BabyBear::from_u64(value));
     }
     challenger.observe(crate::deep_ali_fri::primitive_root(trace_height));
-    challenger.observe(crate::deep_ali_fri::primitive_root(trace_commitment_domain_size));
+    challenger.observe(crate::deep_ali_fri::primitive_root(
+        trace_commitment_domain_size,
+    ));
 }
 
 pub fn prove_identity_bound(
