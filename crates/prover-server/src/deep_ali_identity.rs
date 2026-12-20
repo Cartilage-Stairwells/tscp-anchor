@@ -323,13 +323,14 @@ fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear
 /// choice. The bounded path excludes the entire codeword domain, not only the
 /// trace subgroup: otherwise a FRI query could land at `x = z` and make the
 /// identity equation degenerate to `0 == 0`.
-fn sample_out_of_domain<C: FieldChallenger<BabyBear>>(
+fn sample_out_of_domain<C: CanSample<BabyBear>>(
     challenger: &mut C,
     excluded_domain_size: usize,
+    previously_sampled: &[BabyBear],
 ) -> BabyBear {
     loop {
         let z: BabyBear = challenger.sample();
-        if !trace_domain_contains(z, excluded_domain_size) {
+        if !trace_domain_contains(z, excluded_domain_size) && !previously_sampled.contains(&z) {
             return z;
         }
     }
@@ -464,10 +465,13 @@ pub fn prove_identity_bound(
     }
 
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
+    let mut sampled_points = Vec::with_capacity(columns.len());
     for &column in columns {
         // The unbounded quotient domain is no larger than the trace domain.
-        let point = sample_out_of_domain(challenger, height);
+        // Reject collisions so every DEEP denominator has a distinct root.
+        let point = sample_out_of_domain(challenger, height, &sampled_points);
         challenger.observe(point);
+        sampled_points.push(point);
         queries.push(IdentityQuery { point, column });
     }
 
@@ -657,10 +661,13 @@ pub fn prove_identity_degree_bounded(
     }
 
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
+    let mut sampled_points = Vec::with_capacity(columns.len());
     for &column in columns {
         // The expanded FRI codeword domain is the exclusion set for this path.
-        let point = sample_out_of_domain(challenger, n);
+        // Also reject every point already selected for this statement.
+        let point = sample_out_of_domain(challenger, n, &sampled_points);
         challenger.observe(point);
+        sampled_points.push(point);
         queries.push(IdentityQuery { point, column });
     }
 
@@ -888,7 +895,9 @@ where
     let exclusion_domain_size = identity_point_exclusion_domain(trace_height, domain_size);
     let mut points: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for (i, q) in queries.iter().enumerate() {
-        let derived = sample_out_of_domain(challenger, exclusion_domain_size);
+        // The verifier repeats the same distinct, out-of-domain rejection
+        // schedule as the prover; transported duplicates cannot define it.
+        let derived = sample_out_of_domain(challenger, exclusion_domain_size, &points);
         if q.point != derived {
             return Err(IdentityError::DeepPointNotDerived { index: i });
         }
@@ -1723,6 +1732,38 @@ mod binding_repair_tests {
 
     fn distinct() -> Vec<usize> {
         vec![0, 1]
+    }
+
+    struct ScriptedSampler {
+        values: std::collections::VecDeque<BabyBear>,
+        samples: usize,
+    }
+
+    impl CanSample<BabyBear> for ScriptedSampler {
+        fn sample(&mut self) -> BabyBear {
+            self.samples += 1;
+            self.values.pop_front().expect("scripted sample available")
+        }
+    }
+
+    #[test]
+    fn deep_point_sampler_resamples_a_duplicate() {
+        let first = BabyBear::from_u64(31);
+        let second = BabyBear::from_u64(37);
+        assert!(!trace_domain_contains(first, 16));
+        assert!(!trace_domain_contains(second, 16));
+        let mut challenger = ScriptedSampler {
+            values: [first, first, second].into(),
+            samples: 0,
+        };
+
+        let z0 = sample_out_of_domain(&mut challenger, 16, &[]);
+        let z1 = sample_out_of_domain(&mut challenger, 16, &[z0]);
+
+        assert_eq!(z0, first);
+        assert_eq!(z1, second);
+        assert_ne!(z0, z1);
+        assert_eq!(challenger.samples, 3, "the repeated draw must be rejected");
     }
 
     /// Negative control: the duplicate guard must not reject valid input.
