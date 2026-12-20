@@ -1105,6 +1105,14 @@ mod identity_tests {
             "the committed domain is the codeword domain, 2 * 2^3"
         );
         assert_eq!(
+            out.proof.terminal_len, 2,
+            "the H=8, N=16 candidate geometry folds to two terminal leaves"
+        );
+        assert_eq!(
+            out.proof.terminal_coeffs.len(), 1,
+            "the terminal polynomial is constant after three exact folds"
+        );
+        assert_eq!(
             out.domain_size % out.trace_height,
             0,
             "the trace domain must remain a subgroup of the codeword domain"
