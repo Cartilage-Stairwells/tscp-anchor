@@ -107,7 +107,7 @@ pub struct DeepAliFriOutput {
 pub(crate) fn primitive_root(n: usize) -> BabyBear {
     debug_assert!(n.is_power_of_two() && n >= 2);
     let g = BabyBear::from_u64(31);
-    let exp = (BabyBear::ORDER_U64 - 1) / n as u64;
+    let exp = (u64::from(BabyBear::ORDER_U32) - 1) / n as u64;
     g.exp_u64(exp)
 }
 
@@ -1334,7 +1334,7 @@ fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
     ];
     for value in values {
         assert!(
-            value < BabyBear::ORDER_U64,
+            value < u64::from(BabyBear::ORDER_U32),
             "DEEP-ALI transcript profile values must be canonical BabyBear elements"
         );
         challenger.observe(BabyBear::from_u64(value));
