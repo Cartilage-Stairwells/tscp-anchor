@@ -954,6 +954,12 @@ pub fn terminal_coeff_bound(degree_bound: usize, rounds: usize) -> usize {
     if degree_bound == 0 {
         return 0;
     }
+    // Shifting a `usize` by at least its bit width is an overflow panic in debug
+    // builds. For any `rounds` at or above the word size the shift result is 0,
+    // so the coefficient count is exactly 1.
+    if rounds >= usize::BITS as usize {
+        return 1;
+    }
     ((degree_bound - 1) >> rounds) + 1
 }
 
@@ -981,6 +987,11 @@ pub fn terminal_coeff_bound(degree_bound: usize, rounds: usize) -> usize {
 /// `2^r - 1` degrees above the stated claim. That slack is invisible in the
 /// terminal coefficient count, so it must be closed here or stated as a term in
 /// the soundness target.
+/// Saturates at `usize::MAX` when the mathematical bound does not fit in a
+/// `usize`. Saturation is a reporting convenience for an unbounded quantity, so
+/// **do not decide exactness from this value**: a saturated product can land
+/// back on the claimed bound and read as exact when it is not. Use
+/// [`terminal_bound_is_exact`], which tests divisibility directly.
 pub fn effective_degree_bound(degree_bound: usize, rounds: usize) -> usize {
     if degree_bound == 0 {
         return 0;
@@ -989,10 +1000,10 @@ pub fn effective_degree_bound(degree_bound: usize, rounds: usize) -> usize {
     if coeffs == 0 {
         return 0;
     }
-    match 1usize.checked_shl(rounds as u32) {
-        Some(scale) => coeffs.saturating_mul(scale),
-        None => usize::MAX,
+    if rounds >= usize::BITS as usize {
+        return usize::MAX;
     }
+    coeffs.checked_mul(1usize << rounds).unwrap_or(usize::MAX)
 }
 
 /// Whether the enforced bound equals the claimed bound at this shape.
@@ -1000,7 +1011,15 @@ pub fn effective_degree_bound(degree_bound: usize, rounds: usize) -> usize {
 /// True exactly when `2^rounds` divides `degree_bound`. See
 /// [`effective_degree_bound`] for the derivation.
 pub fn terminal_bound_is_exact(degree_bound: usize, rounds: usize) -> bool {
-    degree_bound > 0 && effective_degree_bound(degree_bound, rounds) == degree_bound
+    if degree_bound == 0 {
+        return false;
+    }
+    // `2^rounds | D` is exactly `v2(D) >= rounds`, with no product to overflow.
+    // A fold count at or above the word size cannot divide a nonzero `usize`.
+    if rounds >= usize::BITS as usize {
+        return false;
+    }
+    (degree_bound.trailing_zeros() as usize) >= rounds
 }
 
 /// The largest fold count at or below `max_rounds` that keeps the terminal
@@ -1023,13 +1042,29 @@ pub fn exact_fold_rounds(degree_bound: usize, max_rounds: usize) -> usize {
 /// below its length, so it must be at least `degree_bound`. It must also be at
 /// least `evals_len >> v2(degree_bound)`, otherwise the fold count exceeds the
 /// 2-adic valuation of the bound and the verifier accepts degrees above the
-/// claim. The result is `max(degree_bound, evals_len >> v2(degree_bound))`,
-/// clamped to `[2, evals_len]`.
+/// claim. The result is
+///
+/// ```text
+/// max(next_power_of_two(degree_bound) capped at evals_len,
+///     evals_len >> v2(degree_bound))
+/// ```
+///
+/// clamped to `[2, evals_len]`. The first term covers the claim: a terminal
+/// layer must be a complete evaluation set for a polynomial of degree below its
+/// length, so a non-power-of-two bound is rounded **up** to the next power of
+/// two. The second term is the exactness requirement, and it dominates whenever
+/// `v2(degree_bound)` is small.
 ///
 /// For a power-of-two bound `2^k` and blowup `n / 2^k <= 2^k` this returns
-/// `2^k` unchanged, so the ordinary shape is preserved. It only grows when the
-/// blowup exceeds the bound, which is exactly the regime where the bound would
-/// otherwise be slack.
+/// `2^k` unchanged, so the ordinary shape is preserved. It grows when the
+/// blowup exceeds the bound, which is the regime where the bound would otherwise
+/// be slack.
+///
+/// **Consequence for non-power-of-two bounds.** Exactness permits exactly
+/// `v2(D)` folds, so a bound with low 2-adic valuation cannot be folded at all:
+/// an odd `D` yields `terminal_len = evals_len` and zero folds. That is correct,
+/// not a defect, and it is a concrete argument for stating degree bounds as
+/// powers of two.
 pub fn exact_terminal_len(evals_len: usize, degree_bound: usize) -> usize {
     if evals_len < 2 {
         return evals_len.max(1);
@@ -1037,7 +1072,12 @@ pub fn exact_terminal_len(evals_len: usize, degree_bound: usize) -> usize {
     if degree_bound == 0 {
         return 2;
     }
-    let cover = degree_bound.next_power_of_two().min(evals_len);
+    // `next_power_of_two()` panics above 2^(BITS-1); an extreme public input is
+    // clamped to the domain rather than rounded.
+    let cover = degree_bound
+        .checked_next_power_of_two()
+        .unwrap_or(evals_len)
+        .min(evals_len);
     let shrink = degree_bound.trailing_zeros() as usize;
     let by_bound = if shrink >= usize::BITS as usize {
         1
@@ -1661,6 +1701,80 @@ mod bounded_tests {
                 !fri_verify_bounded(&domain, &proof, &mut vch, 8, terminal, db),
                 "deg {deg} was silently accepted under the old shape and must now be refused"
             );
+        }
+    }
+
+    // --- Public-helper contract regressions (raised in C-DEG engineering review) ---
+
+    #[test]
+    fn terminal_bound_is_exact_rejects_a_saturated_product() {
+        // usize::MAX is odd, so 2^r does not divide it for any r >= 1. A test
+        // that compares a saturating product against the bound reports a false
+        // positive here, because the product saturates back onto the bound.
+        assert!(!terminal_bound_is_exact(usize::MAX, 1));
+        assert!(!terminal_bound_is_exact(usize::MAX, 3));
+        // r = 0 is the degenerate no-fold case: 2^0 = 1 divides everything.
+        assert!(terminal_bound_is_exact(usize::MAX, 0));
+    }
+
+    #[test]
+    fn terminal_coeff_bound_handles_rounds_at_or_above_word_size() {
+        // Shifting a usize by >= its bit width is an overflow panic in debug
+        // builds, so the helper must clamp the shift rather than perform it.
+        assert_eq!(terminal_coeff_bound(16, usize::BITS as usize), 1);
+        assert_eq!(terminal_coeff_bound(16, usize::BITS as usize + 7), 1);
+        assert_eq!(terminal_coeff_bound(1, 200), 1);
+    }
+
+    #[test]
+    fn exact_terminal_len_does_not_overflow_on_extreme_bounds() {
+        // next_power_of_two() panics above 2^63, so an extreme public input must
+        // be clamped rather than rounded.
+        let n = 1024usize;
+        assert!(exact_terminal_len(n, usize::MAX) <= n);
+        assert!(exact_terminal_len(n, usize::MAX) >= 2);
+        assert!(exact_terminal_len(0, usize::MAX) <= 1);
+    }
+
+    #[test]
+    fn exact_terminal_len_contract_is_cover_and_exactness_taken_together() {
+        // The contract is max(next_power_of_two(D) capped at n, n >> v2(D)),
+        // clamped to [2, n]. The exactness term dominates whenever v2(D) is
+        // small, which is why the cover term alone does not describe the result.
+        //
+        // D = 17 is odd, so v2 = 0 and exactness permits no folds at all: the
+        // terminal layer is the whole domain. Correct, and expensive.
+        assert_eq!(exact_terminal_len(1024, 17), 1024);
+        assert_eq!(exact_terminal_len(1024, 5), 1024);
+        // D = 100 has v2 = 2, so 1024 >> 2 = 256 beats the rounded cover of 128.
+        assert_eq!(exact_terminal_len(1024, 100), 256);
+        // A power-of-two bound with blowup within the bound keeps the shape.
+        assert_eq!(exact_terminal_len(1024, 256), 256);
+        assert_eq!(exact_terminal_len(128, 16), 16);
+        // The same bound at blowup 64 exceeds it, so the layer grows to 64.
+        assert_eq!(exact_terminal_len(1024, 16), 64);
+    }
+
+    #[test]
+    fn exact_terminal_len_is_always_exact_and_never_exceeds_the_domain() {
+        // Property sweep over the public contract, including bounds whose
+        // 2-adic valuation is small and bounds that are not powers of two.
+        let n = 512usize;
+        for db in [
+            1usize, 2, 3, 4, 5, 7, 8, 12, 16, 17, 31, 64, 100, 128, 256, 512,
+        ] {
+            let terminal = exact_terminal_len(n, db);
+            assert!(terminal.is_power_of_two(), "db={db} gave non-power-of-two");
+            assert!(
+                terminal >= 2 && terminal <= n,
+                "db={db} gave terminal={terminal}"
+            );
+            let rounds = n.trailing_zeros() as usize - terminal.trailing_zeros() as usize;
+            assert!(
+                terminal_bound_is_exact(db, rounds),
+                "db={db} terminal={terminal} rounds={rounds} is not exact"
+            );
+            assert_eq!(effective_degree_bound(db, rounds), db);
         }
     }
 
