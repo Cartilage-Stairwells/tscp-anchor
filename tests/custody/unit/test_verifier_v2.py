@@ -417,7 +417,7 @@ class StrictVerifierTests(unittest.TestCase):
                 self.assertNotEqual(result.disposition, "LIMITED")
 
     def test_hardware_isa_detection_avoids_unrelated_substrings(self):
-        for backend in ("passenger", "message-queue", "scalar", "baseline"):
+        for backend in ("passenger", "message-queue", "svelte", "scalar", "baseline"):
             with self.subTest(backend=backend):
                 self.path, _ = make_case(
                     self.root,
