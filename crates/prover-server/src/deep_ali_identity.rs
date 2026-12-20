@@ -976,6 +976,28 @@ mod identity_tests {
     /// Note also that an opening-tampering test on this path would pass
     /// vacuously, since verification already fails at the identity step. None is
     /// written, rather than one that proves nothing.
+    /// Direct evidence that the terminal reconstruction authenticates the
+    /// codeword at rounds 0, rather than that being inferred.
+    ///
+    /// Changing one terminal coefficient must be caught by the root comparison
+    /// inside `fri_verify_bounded`, which runs before the identity check. If the
+    /// reconstruction were not authenticating, the error would still be
+    /// `IdentityMismatch`; instead it must become `FriRejected`.
+    #[test]
+    fn tampering_the_terminal_polynomial_is_caught_by_the_fri_layer_at_rounds_zero() {
+        let mut out = honest_bounded_identity();
+        assert_eq!(out.proof.roots.len(), 1, "rounds 0");
+        out.proof.terminal_coeffs[0] += BabyBear::ONE;
+        let mut vch = challenger();
+        assert!(
+            matches!(
+                verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+                Err(IdentityError::Bound(BoundError::FriRejected))
+            ),
+            "the terminal root comparison must reject a tampered terminal polynomial"
+        );
+    }
+
     #[test]
     fn an_honest_bounded_identity_proof_has_no_round_zero_to_read_q_from() {
         let out = honest_bounded_identity();
@@ -993,6 +1015,20 @@ mod identity_tests {
             0,
             "an honest claim forces rounds = 0"
         );
+        // Rounds 0 still carries the initial codeword root, so a commitment
+        // exists to authenticate against.
+        assert_eq!(
+            out.proof.roots.len(),
+            1,
+            "rounds 0 keeps exactly the initial root"
+        );
+        // The error below is IdentityMismatch, which the shared core raises only
+        // after `fri_check` has returned true. So the FRI layer accepted this
+        // proof: `fri_verify_bounded`'s terminal reconstruction recomputed the
+        // whole evaluation vector from `terminal_coeffs` and matched it against
+        // `roots[0]`. An authenticated q(x) therefore already exists at rounds 0,
+        // and what is missing is only the identity check's path to it, not
+        // authentication itself.
         let mut vch = challenger();
         assert!(
             matches!(
