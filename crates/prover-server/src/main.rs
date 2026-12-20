@@ -360,6 +360,20 @@ async fn verify_deep_ali_full_handler(
         )
             .into_response();
     }
+    if state
+        .required_identity_columns
+        .iter()
+        .any(|column| u64::from(*column) >= req.trace_width)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: "a verifier-required identity column is outside the proof trace width"
+                    .to_string(),
+            }),
+        )
+            .into_response();
+    }
     let log_degree_bound = state.verification_context.log_degree_bound;
     let (out, num_queries) = match req.decode(
         state.deep_ali_fri_queries,
@@ -1017,6 +1031,13 @@ mod tests {
             StatusCode::BAD_REQUEST
         );
 
+        let mut too_narrow_width = valid_wire.clone();
+        too_narrow_width.trace_width = 1;
+        assert_eq!(
+            post_full_identity(state.clone(), &too_narrow_width).await,
+            StatusCode::BAD_REQUEST
+        );
+
         let mut wrong_bound = valid_wire.clone();
         wrong_bound.log_degree_bound = 2;
         assert_eq!(
@@ -1351,6 +1372,24 @@ mod golden_check {
         );
         wire.deep_points[0] ^= 1;
         assert_eq!(post_deep_ali(&wire).await, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[test]
+    fn required_identity_columns_are_ordered_unique_and_bounded() {
+        assert_eq!(
+            parse_required_identity_columns("0, 1", 2),
+            Ok(vec![0, 1])
+        );
+        assert_eq!(
+            parse_required_identity_columns("1,0", 2),
+            Ok(vec![1, 0]),
+            "column order is preserved"
+        );
+        assert!(parse_required_identity_columns("", 2).is_err());
+        assert!(parse_required_identity_columns("0,,1", 2).is_err());
+        assert!(parse_required_identity_columns("0,0", 2).is_err());
+        assert!(parse_required_identity_columns("2", 2).is_err());
+        assert!(parse_required_identity_columns("not-a-column", 2).is_err());
     }
 
     #[test]
