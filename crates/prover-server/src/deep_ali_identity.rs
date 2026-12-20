@@ -1116,6 +1116,61 @@ mod identity_tests {
         );
     }
 
+    /// The identity route refuses a domain that is not the codeword domain.
+    ///
+    /// Step 3 moved the exact codeword check into `verify_identity_degree_bounded`,
+    /// because the shared core no longer pins the domain to a single size. Both
+    /// directions matter: the old trace-domain size must not be accepted, and a
+    /// larger domain must not be accepted either, or a prover could buy slack it
+    /// was never granted.
+    #[test]
+    fn the_identity_route_refuses_a_domain_that_is_not_the_codeword_domain() {
+        for wrong in [8usize, 32] {
+            let mut out = honest_bounded_identity();
+            assert_eq!(
+                out.domain_size, 16,
+                "the honest fixture is the codeword domain"
+            );
+            out.domain_size = wrong;
+            let mut vch = challenger();
+            assert!(
+                matches!(
+                    verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+                    Err(IdentityError::Bound(BoundError::DomainMismatch { .. }))
+                ),
+                "domain {wrong} must be refused: the codeword domain is 16"
+            );
+        }
+    }
+
+    /// The identity route refuses a trace height that does not divide the domain.
+    ///
+    /// Step 3 replaced `domain_size == trace_height` with divisibility, which is
+    /// the property the identity check actually needs: every trace point must also
+    /// be a codeword point. A height that does not divide the domain breaks that,
+    /// so the check must still fire.
+    #[test]
+    fn the_identity_route_refuses_a_trace_height_that_does_not_divide_the_domain() {
+        let mut out = honest_bounded_identity();
+        assert_eq!(
+            out.domain_size % out.trace_height,
+            0,
+            "honest fixture divides"
+        );
+        // A power of two, so `check_trace_height` accepts it, but larger than the
+        // domain, so it cannot divide it. This reaches the divisibility condition
+        // rather than the shape check.
+        out.trace_height = 32;
+        let mut vch = challenger();
+        assert!(
+            matches!(
+                verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+                Err(IdentityError::DomainTraceMismatch { .. })
+            ),
+            "a trace height that does not divide the domain must be refused"
+        );
+    }
+
     /// Direct evidence that the terminal reconstruction authenticates the
     /// codeword, rather than that being inferred.
     ///
