@@ -311,6 +311,71 @@ fn sample_out_of_domain<C: FieldChallenger<BabyBear>>(
     }
 }
 
+/// Absorb a fixed-width, canonical encoding of a u64 into the field transcript.
+/// Three 30-bit limbs are injective for u64 and each limb is below BabyBear's
+/// modulus, so no modular reduction or platform-width ambiguity is introduced.
+fn observe_identity_u64<C: FieldChallenger<BabyBear>>(challenger: &mut C, value: u64) {
+    const LIMB_MASK: u64 = (1 << 30) - 1;
+    for shift in [0, 30, 60] {
+        challenger.observe(BabyBear::from_u64((value >> shift) & LIMB_MASK));
+    }
+}
+
+fn observe_identity_usize<C: FieldChallenger<BabyBear>>(challenger: &mut C, value: usize) {
+    let value = u64::try_from(value).expect("supported identity dimensions fit in u64");
+    observe_identity_u64(challenger, value);
+}
+
+/// Bind the identity statement shape before deriving any DEEP point or alpha.
+/// The tag versions this transcript schedule independently of legacy FRI streams.
+fn observe_identity_statement_prefix<C, I>(
+    challenger: &mut C,
+    trace_height: usize,
+    trace_width: usize,
+    num_queries: usize,
+    column_count: usize,
+    columns: I,
+    log_degree_bound: Option<u32>,
+) where
+    C: FieldChallenger<BabyBear>,
+    I: IntoIterator<Item = usize>,
+{
+    // ASCII domain separators "TSCP", "DEEP", "IDEN", followed by schedule v2.
+    for tag in [0x5453_4350u64, 0x4445_4550, 0x4944_454e, 2] {
+        challenger.observe(BabyBear::from_u64(tag));
+    }
+    observe_identity_usize(challenger, trace_height);
+    observe_identity_usize(challenger, trace_width);
+    observe_identity_usize(challenger, num_queries);
+    observe_identity_usize(challenger, column_count);
+    for column in columns {
+        observe_identity_usize(challenger, column);
+    }
+    match log_degree_bound {
+        Some(k) => {
+            challenger.observe(BabyBear::ONE);
+            observe_identity_u64(challenger, u64::from(k));
+        }
+        None => {
+            challenger.observe(BabyBear::ZERO);
+            observe_identity_u64(challenger, 0);
+        }
+    }
+}
+
+/// Bind quotient/domain shape after alpha sampling and before any FRI challenge.
+/// quotient_len depends on the sampled combination weights, so it is absorbed
+/// at this later, deterministic transcript phase.
+fn observe_identity_statement_suffix<C: FieldChallenger<BabyBear>>(
+    challenger: &mut C,
+    quotient_len: usize,
+    domain_size: usize,
+) {
+    challenger.observe(BabyBear::from_u64(0x5348_4150)); // "SHAP"
+    observe_identity_usize(challenger, quotient_len);
+    observe_identity_usize(challenger, domain_size);
+}
+
 pub fn prove_identity_bound(
     trace: &RowMajorMatrix<BabyBear>,
     columns: &[usize],
@@ -336,21 +401,24 @@ pub fn prove_identity_bound(
         }
     }
 
-    // Stream order, step 1: the trace commitment.
+    // Bind the statement shape and trace commitment before deriving DEEP points.
     let mmcs = new_batch_merkle();
     let (commitment, prover_data) = mmcs.commit_matrix(trace.clone());
+    observe_identity_statement_prefix(
+        challenger,
+        height,
+        width,
+        num_queries,
+        columns.len(),
+        columns.iter().copied(),
+        None,
+    );
     for digest in commitment.roots() {
         challenger.observe(*digest);
     }
 
-    // Step 2: the query metadata, and the DEEP points drawn from the stream.
-    // The prover does not choose the points. Columns are observed first, then
-    // each point is sampled out of domain and observed, so the draw is
-    // unpredictable to anyone holding the trace and the point set is bound into
-    // every later challenge.
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
     for &column in columns {
-        challenger.observe(BabyBear::from_u64(column as u64));
         let point = sample_out_of_domain(challenger, height);
         challenger.observe(point);
         queries.push(IdentityQuery { point, column });
@@ -410,6 +478,7 @@ pub fn prove_identity_bound(
     let omega = crate::deep_ali_fri::primitive_root(n);
     let evals = Radix2Interpolator::fft(&padded, omega);
     let domain = two_adic_domain(n);
+    observe_identity_statement_suffix(challenger, combined.len(), n);
     let proof = fri_prove(evals, domain.clone(), challenger, num_queries);
 
     let mut openings: Vec<TraceRowOpening> = Vec::with_capacity(proof.query_indices.len());
@@ -510,21 +579,24 @@ pub fn prove_identity_degree_bounded(
     }
     let trace_ext = RowMajorMatrix::new(ext_values, width);
 
-    // Stream order, step 1: the trace commitment, over the codeword domain.
+    // Bind the statement shape and trace commitment before deriving DEEP points.
     let mmcs = new_batch_merkle();
     let (commitment, prover_data) = mmcs.commit_matrix(trace_ext);
+    observe_identity_statement_prefix(
+        challenger,
+        height,
+        width,
+        num_queries,
+        columns.len(),
+        columns.iter().copied(),
+        Some(log_degree_bound),
+    );
     for digest in commitment.roots() {
         challenger.observe(*digest);
     }
 
-    // Step 2: the query metadata, and the DEEP points drawn from the stream.
-    // The prover does not choose the points. Columns are observed first, then
-    // each point is sampled out of domain and observed, so the draw is
-    // unpredictable to anyone holding the trace and the point set is bound into
-    // every later challenge.
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
     for &column in columns {
-        challenger.observe(BabyBear::from_u64(column as u64));
         let point = sample_out_of_domain(challenger, height);
         challenger.observe(point);
         queries.push(IdentityQuery { point, column });
@@ -603,6 +675,7 @@ pub fn prove_identity_degree_bounded(
             log_degree_bound,
         )));
     }
+    observe_identity_statement_suffix(challenger, combined.len(), n);
     let proof = fri_prove_bounded(
         evals,
         domain.clone(),
@@ -656,6 +729,7 @@ fn verify_identity_core<C, F>(
     quotient_len: usize,
     domain_size: usize,
     num_queries: usize,
+    log_degree_bound: Option<u32>,
     query_indices: &[usize],
     query_proofs: &[Vec<FriQueryRound>],
     challenger: &mut C,
@@ -731,16 +805,23 @@ where
         });
     }
 
-    // Replay the stream: commitment, then the DEEP points, which are drawn
-    // here rather than accepted from the prover. A transported point that is
-    // not the derived one is refused before any evaluation or weight is
-    // consumed.
+    // Replay the versioned statement shape and trace commitment before drawing
+    // any DEEP point. A prover cannot reinterpret the same commitment at a
+    // different trace width or query-column statement.
+    observe_identity_statement_prefix(
+        challenger,
+        trace_height,
+        trace_width,
+        num_queries,
+        queries.len(),
+        queries.iter().map(|q| q.column),
+        log_degree_bound,
+    );
     for digest in trace_commitment.roots() {
         challenger.observe(*digest);
     }
     let mut points: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for (i, q) in queries.iter().enumerate() {
-        challenger.observe(BabyBear::from_u64(q.column as u64));
         let derived = sample_out_of_domain(challenger, trace_height);
         if q.point != derived {
             return Err(IdentityError::DeepPointNotDerived { index: i });
@@ -774,6 +855,10 @@ where
         }
         alphas.push(a);
     }
+
+    // The quotient length is determined by the sampled alphas. Bind it and
+    // the codeword domain before the FRI verifier derives any fold/query challenge.
+    observe_identity_statement_suffix(challenger, quotient_len, domain_size);
 
     // A successful bounded check at zero folding rounds also hands back the
     // reconstructed terminal layer, which is then the whole codeword and has
@@ -903,6 +988,7 @@ where
         out.quotient_len,
         out.domain_size,
         num_queries,
+        None,
         &out.proof.query_indices,
         &out.proof.query_proofs,
         challenger,
@@ -996,6 +1082,7 @@ where
         out.quotient_len,
         out.domain_size,
         num_queries,
+        Some(log_degree_bound),
         &out.proof.query_indices,
         &out.proof.query_proofs,
         challenger,
