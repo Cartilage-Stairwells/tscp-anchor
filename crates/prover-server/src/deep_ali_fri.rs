@@ -1439,6 +1439,19 @@ mod bound_tests {
             "the element is in the 2h-domain"
         );
         assert!(!trace_domain_contains(z, h), "and outside the h-domain");
+        assert!(
+            codeword_domain_contains(z, 2 * h),
+            "the same point is inside the expanded FRI codeword domain"
+        );
+        assert_eq!(
+            check_points_outside_codeword_domain(&[z], 2 * h),
+            Err(BoundError::PointInCodewordDomain { index: 0 }),
+            "a point outside the trace subgroup but inside the codeword subgroup must be rejected"
+        );
+        assert!(
+            check_points_outside_codeword_domain(&[point(OUT_OF_DOMAIN)], 2 * h).is_ok(),
+            "a point outside the complete codeword subgroup remains admissible"
+        );
     }
 
     // ── Prover-side refusal ─────────────────────────────────────────────
@@ -1474,6 +1487,20 @@ mod bound_tests {
     }
 
     // ── Round trip ──────────────────────────────────────────────────────
+
+    #[test]
+    fn bounded_prover_rejects_a_point_in_codeword_domain_but_outside_trace_domain() {
+        let h = 8usize;
+        let n = 16usize;
+        let z = primitive_root(n);
+        assert!(!trace_domain_contains(z, h));
+        assert!(codeword_domain_contains(z, n));
+        let mut ch = challenger();
+        assert_eq!(
+            deep_ali_fri_prove_degree_bounded(&quotient(), &[z], h, 3, &mut ch, 4).err(),
+            Some(BoundError::PointInCodewordDomain { index: 0 })
+        );
+    }
 
     #[test]
     fn bound_round_trip_accepts_an_out_of_domain_point() {
