@@ -1548,7 +1548,11 @@ mod identity_tests {
     fn tampering_the_terminal_polynomial_is_caught_by_the_fri_layer() {
         let mut out = honest_bounded_identity();
         assert_eq!(out.proof.terminal_len, out.domain_size);
-        assert_eq!(out.proof.roots.len(), 1, "the exact non-power-of-two cap does not fold");
+        assert_eq!(
+            out.proof.roots.len(),
+            1,
+            "the exact non-power-of-two cap does not fold"
+        );
         out.proof.terminal_coeffs[0] += BabyBear::ONE;
         let mut vch = challenger();
         assert!(
