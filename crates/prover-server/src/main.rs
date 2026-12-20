@@ -289,9 +289,7 @@ async fn verify_deep_ali_full_handler(
 ) -> impl IntoResponse {
     let log_degree_bound = state.verification_context.log_degree_bound;
     let (out, num_queries) = match req.decode(
-        state.deep_ali_fri_queries,
-        log_degree_bound,
-        state.verifier_limits,
+        state.deep_ali_fri_queries, log_degree_bound, state.verifier_limits,
     ) {
         Ok(v) => v,
         Err(e) => return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response(),
@@ -833,7 +831,10 @@ mod tests {
         let exact_response = verify_deep_ali_handler(State(state), Json(valid_wire))
             .await
             .into_response();
-        assert_eq!(exact_response.statu    #[tokio::test]
+        assert_eq!(exact_response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn full_identity_http_route_uses_verifier_bounded_identity_path() {
         use crate::deep_ali_identity::prove_identity_degree_bounded;
         use crate::deep_ali_identity_wire::WireIdentityDegreeBound;
@@ -865,66 +866,38 @@ mod tests {
         zero.base.proof.query_proofs.clear();
         zero.base.proof.query_indices.clear();
         zero.openings.clear();
-        assert_eq!(
-            verify_deep_ali_full_handler(State(state.clone()), Json(zero)).await.into_response().status(),
-            StatusCode::BAD_REQUEST
-        );
+        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(zero)).await.into_response().status(), StatusCode::BAD_REQUEST);
 
         let mut reduced = valid_wire.clone();
         reduced.base.num_queries = 3;
-        assert_eq!(
-            verify_deep_ali_full_handler(State(state.clone()), Json(reduced)).await.into_response().status(),
-            StatusCode::BAD_REQUEST
-        );
+        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(reduced)).await.into_response().status(), StatusCode::BAD_REQUEST);
 
         let mut wrong_bound = valid_wire.clone();
         wrong_bound.log_degree_bound = 2;
-        assert_eq!(
-            verify_deep_ali_full_handler(State(state.clone()), Json(wrong_bound)).await.into_response().status(),
-            StatusCode::BAD_REQUEST
-        );
+        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(wrong_bound)).await.into_response().status(), StatusCode::BAD_REQUEST);
 
         let mut excess_terminal = valid_wire.clone();
         excess_terminal.base.terminal_coeffs = vec![0; 64];
-        assert_eq!(
-            verify_deep_ali_full_handler(State(state.clone()), Json(excess_terminal)).await.into_response().status(),
-            StatusCode::BAD_REQUEST
-        );
+        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(excess_terminal)).await.into_response().status(), StatusCode::BAD_REQUEST);
 
         let mut bad_root = valid_wire.clone();
         bad_root.base.proof.roots[0][0][0] ^= 1;
-        assert_eq!(
-            verify_deep_ali_full_handler(State(state.clone()), Json(bad_root)).await.into_response().status(),
-            StatusCode::UNPROCESSABLE_ENTITY
-        );
+        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(bad_root)).await.into_response().status(), StatusCode::UNPROCESSABLE_ENTITY);
 
         let mut bad_index = valid_wire.clone();
         let original = bad_index.base.proof.query_indices[0];
         bad_index.base.proof.query_indices[0] = (original + 1) % bad_index.base.domain_size;
-        assert_eq!(
-            verify_deep_ali_full_handler(State(state.clone()), Json(bad_index)).await.into_response().status(),
-            StatusCode::UNPROCESSABLE_ENTITY
-        );
+        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(bad_index)).await.into_response().status(), StatusCode::UNPROCESSABLE_ENTITY);
 
         let mut bad_deep_eval = valid_wire.clone();
         bad_deep_eval.deep_evals[0] = (bad_deep_eval.deep_evals[0] + 1) % 2013265921;
-        assert_eq!(
-            verify_deep_ali_full_handler(State(state.clone()), Json(bad_deep_eval)).await.into_response().status(),
-            StatusCode::UNPROCESSABLE_ENTITY
-        );
+        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(bad_deep_eval)).await.into_response().status(), StatusCode::UNPROCESSABLE_ENTITY);
 
         let mut bad_opening = valid_wire.clone();
         bad_opening.openings[0].row[0] = (bad_opening.openings[0].row[0] + 1) % 2013265921;
-        assert_eq!(
-            verify_deep_ali_full_handler(State(state.clone()), Json(bad_opening)).await.into_response().status(),
-            StatusCode::UNPROCESSABLE_ENTITY
-        );
+        assert_eq!(verify_deep_ali_full_handler(State(state.clone()), Json(bad_opening)).await.into_response().status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-        assert_eq!(
-            verify_deep_ali_full_handler(State(state), Json(valid_wire)).await.into_response().status(),
-            StatusCode::OK
-        );
-    }tus(), StatusCode::OK);
+        assert_eq!(verify_deep_ali_full_handler(State(state), Json(valid_wire)).await.into_response().status(), StatusCode::OK);
     }
 }
 
