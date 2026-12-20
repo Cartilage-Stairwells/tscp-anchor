@@ -196,10 +196,7 @@ pub fn fri_verify<C>(
     num_queries: usize,
 ) -> bool
 where
-    C: FieldChallenger<BabyBear>
-        + CanObserve<[BabyBear; 8]>
-        + CanObserve<Commitment>
-        + CanSampleUniformBits<BabyBear>,
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
 {
     let initial_leaf_count = domain.len();
     if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
@@ -233,14 +230,14 @@ where
         domains.push(current_domain.clone());
     }
 
+    // Re-derive legacy v1 query indices by field-sample modulo reduction.
     // Match the prover's versioned, rejection-backed uniform query sampler.
     challenger.observe(BabyBear::from_u64(0x4652_4955)); // "FRIU"
     let query_bits = initial_leaf_count.trailing_zeros() as usize;
     for q in 0..num_queries {
-        let expected_index = match challenger.sample_uniform_bits::<true>(query_bits) {
-            Ok(index) => index,
-            Err(_) => return false,
-        };
+        let expected_index = challenger
+            .sample_uniform_bits::<true>(query_bits)
+            .ok()?;
         if proof.query_indices[q] != expected_index {
             return false;
         }
@@ -1267,7 +1264,10 @@ pub fn fri_verify_bounded_terminal<C>(
     degree_bound: usize,
 ) -> Option<Vec<BabyBear>>
 where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
 {
     let initial_leaf_count = domain.len();
     if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
