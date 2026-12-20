@@ -434,7 +434,7 @@ def verify_receipt(
         try:
             _enforce_json_nesting_limit(raw)
             evidence = json.loads(
-                raw,
+                raw.decode("utf-8"),
                 object_pairs_hook=_reject_duplicate_json_keys,
                 parse_constant=_reject_nonfinite_json_constant,
             )
