@@ -1,6 +1,6 @@
 use oracle_layer::fri_protocol::Challenger;
 use p3_baby_bear::{default_babybear_poseidon2_16, BabyBear};
-use p3_field::PrimeField64;
+use p3_field::PrimeCharacteristicRing;
 use p3_matrix::dense::RowMajorMatrix;
 use prover_server::deep_ali_identity::prove_identity_degree_bounded;
 use prover_server::deep_ali_identity_wire::WireIdentityDegreeBound;
