@@ -237,6 +237,9 @@ pub fn deep_ali_fri_prove_degree_bounded(
     if quotient_coeffs.is_empty() {
         return Err(BoundError::QuotientAbsent);
     }
+    if num_queries == 0 {
+        return Err(BoundError::ZeroQueries);
+    }
     if !(1..=MAX_TWO_ADICITY).contains(&log_degree_bound) {
         return Err(BoundError::DegreeBound(log_degree_bound));
     }
@@ -1378,6 +1381,9 @@ pub fn deep_ali_fri_prove_bound(
     check_trace_height(trace_height)?;
     if quotient_coeffs.is_empty() {
         return Err(BoundError::QuotientAbsent);
+    }
+    if num_queries == 0 {
+        return Err(BoundError::ZeroQueries);
     }
     check_points_out_of_domain(deep_points, trace_height)?;
     check_points_distinct(deep_points)?;
