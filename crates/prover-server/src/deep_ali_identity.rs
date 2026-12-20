@@ -500,12 +500,16 @@ pub fn prove_identity_bound(
     while combined.last() == Some(&BabyBear::ZERO) {
         combined.pop();
     }
+    // The zero polynomial is a valid quotient. Canonicalise it as one zero
+    // coefficient instead of treating a legitimate constant-trace proof as absent.
     if combined.is_empty() {
-        return Err(IdentityError::Bound(BoundError::QuotientAbsent));
+        combined.push(BabyBear::ZERO);
     }
 
     // Step 4: commit the quotient and run FRI on the same stream.
-    let n = combined.len().next_power_of_two().max(2);
+    // The unbounded identity path shares the trace evaluation domain. Keep
+    // it at trace height even when the combined quotient trims to fewer terms.
+    let n = height;
     let mut padded = combined.clone();
     padded.resize(n, BabyBear::ZERO);
     let omega = crate::deep_ali_fri::primitive_root(n);
@@ -679,8 +683,10 @@ pub fn prove_identity_degree_bounded(
     while combined.last() == Some(&BabyBear::ZERO) {
         combined.pop();
     }
+    // The zero polynomial is a valid quotient. Canonicalise it as one zero
+    // coefficient instead of treating a legitimate constant-trace proof as absent.
     if combined.is_empty() {
-        return Err(IdentityError::Bound(BoundError::QuotientAbsent));
+        combined.push(BabyBear::ZERO);
     }
 
     // Step 4: commit the quotient and run FRI on the same stream, over the same
@@ -1275,6 +1281,39 @@ mod identity_tests {
             Ok(()),
             "an honest bounded identity proof must verify"
         );
+    }
+
+    #[test]
+    fn constant_trace_has_a_canonical_zero_quotient_and_verifies() {
+        let trace = RowMajorMatrix::new(vec![BabyBear::from_u64(7); 16], 2);
+        let mut prover_challenger = challenger();
+        let out = prove_identity_degree_bounded(
+            &trace,
+            &columns(),
+            &mut prover_challenger,
+            4,
+            3,
+        )
+        .expect("a constant trace has the valid zero quotient");
+        assert_eq!(out.quotient_len, 1, "zero polynomial uses one canonical coefficient");
+        assert_eq!(out.domain_size, 16);
+        let mut verifier_challenger = challenger();
+        assert_eq!(
+            verify_identity_degree_bounded(&out, 3, &mut verifier_challenger, 4, limits()),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn unbounded_constant_trace_uses_the_trace_domain_and_verifies() {
+        let trace = RowMajorMatrix::new(vec![BabyBear::from_u64(7); 16], 2);
+        let mut prover_challenger = challenger();
+        let out = prove_identity_bound(&trace, &columns(), &mut prover_challenger, 4)
+            .expect("a constant trace has the valid zero quotient");
+        assert_eq!(out.quotient_len, 1);
+        assert_eq!(out.domain_size, out.trace_height);
+        let mut verifier_challenger = challenger();
+        assert_eq!(verify_identity_bound(&out, &mut verifier_challenger, 4), Ok(()));
     }
 
     /// The identity path's degree claim is no longer vacuous.
