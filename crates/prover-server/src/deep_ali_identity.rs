@@ -350,7 +350,7 @@ fn observe_identity_profile<C: CanObserve<BabyBear>>(
     ];
     for value in values {
         assert!(
-            value < BabyBear::ORDER_U64,
+            value < u64::from(BabyBear::ORDER_U32),
             "identity transcript profile values must be canonical BabyBear elements"
         );
         challenger.observe(BabyBear::from_u64(value));
