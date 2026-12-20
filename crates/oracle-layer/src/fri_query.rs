@@ -3,7 +3,7 @@ use crate::fri::{fold_domain, fri_fold_step};
 use crate::fri_protocol::{Challenger, FriCommitment};
 use crate::merkle::{verify_opening, Commitment, MerkleOpening, MerkleTree};
 use p3_baby_bear::BabyBear;
-use p3_challenger::{CanObserve, CanSample, FieldChallenger};
+use p3_challenger::{CanObserve, CanSample, CanSampleUniformBits, FieldChallenger};
 #[allow(unused_imports)]
 use p3_field::{Field, PrimeCharacteristicRing, PrimeField32, PrimeField64};
 
@@ -228,6 +228,7 @@ where
         domains.push(current_domain.clone());
     }
 
+    // Legacy FRI v1: retain field-modulo query mapping to match fri_prove.
     for q in 0..num_queries {
         let raw: BabyBear = challenger.sample();
         let expected_index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
@@ -711,13 +712,14 @@ mod transcript_binding_tests {
     //! this property and is exactly what a two-chain schedule must not do.
     use super::*;
     use p3_baby_bear::default_babybear_poseidon2_16;
-    use p3_challenger::CanSampleBits;
+    use p3_challenger::{CanSampleBits, ResamplingError};
     use p3_symmetric::MerkleCap;
 
     /// Records every `sample()` while delegating everything to a real challenger.
     struct RecordingChallenger {
         inner: Challenger,
         samples: Vec<BabyBear>,
+        uniform_samples: Vec<usize>,
     }
 
     impl RecordingChallenger {
@@ -725,6 +727,7 @@ mod transcript_binding_tests {
             Self {
                 inner: Challenger::new(default_babybear_poseidon2_16()),
                 samples: Vec::new(),
+                uniform_samples: Vec::new(),
             }
         }
     }
@@ -758,6 +761,17 @@ mod transcript_binding_tests {
     impl CanSampleBits<usize> for RecordingChallenger {
         fn sample_bits(&mut self, bits: usize) -> usize {
             self.inner.sample_bits(bits)
+        }
+    }
+
+    impl CanSampleUniformBits<BabyBear> for RecordingChallenger {
+        fn sample_uniform_bits<const RESAMPLE: bool>(
+            &mut self,
+            bits: usize,
+        ) -> Result<usize, ResamplingError> {
+            let index = self.inner.sample_uniform_bits::<RESAMPLE>(bits)?;
+            self.uniform_samples.push(index);
+            Ok(index)
         }
     }
 
@@ -878,6 +892,38 @@ mod transcript_binding_tests {
             &rec2.samples[tail_start..],
             &baseline[tail_start..],
             "query-index draws must depend on the final root"
+        );
+    }
+
+    #[test]
+    fn bounded_query_indices_use_rejection_backed_uniform_bits() {
+        let n = 16usize;
+        let omega = {
+            let g = BabyBear::from_u64(31);
+            g.exp_u64((BabyBear::ORDER_U64 - 1) / n as u64)
+        };
+        let mut coeffs = vec![
+            BabyBear::ONE,
+            BabyBear::from_u64(2),
+            BabyBear::from_u64(3),
+            BabyBear::from_u64(4),
+        ];
+        coeffs.resize(n, BabyBear::ZERO);
+        let evals = Radix2Interpolator::fft(&coeffs, omega);
+        let domain: Vec<BabyBear> = (0..n as u64).map(|i| omega.exp_u64(i)).collect();
+
+        let mut prover = Challenger::new(default_babybear_poseidon2_16());
+        let proof = fri_prove_bounded(evals, domain.clone(), &mut prover, 8, 8, 8);
+
+        let mut verifier = RecordingChallenger::new();
+        assert!(fri_verify_bounded(&domain, &proof, &mut verifier, 8, 8, 8,));
+        assert_eq!(
+            verifier.uniform_samples, proof.query_indices,
+            "bounded verifier must derive each index through sample_uniform_bits"
+        );
+        assert!(
+            verifier.uniform_samples.iter().all(|&i| i < n),
+            "uniform bit sampling must stay inside the power-of-two query domain"
         );
     }
 
@@ -1008,7 +1054,7 @@ pub fn effective_degree_bound(degree_bound: usize, rounds: usize) -> usize {
     if rounds >= usize::BITS as usize {
         return usize::MAX;
     }
-    coeffs.checked_mul(1usize << rounds).unwrap_or(usize::MAX)
+    coeffs.saturating_mul(1usize << rounds)
 }
 
 /// Whether the enforced bound equals the claimed bound at this shape.
@@ -1166,11 +1212,16 @@ pub fn fri_prove_bounded(
     terminal_coeffs.truncate(max_terminal_coeffs);
 
     let initial_leaf_count = trees[0].leaves.len();
+    let query_bits = initial_leaf_count.trailing_zeros() as usize;
     let mut query_indices = Vec::with_capacity(num_queries);
     let mut query_proofs = Vec::with_capacity(num_queries);
+    // Version the bounded query sampler and use rejection-backed uniform bits.
+    // The legacy FRI API retains its v1 field-modulo mapping for compatibility.
+    challenger.observe(BabyBear::from_u64(0x4652_4955)); // "FRIU"
     for _ in 0..num_queries {
-        let raw: BabyBear = challenger.sample();
-        let index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
+        let index = challenger
+            .sample_uniform_bits::<true>(query_bits)
+            .expect("a supported power-of-two FRI domain has uniform BabyBear bits");
         query_indices.push(index);
         let mut rounds_for_this_query = Vec::with_capacity(rounds);
         for r in 0..rounds {
@@ -1207,7 +1258,10 @@ pub fn fri_verify_bounded_terminal<C>(
     degree_bound: usize,
 ) -> Option<Vec<BabyBear>>
 where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
 {
     let initial_leaf_count = domain.len();
     if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
@@ -1280,9 +1334,11 @@ where
         recomputed
     };
 
+    // Version the bounded sampler independently of legacy FRI v1.
+    challenger.observe(BabyBear::from_u64(0x4652_4955)); // "FRIU"
+    let query_bits = initial_leaf_count.trailing_zeros() as usize;
     for q in 0..num_queries {
-        let raw: BabyBear = challenger.sample();
-        let expected_index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
+        let expected_index = challenger.sample_uniform_bits::<true>(query_bits).ok()?;
         if proof.query_indices[q] != expected_index {
             return None;
         }
@@ -1321,7 +1377,10 @@ pub fn fri_verify_bounded<C>(
     degree_bound: usize,
 ) -> bool
 where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
 {
     fri_verify_bounded_terminal(
         domain,

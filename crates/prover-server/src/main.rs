@@ -21,7 +21,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 use axum::extract::DefaultBodyLimit;
-use deep_ali_wire::{VerifyVerdict, WireBoundProof, WireBoundedProof};
+use deep_ali_wire::{VerifyVerdict, WireBoundedProof};
 use oracle_layer::folded::FoldedOracleBuilder;
 use oracle_layer::oracle::MleOracle;
 use p3_baby_bear::Poseidon2BabyBear;
@@ -61,6 +61,40 @@ fn required_positive_usize(var: &str) -> usize {
     parse_positive_usize(var, &raw).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// Parse the verifier-owned identity column list. The order is protocol-significant
+/// because columns are absorbed into the Fiat-Shamir transcript in that order.
+fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<Vec<u32>, String> {
+    let mut columns = Vec::new();
+    for (position, part) in raw.split(',').enumerate() {
+        let token = part.trim();
+        if token.is_empty() {
+            return Err(format!(
+                "TSCP_REQUIRED_IDENTITY_COLUMNS contains an empty entry at position {position}"
+            ));
+        }
+        let column = token
+            .parse::<u32>()
+            .map_err(|_| format!("TSCP_REQUIRED_IDENTITY_COLUMNS entry {token:?} is not a u32"))?;
+        let index = usize::try_from(column)
+            .map_err(|_| format!("identity column {column} does not fit usize"))?;
+        if index >= max_trace_width {
+            return Err(format!(
+                "identity column {column} is outside TSCP_MAX_TRACE_WIDTH={max_trace_width}"
+            ));
+        }
+        if columns.contains(&column) {
+            return Err(format!(
+                "TSCP_REQUIRED_IDENTITY_COLUMNS contains duplicate column {column}"
+            ));
+        }
+        columns.push(column);
+    }
+    if columns.is_empty() {
+        return Err("TSCP_REQUIRED_IDENTITY_COLUMNS must not be empty".to_string());
+    }
+    Ok(columns)
+}
+
 /// Build the HTTP surface.
 ///
 /// `max_request_bytes` is a verifier-owned resource policy applied at the
@@ -93,6 +127,10 @@ struct AppState {
     /// Verifier-owned protocol context. Proof-declared metadata is checked
     /// against this, never trusted as the source of truth.
     verification_context: deep_ali_fri::VerificationContext,
+    /// Exact operator-owned identity columns, in transcript order.
+    required_identity_columns: Vec<u32>,
+    /// Operator-owned upper bound on the width of an admitted identity trace.
+    max_trace_width: u64,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +230,15 @@ async fn main() {
         "TSCP_TRACE_HEIGHT / TSCP_QUOTIENT_LEN / TSCP_LOG_DEGREE_BOUND must admit an exact degree bound",
     );
 
+    let max_trace_width = required_positive_usize("TSCP_MAX_TRACE_WIDTH");
+    let required_columns_raw = std::env::var("TSCP_REQUIRED_IDENTITY_COLUMNS")
+        .expect("TSCP_REQUIRED_IDENTITY_COLUMNS must be set by the verifier operator");
+    let required_identity_columns =
+        parse_required_identity_columns(&required_columns_raw, max_trace_width)
+            .unwrap_or_else(|e| panic!("{e}"));
+    let max_trace_width =
+        u64::try_from(max_trace_width).expect("TSCP_MAX_TRACE_WIDTH must fit u64");
+
     let state = AppState {
         proving_permits: Arc::new(Semaphore::new(4)), // max 4 concurrent proofs; tune as needed
         edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(16))),
@@ -199,6 +246,8 @@ async fn main() {
         deep_ali_fri_queries,
         verifier_limits,
         verification_context,
+        required_identity_columns,
+        max_trace_width,
     };
     let max_request_bytes = required_positive_usize("TSCP_MAX_REQUEST_BYTES");
     let app = build_router(state, max_request_bytes);
@@ -285,19 +334,86 @@ async fn verify_deep_ali_handler(
 /// well-formed payload whose proof was rejected.
 async fn verify_deep_ali_full_handler(
     State(state): State<AppState>,
-    Json(req): Json<deep_ali_identity_wire::WireIdentityProof>,
+    Json(req): Json<deep_ali_identity_wire::WireIdentityDegreeBound>,
 ) -> impl IntoResponse {
-    let (out, num_queries) = match req.decode(state.deep_ali_fri_queries, state.verifier_limits) {
-        Ok(v) => v,
-        Err(e) => {
-            return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
+    // These are protocol policy, not prover-selected metadata. Check them before
+    // the decoder allocates trace rows or accepts a prover-selected column set.
+    if req.trace_width == 0 || req.trace_width > state.max_trace_width {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: format!(
+                    "trace width {} is outside verifier policy 1..={}",
+                    req.trace_width, state.max_trace_width
+                ),
+            }),
+        )
+            .into_response();
+    }
+    if req.columns != state.required_identity_columns {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: "identity columns differ from verifier-required ordered column set"
+                    .to_string(),
+            }),
+        )
+            .into_response();
+    }
+    if state
+        .required_identity_columns
+        .iter()
+        .any(|column| u64::from(*column) >= req.trace_width)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: "a verifier-required identity column is outside the proof trace width"
+                    .to_string(),
+            }),
+        )
+            .into_response();
+    }
+    let required_deep_queries = state.required_identity_columns.len();
+    if req.base.deep_points.len() != required_deep_queries
+        || req.deep_evals.len() != required_deep_queries
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(VerifyVerdict::Wire {
+                error: format!(
+                    "identity query arrays must each contain {required_deep_queries} entries"
+                ),
+            }),
+        )
+            .into_response();
+    }
+    let log_degree_bound = state.verification_context.log_degree_bound;
+    // Wire dimensions are u64; convert with checks before the decoder can
+    // materialise a domain or proof-side evaluation vectors.
+    let (trace_height, quotient_len, domain_size) = match (
+        usize::try_from(req.base.trace_height),
+        usize::try_from(req.base.quotient_len),
+        usize::try_from(req.base.domain_size),
+    ) {
+        (Ok(height), Ok(quotient), Ok(domain)) => (height, quotient, domain),
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(VerifyVerdict::Wire {
+                    error: "identity shape dimensions exceed platform usize".to_owned(),
+                }),
+            )
+                .into_response()
         }
     };
-    if let Err(e) =
-        state
-            .verification_context
-            .bind(out.trace_height, out.quotient_len, out.domain_size)
-    {
+    // Admit the trusted identity shape before the decoder allocates its
+    // canonical codeword domain or proof-side evaluation vectors.
+    if let Err(e) = state.verification_context.bind_identity_codeword(
+        trace_height,
+        quotient_len,
+        domain_size,
+    ) {
         return (
             StatusCode::BAD_REQUEST,
             Json(VerifyVerdict::Wire {
@@ -306,9 +422,25 @@ async fn verify_deep_ali_full_handler(
         )
             .into_response();
     }
+    let (out, num_queries) = match req.decode(
+        state.deep_ali_fri_queries,
+        log_degree_bound,
+        state.verifier_limits,
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response()
+        }
+    };
     let mut challenger =
         oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
-    match deep_ali_identity::verify_identity_bound(&out, &mut challenger, num_queries) {
+    match deep_ali_identity::verify_identity_degree_bounded(
+        &out,
+        log_degree_bound,
+        &mut challenger,
+        num_queries,
+        state.verifier_limits,
+    ) {
         Ok(()) => (StatusCode::OK, Json(VerifyVerdict::Ok { num_queries })).into_response(),
         Err(e) => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -653,6 +785,8 @@ mod tests {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
 
         let req = ProofRequest {
@@ -819,6 +953,8 @@ mod tests {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
 
         let mut zero = valid_wire.clone();
@@ -843,10 +979,31 @@ mod tests {
         assert_eq!(exact_response.status(), StatusCode::OK);
     }
 
+    async fn post_full_identity(
+        state: AppState,
+        wire: &crate::deep_ali_identity_wire::WireIdentityDegreeBound,
+    ) -> StatusCode {
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let body = serde_json::to_vec(wire).expect("serialise bounded identity payload");
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/verify/deep-ali/full")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("request");
+        build_router(state, 1 << 20)
+            .oneshot(request)
+            .await
+            .expect("HTTP response")
+            .status()
+    }
+
     #[tokio::test]
-    async fn full_identity_http_route_rejects_zero_and_reduced_query_counts() {
-        use crate::deep_ali_identity::prove_identity_bound;
-        use crate::deep_ali_identity_wire::WireIdentityProof;
+    async fn full_identity_http_route_uses_verifier_bounded_identity_path() {
+        use crate::deep_ali_identity::prove_identity_degree_bounded;
+        use crate::deep_ali_identity_wire::WireIdentityDegreeBound;
         use p3_baby_bear::default_babybear_poseidon2_16;
         use p3_matrix::dense::RowMajorMatrix;
 
@@ -854,21 +1011,9 @@ mod tests {
         let columns = vec![0usize, 1];
         let mut prover_challenger =
             oracle_layer::fri_protocol::Challenger::new(default_babybear_poseidon2_16());
-        let out = prove_identity_bound(&trace, &columns, &mut prover_challenger, 4)
-            .expect("honest identity proof");
-        let valid_wire = WireIdentityProof::encode(&out).expect("encode");
-
-        // This fixture's own shape: trace height 8, quotient length 7, domain 8.
-        // A bound of 2^3 covers the quotient (7 <= 8) and admits an exact
-        // terminal bound (8 <= 64).
-        let identity_context = deep_ali_fri::VerificationContext {
-            trace_height: 8,
-            quotient_len: 7,
-            log_degree_bound: 3,
-        };
-        identity_context
-            .admit()
-            .expect("fixture profile is admissible");
+        let out = prove_identity_degree_bounded(&trace, &columns, &mut prover_challenger, 4, 3)
+            .expect("honest bounded identity proof");
+        let valid_wire = WireIdentityDegreeBound::encode(&out).expect("encode");
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
@@ -876,30 +1021,203 @@ mod tests {
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
-            verification_context: identity_context,
+            verification_context: deep_ali_fri::VerificationContext {
+                trace_height: 8,
+                quotient_len: 7,
+                log_degree_bound: 3,
+            },
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
+        state
+            .verification_context
+            .admit()
+            .expect("trusted profile is admissible");
 
         let mut zero = valid_wire.clone();
         zero.base.num_queries = 0;
         zero.base.proof.query_proofs.clear();
         zero.base.proof.query_indices.clear();
         zero.openings.clear();
-        let zero_response = verify_deep_ali_full_handler(State(state.clone()), Json(zero))
-            .await
-            .into_response();
-        assert_eq!(zero_response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            post_full_identity(state.clone(), &zero).await,
+            StatusCode::BAD_REQUEST
+        );
 
         let mut reduced = valid_wire.clone();
         reduced.base.num_queries = 3;
-        let reduced_response = verify_deep_ali_full_handler(State(state.clone()), Json(reduced))
-            .await
-            .into_response();
-        assert_eq!(reduced_response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            post_full_identity(state.clone(), &reduced).await,
+            StatusCode::BAD_REQUEST
+        );
 
-        let exact_response = verify_deep_ali_full_handler(State(state), Json(valid_wire))
-            .await
-            .into_response();
-        assert_eq!(exact_response.status(), StatusCode::OK);
+        let mut wrong_columns = valid_wire.clone();
+        wrong_columns.columns.pop();
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_columns).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut excessive_width = valid_wire.clone();
+        excessive_width.trace_width = 17;
+        assert_eq!(
+            post_full_identity(state.clone(), &excessive_width).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut too_narrow_width = valid_wire.clone();
+        too_narrow_width.trace_width = 1;
+        assert_eq!(
+            post_full_identity(state.clone(), &too_narrow_width).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut too_many_deep_points = valid_wire.clone();
+        too_many_deep_points.base.deep_points.push(0);
+        assert_eq!(
+            post_full_identity(state.clone(), &too_many_deep_points).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut too_many_deep_evals = valid_wire.clone();
+        too_many_deep_evals.deep_evals.push(0);
+        assert_eq!(
+            post_full_identity(state.clone(), &too_many_deep_evals).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut wrong_bound = valid_wire.clone();
+        wrong_bound.log_degree_bound = 2;
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_bound).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut wrong_terminal_shape = valid_wire.clone();
+        wrong_terminal_shape.base.terminal_len *= 2;
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_terminal_shape).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut excess_terminal = valid_wire.clone();
+        excess_terminal.base.terminal_coeffs = vec![0; 64];
+        assert_eq!(
+            post_full_identity(state.clone(), &excess_terminal).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut wrong_context = state.clone();
+        wrong_context.verification_context.quotient_len = 6;
+        wrong_context
+            .verification_context
+            .admit()
+            .expect("foreign profile is admissible");
+        assert_eq!(
+            post_full_identity(wrong_context, &valid_wire).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        // Same power-of-two bucket is not enough: the verifier context binds
+        // the exact quotient length, not only the derived codeword domain.
+        let mut wrong_quotient_len = valid_wire.clone();
+        wrong_quotient_len.base.quotient_len = 6;
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_quotient_len).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut wrong_trace_height = valid_wire.clone();
+        wrong_trace_height.base.trace_height = 16;
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_trace_height).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut wrong_domain_size = valid_wire.clone();
+        wrong_domain_size.base.domain_size = 32;
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_domain_size).await,
+            StatusCode::BAD_REQUEST
+        );
+
+        // The statement width is transcript-bound. Even though the widened
+        // shape remains under the configured maximum, the old DEEP points no
+        // longer replay under the altered statement and must be refused.
+        let mut wrong_trace_width = valid_wire.clone();
+        wrong_trace_width.trace_width += 1;
+        for opening in &mut wrong_trace_width.openings {
+            opening.row.push(0);
+        }
+        assert_eq!(
+            post_full_identity(state.clone(), &wrong_trace_width).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let mut bad_root = valid_wire.clone();
+        bad_root.base.proof.roots[0][0][0] ^= 1;
+        assert_eq!(
+            post_full_identity(state.clone(), &bad_root).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let mut bad_index = valid_wire.clone();
+        let original = bad_index.base.proof.query_indices[0];
+        bad_index.base.proof.query_indices[0] = (original + 1) % bad_index.base.domain_size;
+        assert_eq!(
+            post_full_identity(state.clone(), &bad_index).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let mut bad_deep_point = valid_wire.clone();
+        bad_deep_point.base.deep_points[0] = (bad_deep_point.base.deep_points[0] + 1) % 2013265921;
+        assert_eq!(
+            post_full_identity(state.clone(), &bad_deep_point).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let mut bad_deep_eval = valid_wire.clone();
+        bad_deep_eval.deep_evals[0] = (bad_deep_eval.deep_evals[0] + 1) % 2013265921;
+        assert_eq!(
+            post_full_identity(state.clone(), &bad_deep_eval).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let mut bad_opening = valid_wire.clone();
+        bad_opening.openings[0].row[0] = (bad_opening.openings[0].row[0] + 1) % 2013265921;
+        assert_eq!(
+            post_full_identity(state.clone(), &bad_opening).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        assert_eq!(post_full_identity(state, &valid_wire).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn full_identity_http_route_enforces_request_body_limit() {
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let state = AppState {
+            proving_permits: Arc::new(Semaphore::new(1)),
+            edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
+            owsl_status_path: None,
+            deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+            verifier_limits: deep_ali_fri::TEST_LIMITS,
+            verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
+        };
+        let app = build_router(state, 1024);
+        let body = format!("{{\"filler\":\"{}\"}}", "x".repeat(8192));
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/verify/deep-ali/full")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("request");
+        let response = app.oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 }
 
@@ -976,6 +1294,8 @@ mod golden_check {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: foreign,
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
 
         let response = verify_deep_ali_handler(State(state), Json(valid_wire))
@@ -996,6 +1316,8 @@ mod golden_check {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
         let app = build_router(state, 1024);
         // Deliberately larger than the configured limit. The content is
@@ -1040,6 +1362,8 @@ mod golden_check {
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
             verifier_limits: deep_ali_fri::TEST_LIMITS,
             verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
         };
         build_router(state, 1 << 20)
     }
@@ -1139,6 +1463,21 @@ mod golden_check {
         );
         wire.deep_points[0] ^= 1;
         assert_eq!(post_deep_ali(&wire).await, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[test]
+    fn required_identity_columns_are_ordered_unique_and_bounded() {
+        assert_eq!(parse_required_identity_columns("0, 1", 2), Ok(vec![0, 1]));
+        assert_eq!(
+            parse_required_identity_columns("1,0", 2),
+            Ok(vec![1, 0]),
+            "column order is preserved"
+        );
+        assert!(parse_required_identity_columns("", 2).is_err());
+        assert!(parse_required_identity_columns("0,,1", 2).is_err());
+        assert!(parse_required_identity_columns("0,0", 2).is_err());
+        assert!(parse_required_identity_columns("2", 2).is_err());
+        assert!(parse_required_identity_columns("not-a-column", 2).is_err());
     }
 
     #[test]

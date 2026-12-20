@@ -58,6 +58,20 @@ fn canonical(value: BabyBear, field: &'static str, index: usize) -> Result<u32, 
 
 impl WireIdentityProof {
     pub fn encode(out: &IdentityBoundOutput) -> Result<Self, WireError> {
+        if out.queries.len() != out.deep_evals.len() {
+            return Err(WireError::DeepQueryArrayMismatch {
+                points: out.queries.len(),
+                columns: out.queries.len(),
+                evaluations: out.deep_evals.len(),
+            });
+        }
+        let required_openings = out.proof.query_indices.len();
+        if out.openings.len() != required_openings {
+            return Err(WireError::QueryCountMismatch {
+                declared: required_openings,
+                transported: out.openings.len(),
+            });
+        }
         let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
         let base = WireBoundProof::encode_parts(
             &out.proof,
@@ -80,7 +94,11 @@ impl WireIdentityProof {
         let mut columns = Vec::with_capacity(out.queries.len());
         let mut deep_evals = Vec::with_capacity(out.deep_evals.len());
         for (i, q) in out.queries.iter().enumerate() {
-            columns.push(q.column as u32);
+            columns.push(
+                u32::try_from(q.column).map_err(|_| WireError::LengthOverflow {
+                    field: "identity column",
+                })?,
+            );
             deep_evals.push(canonical(out.deep_evals[i], "deep_evals", i)?);
         }
 
@@ -99,7 +117,9 @@ impl WireIdentityProof {
                 proof_digests.push(cells);
             }
             openings.push(WireTraceOpening {
-                index: opening.index as u64,
+                index: u64::try_from(opening.index).map_err(|_| WireError::LengthOverflow {
+                    field: "trace opening index",
+                })?,
                 row,
                 proof_digests,
             });
@@ -107,7 +127,9 @@ impl WireIdentityProof {
 
         Ok(Self {
             base,
-            trace_width: out.trace_width as u64,
+            trace_width: u64::try_from(out.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace width",
+            })?,
             trace_commitment,
             columns,
             deep_evals,
@@ -130,6 +152,37 @@ impl WireIdentityProof {
         }
 
         let order = BabyBear::ORDER_U64 as u32;
+        let trace_width =
+            usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace width",
+            })?;
+        if trace_width == 0 {
+            return Err(WireError::TraceWidthZero);
+        }
+        if self.trace_commitment.len() != 1 {
+            return Err(WireError::TraceCommitmentCapShape {
+                digests: self.trace_commitment.len(),
+            });
+        }
+        let expected_path_len = base.domain_size.trailing_zeros() as usize;
+        for (position, opening) in self.openings.iter().enumerate() {
+            if opening.row.len() != trace_width {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "row elements",
+                    expected: trace_width,
+                    got: opening.row.len(),
+                });
+            }
+            if opening.proof_digests.len() != expected_path_len {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "Merkle path digests",
+                    expected: expected_path_len,
+                    got: opening.proof_digests.len(),
+                });
+            }
+        }
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
         for digest in &self.trace_commitment {
             let mut cells = [BabyBear::ZERO; 8];
@@ -160,7 +213,9 @@ impl WireIdentityProof {
         for (i, &column) in self.columns.iter().enumerate() {
             queries.push(IdentityQuery {
                 point: base.deep_points[i],
-                column: column as usize,
+                column: usize::try_from(column).map_err(|_| WireError::LengthOverflow {
+                    field: "identity column",
+                })?,
             });
         }
 
@@ -205,7 +260,9 @@ impl WireIdentityProof {
                 proof_digests.push(cells);
             }
             openings.push(TraceRowOpening {
-                index: w.index as usize,
+                index: usize::try_from(w.index).map_err(|_| WireError::LengthOverflow {
+                    field: "trace opening index",
+                })?,
                 row,
                 proof: proof_digests,
             });
@@ -218,7 +275,7 @@ impl WireIdentityProof {
                 quotient_len: base.quotient_len,
                 domain_size: base.domain_size,
                 trace_height: base.trace_height,
-                trace_width: self.trace_width as usize,
+                trace_width,
                 trace_commitment,
                 queries,
                 deep_evals,
@@ -408,9 +465,8 @@ mod identity_wire_tests {
 /// The bounded identity payload: identity data plus the terminal layer and the
 /// verifier-owned degree bound.
 ///
-/// **Transport only.** Nothing routes to this type. `/verify/deep-ali/full` still
-/// reaches the unbounded verifier, and wiring this decoder to a route is a
-/// separate change that has not been made.
+/// The full identity HTTP route decodes this bounded representation using the
+/// verifier-owned degree bound before it admits the terminal layer.
 ///
 /// The base is `WireBoundedProof`, so the plain route's admission-before-allocation
 /// gate, terminal shape checks, fold-count check and canonical-residue checks all
@@ -433,6 +489,21 @@ pub struct WireIdentityDegreeBound {
 
 impl WireIdentityDegreeBound {
     pub fn encode(out: &IdentityDegreeBoundOutput) -> Result<Self, WireError> {
+        // Validate parallel identity arrays before indexing one by another.
+        if out.queries.len() != out.deep_evals.len() {
+            return Err(WireError::DeepQueryArrayMismatch {
+                points: out.queries.len(),
+                columns: out.queries.len(),
+                evaluations: out.deep_evals.len(),
+            });
+        }
+        // Trace openings follow FRI query indices, not DEEP identity queries.
+        if out.openings.len() != out.proof.query_indices.len() {
+            return Err(WireError::QueryCountMismatch {
+                declared: out.proof.query_indices.len(),
+                transported: out.openings.len(),
+            });
+        }
         let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
         // The identity output is not a plain FRI output, so the base codec is fed
         // the fields it needs. Cloning here keeps `encode_bounded`'s signature and
@@ -460,7 +531,11 @@ impl WireIdentityDegreeBound {
         let mut columns = Vec::with_capacity(out.queries.len());
         let mut deep_evals = Vec::with_capacity(out.deep_evals.len());
         for (i, q) in out.queries.iter().enumerate() {
-            columns.push(q.column as u32);
+            columns.push(
+                u32::try_from(q.column).map_err(|_| WireError::LengthOverflow {
+                    field: "identity column",
+                })?,
+            );
             deep_evals.push(canonical(out.deep_evals[i], "deep_evals", i)?);
         }
 
@@ -479,7 +554,9 @@ impl WireIdentityDegreeBound {
                 proof_digests.push(cells);
             }
             openings.push(WireTraceOpening {
-                index: opening.index as u64,
+                index: u64::try_from(opening.index).map_err(|_| WireError::LengthOverflow {
+                    field: "trace opening index",
+                })?,
                 row,
                 proof_digests,
             });
@@ -487,7 +564,9 @@ impl WireIdentityDegreeBound {
 
         Ok(Self {
             base,
-            trace_width: out.trace_width as u64,
+            trace_width: u64::try_from(out.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace width",
+            })?,
             trace_commitment,
             columns,
             deep_evals,
@@ -503,13 +582,19 @@ impl WireIdentityDegreeBound {
     pub fn decode(
         &self,
         required_queries: NonZeroUsize,
+        required_log_degree_bound: u32,
         limits: crate::deep_ali_fri::VerifierLimits,
     ) -> Result<(IdentityDegreeBoundOutput, usize), WireError> {
-        // Inherits the base decoder's admission-before-allocation gate, its
-        // codeword-domain derivation and its terminal-layer checks.
+        if self.log_degree_bound != required_log_degree_bound {
+            return Err(WireError::DegreeBoundMismatch {
+                claimed: self.log_degree_bound,
+                required: required_log_degree_bound,
+            });
+        }
+        // The trusted exponent constrains terminal shape before allocation.
         let (base, num_queries) =
             self.base
-                .decode_bounded(required_queries, limits, self.log_degree_bound)?;
+                .decode_bounded(required_queries, limits, required_log_degree_bound)?;
 
         if self.openings.len() != required_queries.get() {
             return Err(WireError::QueryCountMismatch {
@@ -519,6 +604,37 @@ impl WireIdentityDegreeBound {
         }
 
         let order = BabyBear::ORDER_U64 as u32;
+        let trace_width =
+            usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace width",
+            })?;
+        if trace_width == 0 {
+            return Err(WireError::TraceWidthZero);
+        }
+        if self.trace_commitment.len() != 1 {
+            return Err(WireError::TraceCommitmentCapShape {
+                digests: self.trace_commitment.len(),
+            });
+        }
+        let expected_path_len = base.domain_size.trailing_zeros() as usize;
+        for (position, opening) in self.openings.iter().enumerate() {
+            if opening.row.len() != trace_width {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "row elements",
+                    expected: trace_width,
+                    got: opening.row.len(),
+                });
+            }
+            if opening.proof_digests.len() != expected_path_len {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "Merkle path digests",
+                    expected: expected_path_len,
+                    got: opening.proof_digests.len(),
+                });
+            }
+        }
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
         for digest in &self.trace_commitment {
             let mut cells = [BabyBear::ZERO; 8];
@@ -549,7 +665,9 @@ impl WireIdentityDegreeBound {
         for (i, &column) in self.columns.iter().enumerate() {
             queries.push(IdentityQuery {
                 point: base.deep_points[i],
-                column: column as usize,
+                column: usize::try_from(column).map_err(|_| WireError::LengthOverflow {
+                    field: "identity column",
+                })?,
             });
         }
 
@@ -594,9 +712,11 @@ impl WireIdentityDegreeBound {
                 proof_digests.push(cells);
             }
             openings.push(TraceRowOpening {
-                index: w.index as usize,
+                index: usize::try_from(w.index).map_err(|_| WireError::LengthOverflow {
+                    field: "trace opening index",
+                })?,
                 row,
-                proof: proof_digests.into(),
+                proof: proof_digests,
             });
         }
 
@@ -607,7 +727,7 @@ impl WireIdentityDegreeBound {
                 quotient_len: base.quotient_len,
                 domain_size: base.domain_size,
                 trace_height: base.trace_height,
-                trace_width: self.trace_width as usize,
+                trace_width,
                 trace_commitment,
                 queries,
                 deep_evals,
@@ -635,13 +755,12 @@ mod bounded_identity_wire_tests {
 
     /// An honest bounded identity proof survives transport unchanged.
     ///
-    /// This is transport fidelity only. It does not claim the decoded proof
-    /// verifies, and nothing routes to this decoder.
+    /// This is transport fidelity only; the HTTP handler has end-to-end tests.
     #[test]
     fn bounded_identity_wire_round_trips() {
         let out = honest_bounded_identity();
         let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
-        let (back, num_queries) = wire.decode(queries(), limits()).expect("decode");
+        let (back, num_queries) = wire.decode(queries(), 3, limits()).expect("decode");
 
         assert_eq!(back.domain_size, out.domain_size, "domain size");
         assert_eq!(back.trace_height, out.trace_height, "trace height");
@@ -661,6 +780,92 @@ mod bounded_identity_wire_tests {
         assert_eq!(num_queries, 4, "the derived query count is returned");
     }
 
+    #[test]
+    fn encoder_refuses_mismatched_parallel_identity_arrays_without_panicking() {
+        let mut out = honest_bounded_identity();
+        out.deep_evals.pop();
+        assert!(matches!(
+            WireIdentityDegreeBound::encode(&out),
+            Err(WireError::DeepQueryArrayMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn bounded_decoder_rejects_wrong_trace_commitment_cap_shape() {
+        let out = honest_bounded_identity();
+        let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        wire.trace_commitment.push(wire.trace_commitment[0]);
+        assert!(matches!(
+            wire.decode(queries(), 3, limits()),
+            Err(WireError::TraceCommitmentCapShape { digests: 2 })
+        ));
+    }
+
+    #[test]
+    fn bounded_decoder_rejects_wrong_trace_opening_shapes_before_conversion() {
+        let out = honest_bounded_identity();
+        let mut row_wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        row_wire.openings[0].row.pop();
+        assert!(matches!(
+            row_wire.decode(queries(), 3, limits()),
+            Err(WireError::TraceOpeningShape {
+                field: "row elements",
+                ..
+            })
+        ));
+
+        let mut path_wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        path_wire.openings[0].proof_digests.pop();
+        assert!(matches!(
+            path_wire.decode(queries(), 3, limits()),
+            Err(WireError::TraceOpeningShape {
+                field: "Merkle path digests",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn encoder_requires_one_trace_opening_per_fri_query() {
+        let mut out = honest_bounded_identity();
+        let required = out.proof.query_indices.len();
+        assert_eq!(out.openings.len(), required);
+        out.openings.pop();
+        assert!(matches!(
+            WireIdentityDegreeBound::encode(&out),
+            Err(WireError::QueryCountMismatch {
+                declared,
+                transported
+            }) if declared == required && transported + 1 == required
+        ));
+    }
+
+    #[test]
+    fn encoder_refuses_columns_that_do_not_fit_the_wire_integer() {
+        let mut out = honest_bounded_identity();
+        out.queries[0].column = usize::MAX;
+        assert!(matches!(
+            WireIdentityDegreeBound::encode(&out),
+            Err(WireError::LengthOverflow {
+                field: "identity column"
+            })
+        ));
+    }
+
+    #[test]
+    fn proof_cannot_select_the_degree_bound_used_for_decoding() {
+        let out = honest_bounded_identity();
+        let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        wire.log_degree_bound = 2;
+        assert!(matches!(
+            wire.decode(queries(), 3, limits()),
+            Err(WireError::DegreeBoundMismatch {
+                claimed: 2,
+                required: 3
+            })
+        ));
+    }
+
     /// A non-canonical residue in the trace commitment is refused at decode.
     #[test]
     fn a_non_canonical_trace_commitment_is_refused() {
@@ -669,7 +874,7 @@ mod bounded_identity_wire_tests {
         wire.trace_commitment[0][0] = u32::MAX;
         assert!(
             matches!(
-                wire.decode(queries(), limits()),
+                wire.decode(queries(), 3, limits()),
                 Err(WireError::NonCanonical {
                     field: "trace_commitment",
                     ..
@@ -688,7 +893,7 @@ mod bounded_identity_wire_tests {
         wire.openings.pop();
         assert!(
             matches!(
-                wire.decode(queries(), limits()),
+                wire.decode(queries(), 3, limits()),
                 Err(WireError::QueryCountMismatch { .. })
             ),
             "an opening count that disagrees with the query count must be refused"

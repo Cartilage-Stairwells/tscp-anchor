@@ -56,6 +56,8 @@ pub enum WireError {
     DomainExceedsLimit { declared: u64, max: usize },
     /// The verifier-owned degree-bound exponent is outside `1 ..= 2^27`.
     DegreeBoundShape(u32),
+    /// The transported exponent differs from verifier configuration.
+    DegreeBoundMismatch { claimed: u32, required: u32 },
     /// The transported terminal layer is not the shape the verifier derives
     /// from its own degree bound and the declared domain size.
     TerminalShapeMismatch { declared: usize, expected: usize },
@@ -92,6 +94,17 @@ pub enum WireError {
         columns: usize,
         evaluations: usize,
     },
+    /// The identity trace commitment uses cap height zero and therefore one digest.
+    TraceCommitmentCapShape { digests: usize },
+    /// The transported trace width must be positive.
+    TraceWidthZero,
+    /// An identity opening row or authentication path has the wrong shape.
+    TraceOpeningShape {
+        position: usize,
+        field: &'static str,
+        expected: usize,
+        got: usize,
+    },
     /// A commitment cap had a length that is not a positive power of two.
     /// Rejected here because `MerkleCap::new` would otherwise assert.
     BadCapShape { round: usize, digests: usize },
@@ -116,6 +129,9 @@ impl core::fmt::Display for WireError {
             WireError::DegreeBoundShape(k) => {
                 write!(f, "verifier degree bound 2^{k} is outside 1..=2^27")
             }
+            WireError::DegreeBoundMismatch { claimed, required } => write!(
+                f, "proof claims log_degree_bound {claimed}; verifier requires {required}"
+            ),
             WireError::TerminalShapeMismatch { declared, expected } => write!(
                 f,
                 "terminal_len {declared} is not the shape the verifier derives ({expected})"
@@ -156,6 +172,15 @@ impl core::fmt::Display for WireError {
             WireError::DeepQueryArrayMismatch { points, columns, evaluations } => write!(
                 f,
                 "DEEP query metadata lengths differ: {points} points, {columns} columns, {evaluations} evaluations"
+            ),
+            WireError::TraceCommitmentCapShape { digests } => write!(
+                f,
+                "identity trace commitment carries {digests} cap digests; exactly one is required"
+            ),
+            WireError::TraceWidthZero => write!(f, "identity trace width must be positive"),
+            WireError::TraceOpeningShape { position, field, expected, got } => write!(
+                f,
+                "trace opening {position} has {got} {field}; expected {expected}"
             ),
             WireError::BadCapShape { round, digests } => write!(
                 f,

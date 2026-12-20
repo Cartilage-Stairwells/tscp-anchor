@@ -32,18 +32,20 @@
 //! DEEP-ALI side simply had none yet, which is the gap itself). Per the
 //! #34 guardrails this is recorded as wiring, not as a finding.
 //!
-//! Scope boundary — what this closes and what stays open. This module
-//! closes the commitment/evaluation flow: the DEEP-ALI quotient now
-//! reaches the real FRI prover and is committed through it. Full
-//! DEEP-ALI soundness additionally requires (a) binding the quotient to
-//! the trace (the quotient must equal the DEEP-ALI combination of
-//! trace openings at sampled points against the trace commitment) and
-//! (b) a single Fiat-Shamir challenge stream. Today the DEEP-ALI
-//! combination weights come from `DeepAliChallenger` (Poseidon2 width
-//! 24, rate 7) while FRI betas and query indices come from
-//! `oracle_layer::fri_protocol::Challenger` (width 16, rate 8): two
-//! separate transcripts. Unifying them is Issue #39; this module does
-//! not silently pretend they are one.
+//! Scope boundary — this is the legacy quotient-only DEEP-ALI → FRI pipeline.
+//! It commits the quotient and verifies its FRI proof, but it does not bind that
+//! quotient to authenticated trace openings. Its producer-side combination
+//! weights and FRI challenges remain separate transcript streams.
+//!
+//! The full identity route is implemented in `deep_ali_identity.rs`; that path
+//! derives DEEP points, combination weights, FRI betas, and query indices from
+//! one oracle-layer challenger and checks the quotient/trace identity at the
+//! verifier-derived query points. Do not conflate the legacy quotient-only path
+//! with that full identity path.
+//!
+//! Issue #39 tracks SoundnessAccumulator transcript binding, not challenger
+//! unification. The historical two-stream design described above is therefore
+//! not attributed to Issue #39.
 
 use oracle_layer::fft::Radix2Interpolator;
 use oracle_layer::fri_protocol::Challenger;
@@ -962,7 +964,10 @@ pub struct VerificationContext {
 pub fn codeword_domain_for(quotient_len: usize, log_degree_bound: u32) -> Option<usize> {
     let quotient_domain = quotient_len.checked_next_power_of_two()?.max(2);
     let degree_bound = 1usize.checked_shl(log_degree_bound)?;
-    Some(quotient_domain.max(degree_bound.checked_mul(2)?))
+    let codeword_domain = quotient_domain.max(degree_bound.checked_mul(2)?);
+    // The degree exponent itself may fit usize while its required blowup-2
+    // codeword exceeds BabyBear's maximum two-adic subgroup order.
+    domain_shape_ok(codeword_domain).then_some(codeword_domain)
 }
 
 impl VerificationContext {
@@ -1023,6 +1028,17 @@ impl VerificationContext {
                 domain_size: 0,
                 reason: "quotient_len is zero or its next power of two overflows usize",
             })?;
+        if self.trace_height < 2
+            || !self.trace_height.is_power_of_two()
+            || self.trace_height.trailing_zeros() > MAX_TWO_ADICITY
+        {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "trace_height is not a supported two-adic domain",
+            });
+        }
         if k == 0 || k > MAX_TWO_ADICITY {
             return Err(ContextError::ProfileInadmissible {
                 log_degree_bound: k,
@@ -1032,6 +1048,14 @@ impl VerificationContext {
             });
         }
         let bound = 1usize << k;
+        if bound > self.trace_height {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "degree bound exceeds the trace-height envelope",
+            });
+        }
         if self.quotient_len > bound {
             return Err(ContextError::ProfileInadmissible {
                 log_degree_bound: k,
@@ -1060,7 +1084,7 @@ impl VerificationContext {
                 log_degree_bound: k,
                 quotient_len: self.quotient_len,
                 domain_size,
-                reason: "codeword domain overflows usize",
+                reason: "codeword domain is not representable by the field or usize",
             });
         };
         if codeword % domain_size != 0 {
@@ -1130,6 +1154,29 @@ impl VerificationContext {
     /// The identity route keeps [`Self::bind`], because its declared domain is
     /// the trace evaluation domain. Keeping them separate is the point: one
     /// value cannot serve both.
+    /// Bind the bounded identity route's codeword metadata and its tighter
+    /// algebraic quotient-length ceiling. For trace height H, each divided
+    /// difference has degree at most H-2, and a linear combination over any
+    /// number of DEEP columns keeps that degree; therefore at most H-1
+    /// coefficients are possible.
+    pub fn bind_identity_codeword(
+        &self,
+        trace_height: usize,
+        quotient_len: usize,
+        domain_size: usize,
+    ) -> Result<(), ContextError> {
+        self.bind_codeword(trace_height, quotient_len, domain_size)?;
+        if quotient_len > trace_height - 1 {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: self.log_degree_bound,
+                quotient_len,
+                domain_size: self.expected_domain_size().unwrap_or(0),
+                reason: "identity quotient length exceeds trace_height - 1 coefficients",
+            });
+        }
+        Ok(())
+    }
+
     pub fn bind_codeword(
         &self,
         trace_height: usize,
@@ -1719,6 +1766,39 @@ mod degree_bound_audit {
     }
 
     #[test]
+    fn verification_context_rejects_degree_envelopes_above_trace_height() {
+        let context = VerificationContext {
+            trace_height: 8,
+            quotient_len: 4,
+            log_degree_bound: 4,
+        };
+        assert!(matches!(
+            context.admit(),
+            Err(ContextError::ProfileInadmissible { .. })
+        ));
+    }
+
+    #[test]
+    fn identity_context_rejects_quotient_length_above_trace_height_minus_one() {
+        let context = VerificationContext {
+            trace_height: 8,
+            quotient_len: 8,
+            log_degree_bound: 3,
+        };
+        assert!(matches!(
+            context.bind_identity_codeword(8, 8, 16),
+            Err(ContextError::ProfileInadmissible { .. })
+        ));
+
+        let exact = VerificationContext {
+            trace_height: 8,
+            quotient_len: 7,
+            log_degree_bound: 3,
+        };
+        assert_eq!(exact.bind_identity_codeword(8, 7, 16), Ok(()));
+    }
+
+    #[test]
     fn verification_context_binds_declared_metadata_to_the_trusted_source() {
         let ctx = VerificationContext {
             trace_height: 8,
@@ -2029,7 +2109,7 @@ mod degree_bound_audit {
     fn no_admissible_identity_profile_reaches_blowup_two() {
         for trace_height in [8usize, 16, 32, 64] {
             let quotient_len = trace_height - 1;
-            let base_k = (usize::BITS - quotient_len.leading_zeros()) as u32;
+            let base_k = usize::BITS - quotient_len.leading_zeros();
             for k in base_k..=base_k + 3 {
                 let ctx = VerificationContext {
                     trace_height,
@@ -2266,5 +2346,30 @@ mod degree_bound_audit {
             Ok(()),
             "the honest proof must still verify in the split geometry"
         );
+    }
+}
+
+#[cfg(test)]
+mod codeword_domain_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn codeword_domain_must_fit_the_field_two_adicity() {
+        assert_eq!(
+            codeword_domain_for(1, MAX_TWO_ADICITY - 1),
+            Some(1usize << MAX_TWO_ADICITY),
+            "the largest field-supported codeword domain is admissible"
+        );
+        assert_eq!(
+            codeword_domain_for(1, MAX_TWO_ADICITY),
+            None,
+            "blowup two would exceed the field's maximum subgroup order"
+        );
+        let context = VerificationContext {
+            trace_height: 1usize << MAX_TWO_ADICITY,
+            quotient_len: 1,
+            log_degree_bound: MAX_TWO_ADICITY,
+        };
+        assert!(context.admit().is_err());
     }
 }
