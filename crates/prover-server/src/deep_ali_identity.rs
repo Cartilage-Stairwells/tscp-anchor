@@ -46,8 +46,8 @@ use p3_matrix::{Dimensions, Matrix};
 
 use crate::deep_ali::interpolate_subgroup;
 use crate::deep_ali_fri::{
-    check_points_out_of_domain, check_trace_height, trace_domain_contains, two_adic_domain,
-    BoundError,
+    check_points_outside_codeword_domain, check_trace_height, codeword_domain_contains,
+    two_adic_domain, BoundError,
 };
 
 pub type TraceCommitment = <BatchMerkle as Mmcs<BabyBear>>::Commitment;
@@ -291,21 +291,21 @@ fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear
 
 /// Produce a fully bound output: trace committed, weights and FRI challenges
 /// from one stream, quotient built from the trace itself.
-/// Draw a DEEP point from the challenger stream, outside the trace domain.
+/// Draw a DEEP point from the challenger stream, outside the caller-specified
+/// forbidden subgroup. Legacy identity supplies the trace height; bounded
+/// identity supplies the full FRI codeword-domain size.
 ///
 /// A prover that could choose `z` after seeing the trace could place it at a
-/// root of its own error polynomial, which satisfies the identity at `z` with a
-/// trace that is not low-degree. Deriving `z` from the stream removes that
-/// choice. Rejection keeps `PROD_k (x - z_k)` non-zero at every domain point and
-/// makes the draw unpredictable; the rejection probability is
-/// `trace_height / |F|`, so a single draw almost always suffices.
+/// root of its own error polynomial. Transcript derivation removes that choice.
+/// Rejection keeps `PROD_k (x - z_k)` non-zero at every point in the forbidden
+/// domain.
 fn sample_out_of_domain<C: FieldChallenger<BabyBear>>(
     challenger: &mut C,
-    trace_height: usize,
+    domain_size: usize,
 ) -> BabyBear {
     loop {
         let z: BabyBear = challenger.sample();
-        if !trace_domain_contains(z, trace_height) {
+        if !codeword_domain_contains(z, domain_size) {
             return z;
         }
     }
@@ -525,7 +525,7 @@ pub fn prove_identity_degree_bounded(
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
     for &column in columns {
         challenger.observe(BabyBear::from_u64(column as u64));
-        let point = sample_out_of_domain(challenger, height);
+        let point = sample_out_of_domain(challenger, n);
         challenger.observe(point);
         queries.push(IdentityQuery { point, column });
     }
@@ -741,14 +741,14 @@ where
     let mut points: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for (i, q) in queries.iter().enumerate() {
         challenger.observe(BabyBear::from_u64(q.column as u64));
-        let derived = sample_out_of_domain(challenger, trace_height);
+        let derived = sample_out_of_domain(challenger, domain_size);
         if q.point != derived {
             return Err(IdentityError::DeepPointNotDerived { index: i });
         }
         challenger.observe(derived);
         points.push(derived);
     }
-    check_points_out_of_domain(&points, trace_height)?;
+    check_points_outside_codeword_domain(&points, domain_size)?;
 
     // Bind the claimed evaluations before any weight is drawn; the prover
     // does the same, so an adaptive choice of deep_evals is refused.
