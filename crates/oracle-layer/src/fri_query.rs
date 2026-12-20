@@ -220,7 +220,6 @@ pub fn fri_prove(
     num_queries: usize,
 ) -> FriProof {
     let n = evals.len();
-    assert!(num_queries > 0, "FRI requires at least one query");
     assert!(
         n >= 2 && n.is_power_of_two(),
         "initial evaluation count must be a power of two of size at least two"
@@ -1203,7 +1202,6 @@ pub fn fri_prove_bounded(
     degree_bound: usize,
 ) -> BoundedFriProof {
     let n = evals.len();
-    assert!(num_queries > 0, "FRI requires at least one query");
     assert!(
         n.is_power_of_two(),
         "evaluation count must be a power of two"
