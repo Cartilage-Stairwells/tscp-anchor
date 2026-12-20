@@ -1909,7 +1909,11 @@ mod binding_repair_tests {
         let n = 16usize;
         let log_degree_bound = 3u32;
         let num_queries = 4usize;
-        assert_eq!(bad_index % 2, 1, "the bad row must be outside the trace subgroup");
+        assert_eq!(
+            bad_index % 2,
+            1,
+            "the bad row must be outside the trace subgroup"
+        );
 
         // All eight trace-subgroup rows are zero, so the valid LDE is the
         // all-zero codeword. Corrupt exactly one codeword row outside that
@@ -1994,10 +1998,7 @@ mod binding_repair_tests {
         let mut accepted = None;
         for bad_index in (1usize..16).step_by(2) {
             for delta in 1u64..=4 {
-                let out = single_off_subgroup_row_corruption(
-                    bad_index,
-                    BabyBear::from_u64(delta),
-                );
+                let out = single_off_subgroup_row_corruption(bad_index, BabyBear::from_u64(delta));
                 if verify_identity_degree_bounded(
                     &out,
                     3,
