@@ -964,7 +964,10 @@ pub struct VerificationContext {
 pub fn codeword_domain_for(quotient_len: usize, log_degree_bound: u32) -> Option<usize> {
     let quotient_domain = quotient_len.checked_next_power_of_two()?.max(2);
     let degree_bound = 1usize.checked_shl(log_degree_bound)?;
-    Some(quotient_domain.max(degree_bound.checked_mul(2)?))
+    let codeword_domain = quotient_domain.max(degree_bound.checked_mul(2)?);
+    // The degree exponent itself may fit usize while its required blowup-2
+    // codeword exceeds BabyBear's maximum two-adic subgroup order.
+    domain_shape_ok(codeword_domain).then_some(codeword_domain)
 }
 
 impl VerificationContext {
@@ -1062,7 +1065,7 @@ impl VerificationContext {
                 log_degree_bound: k,
                 quotient_len: self.quotient_len,
                 domain_size,
-                reason: "codeword domain overflows usize",
+                reason: "codeword domain is not representable by the field or usize",
             });
         };
         if codeword % domain_size != 0 {
@@ -2268,5 +2271,31 @@ mod degree_bound_audit {
             Ok(()),
             "the honest proof must still verify in the split geometry"
         );
+    }
+}
+
+
+#[cfg(test)]
+mod codeword_domain_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn codeword_domain_must_fit_the_field_two_adicity() {
+        assert_eq!(
+            codeword_domain_for(1, MAX_TWO_ADICITY - 1),
+            Some(1usize << MAX_TWO_ADICITY),
+            "the largest field-supported codeword domain is admissible"
+        );
+        assert_eq!(
+            codeword_domain_for(1, MAX_TWO_ADICITY),
+            None,
+            "blowup two would exceed the field's maximum subgroup order"
+        );
+        let context = VerificationContext {
+            trace_height: 1usize << MAX_TWO_ADICITY,
+            quotient_len: 1,
+            log_degree_bound: MAX_TWO_ADICITY,
+        };
+        assert!(context.admit().is_err());
     }
 }
