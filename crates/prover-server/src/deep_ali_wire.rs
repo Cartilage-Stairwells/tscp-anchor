@@ -576,21 +576,22 @@ impl WireBoundedProof {
         // length never reaches the allocation at all.
         let quotient_len = len_to_usize(self.quotient_len, "quotient_len")?;
         let trace_height = len_to_usize(self.trace_height, "trace_height")?;
-        let expected_size = quotient_len
-            .checked_next_power_of_two()
-            .ok_or(WireError::DomainDerivationOverflow { quotient_len })?
-            .max(2);
+        if log_degree_bound == 0 || log_degree_bound > crate::deep_ali_fri::MAX_TWO_ADICITY {
+            return Err(WireError::DegreeBoundShape(log_degree_bound));
+        }
+        let degree_bound = 1usize << log_degree_bound;
+
+        // The declared domain is the codeword domain: the least power of two that
+        // both holds the quotient and exceeds the degree bound, so blowup is 2.
+        let expected_size =
+            crate::deep_ali_fri::codeword_domain_for(quotient_len, log_degree_bound)
+                .ok_or(WireError::DomainDerivationOverflow { quotient_len })?;
         if domain_size != expected_size {
             return Err(WireError::QuotientDomainMismatch {
                 domain_size,
                 expected_size,
             });
         }
-
-        if log_degree_bound == 0 || log_degree_bound > crate::deep_ali_fri::MAX_TWO_ADICITY {
-            return Err(WireError::DegreeBoundShape(log_degree_bound));
-        }
-        let degree_bound = 1usize << log_degree_bound;
 
         if self.proof.roots.is_empty() {
             return Err(WireError::EmptyProof);

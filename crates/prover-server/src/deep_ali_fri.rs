@@ -245,8 +245,11 @@ pub fn deep_ali_fri_prove_degree_bounded(
         fri_challenger.observe(z);
     }
 
-    let n = quotient_coeffs.len().next_power_of_two().max(2);
     let degree_bound = 1usize << log_degree_bound;
+    // Codeword domain, not the trace domain: it must exceed the degree bound or
+    // the claim being checked cannot be refuted.
+    let n = codeword_domain_for(quotient_coeffs.len(), log_degree_bound)
+        .ok_or(BoundError::DegreeBound(log_degree_bound))?;
     // Terminal layer length is derived, not assumed equal to the bound. It must
     // cover a `deg < degree_bound` claim and keep the terminal degree bound
     // exact; when the blowup `n / 2^k` exceeds `2^k`, `1 << k` is too small and
@@ -323,7 +326,15 @@ pub fn deep_ali_fri_verify_degree_bounded(
         });
     }
 
-    let expected_size = out.quotient_len.next_power_of_two().max(2);
+    // The declared domain is the codeword domain, not the trace domain. It must
+    // exceed the degree bound, or the degree test cannot fail.
+    let expected_size = codeword_domain_for(out.quotient_len, log_degree_bound).ok_or(
+        BoundError::DomainMismatch {
+            claimed_size: out.domain_size,
+            expected_size: 0,
+            domain_len: out.domain.len(),
+        },
+    )?;
     if out.domain_size != expected_size || out.domain.len() != out.domain_size {
         return Err(BoundError::DomainMismatch {
             claimed_size: out.domain_size,
@@ -941,6 +952,19 @@ pub struct VerificationContext {
     pub log_degree_bound: u32,
 }
 
+/// The codeword domain for a DEEP-ALI claim: the least power of two that both
+/// holds the quotient and exceeds the degree bound.
+///
+/// It must exceed `2^k`, otherwise the degree test cannot fail and the claim is
+/// vacuous. Taking the least such value gives blowup 2. This is deliberately not
+/// [`VerificationContext::expected_domain_size`], which is the trace evaluation
+/// domain the identity check needs; the two are different sizes on a real profile.
+pub fn codeword_domain_for(quotient_len: usize, log_degree_bound: u32) -> Option<usize> {
+    let quotient_domain = quotient_len.checked_next_power_of_two()?.max(2);
+    let degree_bound = 1usize.checked_shl(log_degree_bound)?;
+    Some(quotient_domain.max(degree_bound.checked_mul(2)?))
+}
+
 impl VerificationContext {
     /// The domain size implied by the trusted quotient length.
     ///
@@ -967,8 +991,7 @@ impl VerificationContext {
     /// The codeword domain is `2 * 2^k`: the smallest power of two that gives
     /// blowup 2, i.e. the least redundancy that makes `deg < 2^k` refutable.
     pub fn codeword_domain_size(&self) -> Option<usize> {
-        let degree_bound = 1usize.checked_shl(self.log_degree_bound)?;
-        degree_bound.checked_mul(2)
+        codeword_domain_for(self.quotient_len, self.log_degree_bound)
     }
 
     /// `codeword_domain_size() / 2^k`, the FRI blowup.
@@ -1076,6 +1099,50 @@ impl VerificationContext {
                     quotient_len: self.quotient_len,
                     domain_size: 0,
                     reason: "quotient_len is zero or its next power of two overflows usize",
+                })?;
+        if trace_height != self.trace_height {
+            return Err(ContextError::Mismatch {
+                field: "trace_height",
+                expected: self.trace_height as u64,
+                declared: trace_height as u64,
+            });
+        }
+        if quotient_len != self.quotient_len {
+            return Err(ContextError::Mismatch {
+                field: "quotient_len",
+                expected: self.quotient_len as u64,
+                declared: quotient_len as u64,
+            });
+        }
+        if domain_size != expected_domain {
+            return Err(ContextError::Mismatch {
+                field: "domain_size",
+                expected: expected_domain as u64,
+                declared: domain_size as u64,
+            });
+        }
+        Ok(())
+    }
+
+    /// Binding for the plain DEEP-ALI route, whose declared domain is the
+    /// codeword domain rather than the trace domain.
+    ///
+    /// The identity route keeps [`Self::bind`], because its declared domain is
+    /// the trace evaluation domain. Keeping them separate is the point: one
+    /// value cannot serve both.
+    pub fn bind_codeword(
+        &self,
+        trace_height: usize,
+        quotient_len: usize,
+        domain_size: usize,
+    ) -> Result<(), ContextError> {
+        let expected_domain =
+            self.codeword_domain_size()
+                .ok_or(ContextError::ProfileInadmissible {
+                    log_degree_bound: self.log_degree_bound,
+                    quotient_len: self.quotient_len,
+                    domain_size: 0,
+                    reason: "quotient_len or log_degree_bound does not yield a codeword domain",
                 })?;
         if trace_height != self.trace_height {
             return Err(ContextError::Mismatch {
@@ -2143,6 +2210,61 @@ mod degree_bound_audit {
             deep_ali_fri_verify_degree_bounded(&out, k, &mut vch, 8, TEST_LIMITS),
             Ok(()),
             "positive control: an in-bound quotient must still verify"
+        );
+    }
+
+    /// The plain route's degree claim is no longer vacuous.
+    ///
+    /// Before the domain split the codeword domain was `next_pow2(quotient_len)`,
+    /// which admission keeps at or below `2^k`, so the FRI degree test could not
+    /// fail and the claim was decorative. After the split the codeword domain
+    /// exceeds the degree bound by the minimum factor, so the test has redundancy
+    /// to work with and can actually reject.
+    ///
+    /// This asserts the deployed geometry, not a hypothetical one: it runs the
+    /// same context and the same shape the `/verify/deep-ali` route uses.
+    #[test]
+    fn the_plain_route_codeword_domain_exceeds_its_degree_bound() {
+        let ctx = test_context();
+        let quotient = high_degree_poly(3); // degree 3 < 4 == 2^2
+        let points = vec![BabyBear::from_u64(31)];
+        let mut pch = challenger();
+        let out = deep_ali_fri_prove_degree_bounded(
+            &quotient,
+            &points,
+            ctx.trace_height,
+            ctx.log_degree_bound,
+            &mut pch,
+            4,
+        )
+        .expect("produce");
+
+        let degree_bound = 1usize << ctx.log_degree_bound;
+        assert!(
+            out.domain_size > degree_bound,
+            "codeword domain {} must exceed the degree bound {} or the claim is vacuous",
+            out.domain_size,
+            degree_bound
+        );
+        assert_eq!(
+            out.domain_size / degree_bound,
+            2,
+            "the codeword domain must give blowup 2"
+        );
+
+        // Positive control: the honest proof in this geometry still verifies, so
+        // the extra domain is not being bought by rejecting everything.
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(
+                &out,
+                ctx.log_degree_bound,
+                &mut vch,
+                4,
+                TEST_LIMITS
+            ),
+            Ok(()),
+            "the honest proof must still verify in the split geometry"
         );
     }
 }

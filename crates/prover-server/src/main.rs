@@ -245,11 +245,11 @@ async fn verify_deep_ali_handler(
             return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
         }
     };
-    if let Err(e) =
-        state
-            .verification_context
-            .bind(out.trace_height, out.quotient_len, out.domain_size)
-    {
+    if let Err(e) = state.verification_context.bind_codeword(
+        out.trace_height,
+        out.quotient_len,
+        out.domain_size,
+    ) {
         return (
             StatusCode::BAD_REQUEST,
             Json(VerifyVerdict::Wire {
@@ -1095,11 +1095,16 @@ mod golden_check {
 
     #[tokio::test]
     async fn the_bounded_route_refuses_a_root_substitution_over_http() {
-        // The initial root is exactly what the terminal reconstruction is checked
-        // against. Substituting it must be refused rather than shifting the
-        // commitment the proof is judged by.
+        // `roots[0]` is the commitment the DEEP-ALI claim is judged against.
+        // Substituting it must be refused rather than shifting the commitment the
+        // proof is checked against. The domain split moved this fixture off rounds
+        // 0, so the proof now carries more than one root and the assertion is on
+        // the initial root rather than on the root count.
         let mut wire = honest_bounded_wire();
-        assert_eq!(wire.proof.roots.len(), 1, "rounds 0 keeps the initial root");
+        assert!(
+            !wire.proof.roots.is_empty() && !wire.proof.roots[0].is_empty(),
+            "the fixture carries an initial root"
+        );
         wire.proof.roots[0][0][0] ^= 1;
         // The substitution still decodes, so this is a verifier-level refusal
         // (422), not a decoder-level one (400).
