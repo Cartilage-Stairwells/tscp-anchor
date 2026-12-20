@@ -375,7 +375,7 @@ class StrictVerifierTests(unittest.TestCase):
     def test_brackets_inside_json_strings_do_not_count_as_nesting(self):
         self.path, _ = make_case(
             self.root,
-            lambda receipt: receipt.update(note="[" * 300 + "]" * 300),
+            lambda receipt: receipt["claim"].update(description="[" * 300 + "]" * 300),
         )
         result = self.verify()
         self.assertEqual(result.disposition, "LIMITED")
