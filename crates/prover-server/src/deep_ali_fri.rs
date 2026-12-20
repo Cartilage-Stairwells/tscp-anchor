@@ -213,8 +213,8 @@ impl core::fmt::Debug for DeepAliFriDegreeBoundOutput {
 /// Prove with an explicit, caller-stated degree bound.
 ///
 /// `log_degree_bound` is the `k` in "degree < 2^k". The codeword domain is the
-/// next power of two above the trimmed quotient length, with a minimum blowup
-/// of two over the claimed degree bound. The terminal layer uses the maximum
+/// maximum of the next power of two above the trimmed quotient length and twice
+/// the claimed degree bound. The terminal layer uses the maximum
 /// exact fold schedule: `min(k, log2(domain_size) - 1)` folds, leaving at least
 /// two terminal evaluations. The terminal polynomial coefficient bound is
 /// derived separately from the original degree bound and fold count.
