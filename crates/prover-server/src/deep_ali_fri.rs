@@ -212,13 +212,12 @@ impl core::fmt::Debug for DeepAliFriDegreeBoundOutput {
 
 /// Prove with an explicit, caller-stated degree bound.
 ///
-/// `log_degree_bound` is the `k` in "degree < 2^k". The domain is the next power
-/// of two above the trimmed quotient length, which sets the blowup factor
-/// `domain_size / 2^k`. The terminal layer is `max(2^k, domain_size >> k)`
-/// leaves, so the fold depth is `log2(domain_size) - log2(terminal_len)`, and it
-/// never exceeds `k`. That ceiling is what keeps the terminal degree bound
-/// exact: a fold depth above `k` would let the verifier accept degrees above
-/// `2^k - 1` while claiming `deg < 2^k`.
+/// `log_degree_bound` is the `k` in "degree < 2^k". The codeword domain is the
+/// maximum of the next power of two above the trimmed quotient length and twice
+/// the claimed degree bound. The terminal layer uses the maximum
+/// exact fold schedule: `min(k, log2(domain_size) - 1)` folds, leaving at least
+/// two terminal evaluations. The terminal polynomial coefficient bound is
+/// derived separately from the original degree bound and fold count.
 ///
 /// The bound is a claim about the quotient, not a check: nothing in FRI rejects
 /// a higher-degree polynomial at a fixed seed, because fold consistency holds
@@ -252,10 +251,9 @@ pub fn deep_ali_fri_prove_degree_bounded(
     for &z in deep_points {
         fri_challenger.observe(z);
     }
-    // Terminal layer length is derived, not assumed equal to the bound. It must
-    // cover a `deg < degree_bound` claim and keep the terminal degree bound
-    // exact; when the blowup `n / 2^k` exceeds `2^k`, `1 << k` is too small and
-    // the verifier would accept degrees above the claim.
+    // Use the maximum fold count that keeps the terminal coefficient bound
+    // exact. The terminal evaluation length need only cover the folded
+    // polynomial; it does not need to be as large as the original degree bound.
     let terminal_len = oracle_layer::fri_query::exact_terminal_len(n, degree_bound);
     if terminal_len > n {
         return Err(BoundError::DegreeBound(log_degree_bound));
@@ -1724,7 +1722,10 @@ mod degree_bound_audit {
         let mut pch = challenger();
         let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, k, &mut pch, 8)
             .expect("produce under k = 4");
-        assert_eq!(out.proof.terminal_len, 16, "terminal layer is 2^k leaves");
+        assert_eq!(
+            out.proof.terminal_len, 8,
+            "four exact folds leave eight evaluations"
+        );
 
         let mut vch = challenger();
         assert_eq!(
@@ -1775,8 +1776,8 @@ mod degree_bound_audit {
             Err(ContextError::ProfileInadmissible { .. })
         ));
 
-        // Blowup exceeds the bound: domain 64 under "degree < 2^2" leaves no
-        // exact terminal layer (64 > 16).
+        // The quotient length exceeds the verifier's degree bound, so this
+        // profile is inadmissible before a codeword domain is constructed.
         let slack = VerificationContext {
             trace_height: 8,
             quotient_len: 64,
@@ -1895,10 +1896,10 @@ mod degree_bound_audit {
         let mut pch = challenger();
         let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, 4, &mut pch, 8)
             .expect("produce");
-        // This shape derives a terminal layer of 16.
+        // This shape derives a two-leaf terminal layer after four exact folds.
         let tight = VerifierLimits {
             max_domain_size: 1 << 20,
-            max_terminal_layer: 8,
+            max_terminal_layer: 1,
         };
         tight
             .admit()
@@ -1907,8 +1908,8 @@ mod degree_bound_audit {
         assert_eq!(
             deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch, 8, tight),
             Err(BoundError::TerminalLayerExceedsLimit {
-                declared: 16,
-                max: 8
+                declared: 2,
+                max: 1
             })
         );
         // The same proof passes once the ceiling admits its derived layer.
@@ -1951,10 +1952,12 @@ mod degree_bound_audit {
         let mut pch = challenger();
         let out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, 4, &mut pch, 8)
             .expect("produce");
-        assert_eq!(out.proof.terminal_len, 16);
+        assert_eq!(out.proof.terminal_len, 2);
         assert_eq!(
             out.proof.roots.len(),
-            out.domain_size.trailing_zeros() as usize - 4 + 1
+            out.domain_size.trailing_zeros() as usize
+                - out.proof.terminal_len.trailing_zeros() as usize
+                + 1
         );
         let mut vch = challenger();
         assert_eq!(

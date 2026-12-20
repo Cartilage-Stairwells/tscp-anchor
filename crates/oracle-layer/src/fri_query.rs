@@ -1040,36 +1040,29 @@ pub fn exact_fold_rounds(degree_bound: usize, max_rounds: usize) -> usize {
     (degree_bound.trailing_zeros() as usize).min(max_rounds)
 }
 
-/// The smallest terminal layer length that both covers a `deg < degree_bound`
-/// claim and keeps the terminal bound exact.
+/// Choose the smallest terminal evaluation layer compatible with the maximum
+/// number of exact binary folds allowed by the degree bound.
 ///
-/// The terminal layer is a complete evaluation set for a polynomial of degree
-/// below its length, so it must be at least `degree_bound`. It must also be at
-/// least `evals_len >> v2(degree_bound)`, otherwise the fold count exceeds the
-/// 2-adic valuation of the bound and the verifier accepts degrees above the
-/// claim. The result is
+/// After `r` folds, the terminal polynomial needs at most
+/// `terminal_coeff_bound(degree_bound, r)` coefficients. Exactness requires
+/// `2^r` to divide the original bound. We therefore take
 ///
 /// ```text
-/// max(next_power_of_two(degree_bound) capped at evals_len,
-///     evals_len >> v2(degree_bound))
+/// r = min(v2(degree_bound), log2(evals_len) - 1)
+/// terminal_len = evals_len / 2^r
 /// ```
 ///
-/// clamped to `[2, evals_len]`. The first term covers the claim: a terminal
-/// layer must be a complete evaluation set for a polynomial of degree below its
-/// length, so a non-power-of-two bound is rounded **up** to the next power of
-/// two. The second term is the exactness requirement, and it dominates whenever
-/// `v2(degree_bound)` is small.
+/// The terminal evaluation layer need only cover the *folded* polynomial, not
+/// the original degree bound. Requiring `terminal_len >= degree_bound` would
+/// unnecessarily prevent the intended two-leaf terminal construction: for
+/// `N=16, D=8`, three exact folds leave two evaluations and a constant
+/// terminal polynomial.
 ///
-/// For a power-of-two bound `2^k` and blowup `n / 2^k <= 2^k` this returns
-/// `2^k` unchanged, so the ordinary shape is preserved. It grows when the
-/// blowup exceeds the bound, which is the regime where the bound would otherwise
-/// be slack.
-///
-/// **Consequence for non-power-of-two bounds.** Exactness permits exactly
-/// `v2(D)` folds, so a bound with low 2-adic valuation cannot be folded at all:
-/// an odd `D` yields `terminal_len = evals_len` and zero folds. That is correct,
-/// not a defect, and it is a concrete argument for stating degree bounds as
-/// powers of two.
+/// For supported profiles with `degree_bound <= evals_len`, the derived
+/// terminal length is at least the folded coefficient count. A bound larger
+/// than the domain receives no folds. Odd bounds have `v2(D)=0` and therefore
+/// also receive no folds; that is exact, though expensive, and motivates
+/// power-of-two verifier degree bounds.
 pub fn exact_terminal_len(evals_len: usize, degree_bound: usize) -> usize {
     if evals_len < 2 {
         return evals_len.max(1);
@@ -1077,21 +1070,13 @@ pub fn exact_terminal_len(evals_len: usize, degree_bound: usize) -> usize {
     if degree_bound == 0 {
         return 2;
     }
-    // `next_power_of_two()` panics above 2^(BITS-1); an extreme public input is
-    // clamped to the domain rather than rounded.
-    let cover = degree_bound
-        .checked_next_power_of_two()
-        .unwrap_or(evals_len)
-        .min(evals_len);
-    let shrink = degree_bound.trailing_zeros() as usize;
-    let by_bound = if shrink >= usize::BITS as usize {
-        1
-    } else {
-        evals_len >> shrink
-    };
-    by_bound.max(cover).min(evals_len).max(2)
+    if degree_bound > evals_len {
+        return evals_len;
+    }
+    let max_rounds = evals_len.trailing_zeros() as usize - 1;
+    let rounds = (degree_bound.trailing_zeros() as usize).min(max_rounds);
+    evals_len >> rounds
 }
-
 pub fn fri_prove_bounded(
     evals: Vec<BabyBear>,
     domain: Vec<BabyBear>,
@@ -1493,10 +1478,10 @@ mod bounded_tests {
         // Degrees 100 / 300 / 1000 under a claim of deg < 16. Before the
         // terminal binding these were all accepted; the fold-consistency
         // checks alone cannot see the degree.
-        // terminal is exact_terminal_len(n, 16): 16 for n=128 (blowup 8 <= 16),
-        // 32 for n=512 and 64 for n=1024, where the blowup exceeds the bound.
+        // terminal is exact_terminal_len(n, 16): 8 for n=128,
+        // 32 for n=512 and 64 for n=1024. All use the maximum four exact folds.
         for (n, d, terminal) in [
-            (128usize, 100usize, 16usize),
+            (128usize, 100usize, 8usize),
             (512, 300, 32),
             (1024, 1000, 64),
         ] {
@@ -1631,23 +1616,25 @@ mod bounded_tests {
     }
 
     #[test]
-    fn exact_terminal_len_keeps_the_ordinary_shape_when_blowup_within_bound() {
-        // Power-of-two bound, blowup <= bound: the terminal layer is the bound.
-        for (n, db) in [
-            (16usize, 16usize),
-            (128, 16),
-            (256, 16),
-            (64, 8),
-            (128, 128),
-            (16, 4),
+    fn exact_terminal_len_uses_the_maximum_exact_fold_schedule() {
+        // The terminal layer is the remaining evaluation domain after the
+        // maximum fold count that keeps the original degree bound exact.
+        for (n, db, expected) in [
+            (16usize, 16usize, 2usize),
+            (128, 16, 8),
+            (256, 16, 16),
+            (64, 8, 8),
+            (128, 128, 2),
+            (16, 4, 4),
         ] {
             let terminal = exact_terminal_len(n, db);
-            assert_eq!(
-                terminal, db,
-                "n={n} db={db}: ordinary shape should be preserved, got terminal={terminal}"
-            );
+            assert_eq!(terminal, expected, "n={n} db={db}");
             let rounds = n.trailing_zeros() as usize - terminal.trailing_zeros() as usize;
             assert!(terminal_bound_is_exact(db, rounds));
+            assert!(
+                terminal >= terminal_coeff_bound(db, rounds),
+                "terminal evaluation count must cover the folded polynomial"
+            );
         }
     }
 
@@ -1671,7 +1658,7 @@ mod bounded_tests {
         for (n, db, terminal) in [
             (32usize, 4usize, 8usize),
             (64, 8, 8),
-            (128, 16, 16),
+            (128, 16, 8),
             (1024, 16, 64),
         ] {
             let rounds = n.trailing_zeros() as usize - terminal.trailing_zeros() as usize;
@@ -1762,8 +1749,8 @@ mod bounded_tests {
 
     #[test]
     fn exact_terminal_len_does_not_overflow_on_extreme_bounds() {
-        // next_power_of_two() panics above 2^63, so an extreme public input must
-        // be clamped rather than rounded.
+        // A bound larger than the domain receives no folds; the helper must
+        // not overflow while computing its 2-adic fold schedule.
         let n = 1024usize;
         assert!(exact_terminal_len(n, usize::MAX) <= n);
         assert!(exact_terminal_len(n, usize::MAX) >= 2);
@@ -1771,22 +1758,23 @@ mod bounded_tests {
     }
 
     #[test]
-    fn exact_terminal_len_contract_is_cover_and_exactness_taken_together() {
-        // The contract is max(next_power_of_two(D) capped at n, n >> v2(D)),
-        // clamped to [2, n]. The exactness term dominates whenever v2(D) is
-        // small, which is why the cover term alone does not describe the result.
+    fn exact_terminal_len_contract_is_maximum_exact_folds_with_two_leaf_floor() {
+        // The helper takes as many folds as the 2-adic valuation permits,
+        // bounded by the requirement that at least two terminal evaluations remain.
         //
         // D = 17 is odd, so v2 = 0 and exactness permits no folds at all: the
         // terminal layer is the whole domain. Correct, and expensive.
         assert_eq!(exact_terminal_len(1024, 17), 1024);
         assert_eq!(exact_terminal_len(1024, 5), 1024);
-        // D = 100 has v2 = 2, so 1024 >> 2 = 256 beats the rounded cover of 128.
+        // D = 100 has v2 = 2, so two exact folds leave 256 evaluations.
         assert_eq!(exact_terminal_len(1024, 100), 256);
-        // A power-of-two bound with blowup within the bound keeps the shape.
-        assert_eq!(exact_terminal_len(1024, 256), 256);
-        assert_eq!(exact_terminal_len(128, 16), 16);
+        // D = 256 permits eight exact folds, leaving four terminal evaluations.
+        assert_eq!(exact_terminal_len(1024, 256), 4);
+        assert_eq!(exact_terminal_len(128, 16), 8);
         // The same bound at blowup 64 exceeds it, so the layer grows to 64.
         assert_eq!(exact_terminal_len(1024, 16), 64);
+        // The design candidate's H=8, N=16 profile folds three times to two leaves.
+        assert_eq!(exact_terminal_len(16, 8), 2);
     }
 
     #[test]
@@ -1809,6 +1797,7 @@ mod bounded_tests {
                 "db={db} terminal={terminal} rounds={rounds} is not exact"
             );
             assert_eq!(effective_degree_bound(db, rounds), db);
+            assert!(terminal >= terminal_coeff_bound(db, rounds));
         }
     }
 

@@ -1438,7 +1438,11 @@ mod golden_check {
             !wire.deep_points.is_empty(),
             "the fixture carries a DEEP point"
         );
-        wire.deep_points[0] ^= 1;
+        // This primitive 16th root is outside the height-8 trace subgroup
+        // but inside the full FRI codeword subgroup.
+        wire.deep_points[0] =
+            u32::try_from(crate::deep_ali_fri::primitive_root(16).as_canonical_u64())
+                .expect("BabyBear canonical representative fits u32");
         assert_eq!(post_deep_ali(&wire).await, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
