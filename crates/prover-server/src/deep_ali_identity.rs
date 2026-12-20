@@ -581,10 +581,9 @@ pub fn prove_identity_degree_bounded(
         .ok_or(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
         )))?;
-    let n = crate::deep_ali_fri::codeword_domain_for(degree_bound, log_degree_bound)
-        .ok_or(IdentityError::Bound(BoundError::DegreeBound(
-            log_degree_bound,
-        )))?;
+    let n = crate::deep_ali_fri::codeword_domain_for(degree_bound, log_degree_bound).ok_or(
+        IdentityError::Bound(BoundError::DegreeBound(log_degree_bound)),
+    )?;
 
     // The codeword domain is `2 * 2^k`, fixed by the verifier-owned bound and
     // therefore known before any combination weight is drawn. The committed
@@ -1305,15 +1304,12 @@ mod identity_tests {
     fn constant_trace_has_a_canonical_zero_quotient_and_verifies() {
         let trace = RowMajorMatrix::new(vec![BabyBear::from_u64(7); 16], 2);
         let mut prover_challenger = challenger();
-        let out = prove_identity_degree_bounded(
-            &trace,
-            &columns(),
-            &mut prover_challenger,
-            4,
-            3,
-        )
-        .expect("a constant trace has the valid zero quotient");
-        assert_eq!(out.quotient_len, 1, "zero polynomial uses one canonical coefficient");
+        let out = prove_identity_degree_bounded(&trace, &columns(), &mut prover_challenger, 4, 3)
+            .expect("a constant trace has the valid zero quotient");
+        assert_eq!(
+            out.quotient_len, 1,
+            "zero polynomial uses one canonical coefficient"
+        );
         assert_eq!(out.domain_size, 16);
         let mut verifier_challenger = challenger();
         assert_eq!(
@@ -1331,7 +1327,10 @@ mod identity_tests {
         assert_eq!(out.quotient_len, 1);
         assert_eq!(out.domain_size, out.trace_height);
         let mut verifier_challenger = challenger();
-        assert_eq!(verify_identity_bound(&out, &mut verifier_challenger, 4), Ok(()));
+        assert_eq!(
+            verify_identity_bound(&out, &mut verifier_challenger, 4),
+            Ok(())
+        );
     }
 
     /// The identity path's degree claim is no longer vacuous.
