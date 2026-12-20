@@ -1626,8 +1626,13 @@ mod bound_tests {
         observe_deep_ali_fri_profile(
             &mut k3,
             DeepAliFriTranscriptProfile {
-                bounded: true, trace_height: 8, quotient_len: 4, domain_size: 16,
-                log_degree_bound: 3, num_queries: 4, deep_point_count: 1,
+                bounded: true,
+                trace_height: 8,
+                quotient_len: 4,
+                domain_size: 16,
+                log_degree_bound: 3,
+                num_queries: 4,
+                deep_point_count: 1,
             },
         );
         let k3_challenge: BabyBear = k3.sample();
@@ -1636,8 +1641,13 @@ mod bound_tests {
         observe_deep_ali_fri_profile(
             &mut k4,
             DeepAliFriTranscriptProfile {
-                bounded: true, trace_height: 8, quotient_len: 4, domain_size: 16,
-                log_degree_bound: 4, num_queries: 4, deep_point_count: 1,
+                bounded: true,
+                trace_height: 8,
+                quotient_len: 4,
+                domain_size: 16,
+                log_degree_bound: 4,
+                num_queries: 4,
+                deep_point_count: 1,
             },
         );
         let k4_challenge: BabyBear = k4.sample();
