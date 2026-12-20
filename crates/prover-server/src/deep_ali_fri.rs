@@ -1703,7 +1703,7 @@ mod degree_bound_audit {
             &mut pch,
             4,
         )
-            .expect("produce an honest bounded proof");
+        .expect("produce an honest bounded proof");
         let z = primitive_root(out.domain_size);
         assert!(!trace_domain_contains(z, out.trace_height));
         assert!(codeword_domain_contains(z, out.domain_size));
