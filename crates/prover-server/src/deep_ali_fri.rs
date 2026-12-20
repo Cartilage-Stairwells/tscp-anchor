@@ -2274,7 +2274,6 @@ mod degree_bound_audit {
     }
 }
 
-
 #[cfg(test)]
 mod codeword_domain_boundary_tests {
     use super::*;
