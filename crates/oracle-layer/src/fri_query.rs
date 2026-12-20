@@ -29,10 +29,7 @@ fn uniform_index_from_field_sample(raw: BabyBear, domain_size: usize) -> Option<
 /// Sample an unbiased FRI query index, rejecting the incomplete modulo tail.
 /// Queries are sampled independently (with replacement); the soundness
 /// calculation must use that exact query model.
-fn sample_uniform_index_with(
-    domain_size: usize,
-    mut sample: impl FnMut() -> BabyBear,
-) -> usize {
+fn sample_uniform_index_with(domain_size: usize, mut sample: impl FnMut() -> BabyBear) -> usize {
     assert!(
         domain_size >= 2
             && domain_size.is_power_of_two()
@@ -61,9 +58,7 @@ fn is_canonical_domain(domain: &[BabyBear]) -> bool {
         return false;
     }
     let omega = domain[1];
-    if omega.exp_u64(n as u64) != BabyBear::ONE
-        || omega.exp_u64((n / 2) as u64) != -BabyBear::ONE
-    {
+    if omega.exp_u64(n as u64) != BabyBear::ONE || omega.exp_u64((n / 2) as u64) != -BabyBear::ONE {
         return false;
     }
     let mut expected = BabyBear::ONE;
@@ -93,12 +88,12 @@ fn observe_fri_profile<C: CanObserve<BabyBear>>(
         0x46524931,    // FRI1
         1,             // profile version
         if bounded { 1 } else { 0 },
-        1,             // BabyBear field identifier
-        1,             // Merkle commitment identifier
-        0,             // unshifted two-adic subgroup/coset identifier
-        1,             // maximum-exact-fold terminal schedule
-        1,             // rejection-sampled query-index distribution
-        1,             // independent query indices, with replacement
+        1, // BabyBear field identifier
+        1, // Merkle commitment identifier
+        0, // unshifted two-adic subgroup/coset identifier
+        1, // maximum-exact-fold terminal schedule
+        1, // rejection-sampled query-index distribution
+        1, // independent query indices, with replacement
         u64::try_from(domain.len()).expect("domain length fits u64"),
         u64::try_from(terminal_len).expect("terminal length fits u64"),
         u64::try_from(degree_bound).expect("degree bound fits u64"),
@@ -1592,7 +1587,9 @@ mod bounded_tests {
         ]
         .into_iter();
         let index = sample_uniform_index_with(n, || {
-            candidates.next().expect("the rejection sampler consumes two candidates")
+            candidates
+                .next()
+                .expect("the rejection sampler consumes two candidates")
         });
         assert_eq!(index, n - 1);
         assert!(candidates.next().is_none());
