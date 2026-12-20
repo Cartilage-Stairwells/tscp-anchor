@@ -55,15 +55,17 @@ ORIGINS = {
     "INDEPENDENTLY_OBSERVED",
 }
 HARDWARE_TYPES = {"DISASSEMBLY", "HARDWARE_PROBE", "HARNESS_ISOLATION"}
-# Match ISA-family tokens rather than arbitrary substrings. Token-prefix
-# matching accepts concrete variants (SSE2/SSE3/SSSE3/SSE4.2, AVX2/AVX512F,
-# SVE2) while avoiding unrelated words that merely contain an ISA spelling.
-HARDWARE_ISA_TOKEN_PREFIXES = ("avx", "sse", "ssse", "neon", "sve", "asimd")
+# Match complete ISA-family tokens rather than arbitrary substrings or
+# broad prefixes. This recognizes concrete variants (SSE2/SSE3/SSSE3/SSE4,
+# AVX2/AVX512F, SVE2) without misclassifying unrelated names such as "svelte".
+HARDWARE_ISA_TOKEN = re.compile(
+    r"^(?:avx(?:[0-9]+[a-z0-9]*)?|sse(?:[234](?:[12])?)?|ssse3|neon|sve[0-9]*|asimd)$"
+)
 
 
 def _uses_hardware_isa(backend_text: str) -> bool:
     tokens = re.findall(r"[a-z0-9]+", backend_text.lower())
-    return any(token.startswith(prefix) for token in tokens)
+    return any(HARDWARE_ISA_TOKEN.fullmatch(token) for token in tokens)
 
 
 @dataclass
