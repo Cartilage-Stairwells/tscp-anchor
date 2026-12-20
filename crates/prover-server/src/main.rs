@@ -21,7 +21,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 use axum::extract::DefaultBodyLimit;
-use deep_ali_wire::{VerifyVerdict, WireBoundProof, WireBoundedProof};
+use deep_ali_wire::{VerifyVerdict, WireBoundedProof};
 use oracle_layer::folded::FoldedOracleBuilder;
 use oracle_layer::oracle::MleOracle;
 use p3_baby_bear::Poseidon2BabyBear;

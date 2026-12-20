@@ -716,7 +716,7 @@ impl WireIdentityDegreeBound {
                     field: "trace opening index",
                 })?,
                 row,
-                proof: proof_digests.into(),
+                proof: proof_digests,
             });
         }
 

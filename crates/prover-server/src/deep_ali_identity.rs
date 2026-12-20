@@ -33,7 +33,7 @@ use batch_merkle::{new_batch_merkle, BatchMerkle};
 use oracle_layer::fft::Radix2Interpolator;
 use oracle_layer::fri_protocol::Challenger;
 use oracle_layer::fri_query::{
-    exact_terminal_len, fri_prove, fri_prove_bounded, fri_verify, fri_verify_bounded,
+    exact_terminal_len, fri_prove, fri_prove_bounded, fri_verify,
     fri_verify_bounded_terminal, BoundedFriProof, FriProof, FriQueryRound,
 };
 use oracle_layer::merkle::Commitment;
@@ -472,10 +472,10 @@ pub fn prove_identity_degree_bounded(
     }
     let degree_bound = 1usize
         .checked_shl(log_degree_bound)
-        .ok_or_else(|| IdentityError::Bound(BoundError::DegreeBound(log_degree_bound)))?;
+        .ok_or(IdentityError::Bound(BoundError::DegreeBound(log_degree_bound)))?;
     let n = degree_bound
         .checked_mul(2)
-        .ok_or_else(|| IdentityError::Bound(BoundError::DegreeBound(log_degree_bound)))?;
+        .ok_or(IdentityError::Bound(BoundError::DegreeBound(log_degree_bound)))?;
 
     // The codeword domain is `2 * 2^k`, fixed by the verifier-owned bound and
     // therefore known before any combination weight is drawn. The committed
@@ -638,6 +638,9 @@ pub fn prove_identity_degree_bounded(
 /// point. Nothing here trusts a transported `alpha_i`, and nothing trusts a
 /// transported quotient evaluation: `q(x)` is read from the FRI opening at an
 /// index the verifier derived itself.
+// Keep the cryptographic inputs explicit: each argument is an independently
+// relevant verifier boundary, and grouping them would obscure that audit surface.
+#[allow(clippy::too_many_arguments)]
 fn verify_identity_core<C, F>(
     trace_height: usize,
     trace_width: usize,
@@ -716,10 +719,10 @@ where
     // longer the trace height. What the identity check needs is that the trace
     // domain is a subgroup of the codeword domain, so every trace point is also
     // a codeword point.
-    if trace_height == 0 || domain_size % trace_height != 0 || trace_height > domain_size {
+    if trace_height == 0 || !domain_size.is_multiple_of(trace_height) || trace_height > domain_size {
         return Err(IdentityError::DomainTraceMismatch {
-            domain_size: domain_size,
-            trace_height: trace_height,
+            domain_size,
+            trace_height,
         });
     }
 
@@ -803,7 +806,7 @@ where
         let batch: Vec<Vec<BabyBear>> = vec![opening.row.clone()];
         if mmcs
             .verify_batch(
-                &trace_commitment,
+                trace_commitment,
                 &dims,
                 opening.index,
                 BatchOpeningRef::new(&batch, &opening.proof),

@@ -2029,7 +2029,7 @@ mod degree_bound_audit {
     fn no_admissible_identity_profile_reaches_blowup_two() {
         for trace_height in [8usize, 16, 32, 64] {
             let quotient_len = trace_height - 1;
-            let base_k = (usize::BITS - quotient_len.leading_zeros()) as u32;
+            let base_k = usize::BITS - quotient_len.leading_zeros();
             for k in base_k..=base_k + 3 {
                 let ctx = VerificationContext {
                     trace_height,
