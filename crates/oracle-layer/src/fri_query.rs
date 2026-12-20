@@ -36,8 +36,7 @@ fn sample_uniform_index<C: FieldChallenger<BabyBear>>(
     assert!(
         domain_size >= 2
             && domain_size.is_power_of_two()
-            && u64::try_from(domain_size)
-                .is_ok_and(|size| size <= BabyBear::ORDER_U64),
+            && u64::try_from(domain_size).is_ok_and(|size| size <= BabyBear::ORDER_U64),
         "FRI query domain must be a power of two between 2 and the field order"
     );
     loop {
