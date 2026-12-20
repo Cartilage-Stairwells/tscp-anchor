@@ -259,7 +259,12 @@ async fn main() {
     axum::serve(listener, app).await.expect("Server failed");
 }
 
-/// `POST /verify/deep-ali` — verify a bound DEEP-ALI to FRI proof.
+/// `POST /verify/deep-ali` — verify the bounded quotient-FRI subprotocol.
+///
+/// This route checks the supplied DEEP-point statement and its bounded FRI
+/// degree proof. It does **not** authenticate trace openings or evaluate the
+/// full DEEP-ALI identity equation; that end-to-end check is
+/// `POST /verify/deep-ali/full`.
 ///
 /// The route exists because the DEEP point membership obligation and the
 /// transcript binding are only meaningful if a *verifier* can be reached that
