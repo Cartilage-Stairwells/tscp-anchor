@@ -164,7 +164,7 @@ jobs:
           cat formal-sha256sums.txt
 
       - name: Attest verification evidence
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             formal-sha256sums.txt
