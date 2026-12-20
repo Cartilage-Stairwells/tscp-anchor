@@ -1034,7 +1034,7 @@ mod identity_tests {
 
     /// The same trace, proved against a `degree < 8` claim. The quotient has
     /// length 7, so its degree is at most 6 and the claim is honest.
-    pub(super) fn honest_bounded_identity() -> IdentityDegreeBoundOutput {
+    pub(crate) fn honest_bounded_identity() -> IdentityDegreeBoundOutput {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
         prove_identity_degree_bounded(&t, &columns(), &mut ch, 4, 3)
@@ -1609,3 +1609,8 @@ mod zero_alpha_tests {
         }
     }
 }
+
+/// Test-only re-export so sibling modules can encode a real bounded identity
+/// proof without duplicating the fixture.
+#[cfg(test)]
+pub(crate) use identity_tests::honest_bounded_identity;

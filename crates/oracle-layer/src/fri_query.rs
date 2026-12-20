@@ -11,6 +11,7 @@ use p3_field::{Field, PrimeCharacteristicRing, PrimeField32, PrimeField64};
 /// query index, without the verifier ever seeing the full evaluation
 /// vectors: the two openings from round i (at idx and idx+half) and
 /// the one opening from round i+1 (at idx mod half).
+#[derive(Clone)]
 pub struct FriQueryRound {
     pub opening_x: MerkleOpening,
     pub opening_neg_x: MerkleOpening,
@@ -920,6 +921,10 @@ mod transcript_binding_tests {
 // ---------------------------------------------------------------------------
 
 /// A FRI proof whose fold depth is set by a claimed degree bound.
+///
+/// `Clone` is derived so transport codecs can re-encode a proof without
+/// consuming it. Deriving it changes no behaviour.
+#[derive(Clone)]
 pub struct BoundedFriProof {
     /// One root per layer, ending with the terminal layer's root.
     pub roots: Vec<Commitment>,
