@@ -1695,15 +1695,8 @@ mod degree_bound_audit {
     fn bounded_verifier_rejects_a_point_in_codeword_domain_but_outside_trace_domain() {
         let quotient = high_degree_poly(9);
         let mut pch = challenger();
-        let mut out = deep_ali_fri_prove_degree_bounded(
-            &quotient,
-            &[point(31)],
-            8,
-            3,
-            &mut pch,
-            4,
-        )
-        .expect("produce an honest bounded proof");
+        let mut out = deep_ali_fri_prove_degree_bounded(&quotient, &[point(31)], 8, 3, &mut pch, 4)
+            .expect("produce an honest bounded proof");
         let z = primitive_root(out.domain_size);
         assert!(!trace_domain_contains(z, out.trace_height));
         assert!(codeword_domain_contains(z, out.domain_size));
