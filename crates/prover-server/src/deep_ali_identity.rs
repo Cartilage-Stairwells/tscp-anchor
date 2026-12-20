@@ -199,6 +199,10 @@ pub enum IdentityError {
         domain_size: usize,
         trace_height: usize,
     },
+    QuotientLengthExceedsTraceBound {
+        quotient_len: usize,
+        trace_height: usize,
+    },
     /// The quotient, the trace and the transported DEEP values do not satisfy
     /// the DEEP-ALI identity at this query point.
     IdentityMismatch {
@@ -258,6 +262,11 @@ impl core::fmt::Display for IdentityError {
             IdentityError::DomainTraceMismatch { domain_size, trace_height } => write!(
                 f,
                 "trace height {trace_height} does not divide codeword domain {domain_size}"
+            ),
+            IdentityError::QuotientLengthExceedsTraceBound { quotient_len, trace_height } => write!(
+                f,
+                "identity quotient has {quotient_len} coefficients, exceeding the trace-height bound of {}",
+                trace_height.saturating_sub(1)
             ),
             IdentityError::IdentityMismatch { position, point_index } => write!(
                 f,
@@ -510,6 +519,12 @@ pub fn prove_identity_bound(
     if combined.is_empty() {
         combined.push(BabyBear::ZERO);
     }
+    if combined.len() > height - 1 {
+        return Err(IdentityError::QuotientLengthExceedsTraceBound {
+            quotient_len: combined.len(),
+            trace_height: height,
+        });
+    }
 
     // Step 4: commit the quotient and run FRI on the same stream.
     // The unbounded identity path shares the trace evaluation domain. Keep
@@ -586,6 +601,11 @@ pub fn prove_identity_degree_bounded(
         .ok_or(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
         )))?;
+    if degree_bound > height {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
     let n = crate::deep_ali_fri::codeword_domain_for(degree_bound, log_degree_bound).ok_or(
         IdentityError::Bound(BoundError::DegreeBound(log_degree_bound)),
     )?;
@@ -1098,6 +1118,17 @@ where
         }));
     }
     let degree_bound = 1usize << log_degree_bound;
+    if degree_bound > out.trace_height {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
+    if out.quotient_len > out.trace_height.saturating_sub(1) {
+        return Err(IdentityError::QuotientLengthExceedsTraceBound {
+            quotient_len: out.quotient_len,
+            trace_height: out.trace_height,
+        });
+    }
 
     // The declared domain must be the codeword domain, not the trace domain: it
     // must exceed the degree bound, or the degree claim cannot fail.
@@ -1307,6 +1338,30 @@ mod identity_tests {
     /// read `t_i(x)` at the same codeword index it reads `q(x)`, while the degree
     /// claim still has blowup 2. Before the split this case only passed at
     /// rounds 0, where the terminal reconstruction supplied the whole codeword.
+    #[test]
+    fn bounded_identity_rejects_quotient_length_above_trace_height_bound() {
+        let mut out = honest_bounded_identity();
+        out.quotient_len = out.trace_height;
+        let mut ch = challenger();
+        assert!(matches!(
+            verify_identity_degree_bounded(&out, 3, &mut ch, 4, limits()),
+            Err(IdentityError::QuotientLengthExceedsTraceBound {
+                quotient_len: 8,
+                trace_height: 8
+            })
+        ));
+    }
+
+    #[test]
+    fn bounded_identity_prover_rejects_degree_envelope_above_trace_height() {
+        let t = trace(8, 2, 0xC0FFEE);
+        let mut ch = challenger();
+        assert!(matches!(
+            prove_identity_degree_bounded(&t, &columns(), &mut ch, 4, 4),
+            Err(IdentityError::Bound(BoundError::DegreeBound(4)))
+        ));
+    }
+
     #[test]
     fn honest_bounded_identity_verifies() {
         let out = honest_bounded_identity();
