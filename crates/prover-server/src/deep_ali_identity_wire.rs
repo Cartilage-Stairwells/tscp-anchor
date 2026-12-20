@@ -65,13 +65,6 @@ impl WireIdentityProof {
                 evaluations: out.deep_evals.len(),
             });
         }
-        // Trace openings follow FRI query indices, not DEEP identity queries.
-        if out.openings.len() != out.proof.query_indices.len() {
-            return Err(WireError::QueryCountMismatch {
-                declared: out.proof.query_indices.len(),
-                transported: out.openings.len(),
-            });
-        }
         let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
         let base = WireBoundProof::encode_parts(
             &out.proof,
@@ -495,6 +488,13 @@ impl WireIdentityDegreeBound {
                 points: out.queries.len(),
                 columns: out.queries.len(),
                 evaluations: out.deep_evals.len(),
+            });
+        }
+        // Trace openings follow FRI query indices, not DEEP identity queries.
+        if out.openings.len() != out.proof.query_indices.len() {
+            return Err(WireError::QueryCountMismatch {
+                declared: out.proof.query_indices.len(),
+                transported: out.openings.len(),
             });
         }
         let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
