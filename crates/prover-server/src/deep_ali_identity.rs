@@ -462,9 +462,33 @@ pub fn prove_identity_degree_bounded(
         }
     }
 
-    // Stream order, step 1: the trace commitment.
+    // The codeword domain is `2 * 2^k`, fixed by the verifier-owned bound and
+    // therefore known before any combination weight is drawn. The committed
+    // trace is evaluated over it because FRI samples arbitrary codeword indices,
+    // not trace-subgroup points, and the identity check reads `t_i(x)` at the
+    // same point it reads `q(x)`. `trace` itself stays at `height` rows, which
+    // is what the DEEP interpolation needs.
+    let degree_bound = 1usize << log_degree_bound;
+    let n = degree_bound * 2;
+    let omega = crate::deep_ali_fri::primitive_root(n);
+    let mut ext_cols: Vec<Vec<BabyBear>> = Vec::with_capacity(width);
+    for c in 0..width {
+        let col = column_evals(trace, c);
+        let mut coeffs = interpolate_subgroup(&col).expect("column interpolation");
+        coeffs.resize(n, BabyBear::ZERO);
+        ext_cols.push(Radix2Interpolator::fft(&coeffs, omega));
+    }
+    let mut ext_values: Vec<BabyBear> = Vec::with_capacity(n * width);
+    for row in 0..n {
+        for col in ext_cols.iter() {
+            ext_values.push(col[row]);
+        }
+    }
+    let trace_ext = RowMajorMatrix::new(ext_values, width);
+
+    // Stream order, step 1: the trace commitment, over the codeword domain.
     let mmcs = new_batch_merkle();
-    let (commitment, prover_data) = mmcs.commit_matrix(trace.clone());
+    let (commitment, prover_data) = mmcs.commit_matrix(trace_ext);
     for digest in commitment.roots() {
         challenger.observe(*digest);
     }
@@ -529,11 +553,15 @@ pub fn prove_identity_degree_bounded(
         return Err(IdentityError::Bound(BoundError::QuotientAbsent));
     }
 
-    // Step 4: commit the quotient and run FRI on the same stream.
-    let n = combined.len().next_power_of_two().max(2);
+    // Step 4: commit the quotient and run FRI on the same stream, over the same
+    // codeword domain the trace was committed over.
+    if combined.len() > degree_bound {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
     let mut padded = combined.clone();
     padded.resize(n, BabyBear::ZERO);
-    let omega = crate::deep_ali_fri::primitive_root(n);
     let evals = Radix2Interpolator::fft(&padded, omega);
     let domain = two_adic_domain(n);
     // The terminal layer is derived from the verifier-owned bound, exactly as
@@ -645,8 +673,11 @@ where
         });
     }
 
+    // The domain must at least hold the quotient. The exact codeword size is
+    // checked by the bounded wrapper, which knows `k`. The unbounded path has
+    // `domain_size == next_pow2(quotient_len)` and passes this unchanged.
     let expected_size = quotient_len.next_power_of_two().max(2);
-    if domain_size != expected_size || domain.len() != domain_size {
+    if domain_size < expected_size || domain.len() != domain_size {
         return Err(IdentityError::Bound(BoundError::DomainMismatch {
             claimed_size: domain_size,
             expected_size,
@@ -661,7 +692,11 @@ where
             }));
         }
     }
-    if domain_size != trace_height {
+    // The trace is committed over the codeword domain, so `domain_size` is no
+    // longer the trace height. What the identity check needs is that the trace
+    // domain is a subgroup of the codeword domain, so every trace point is also
+    // a codeword point.
+    if trace_height == 0 || domain_size % trace_height != 0 || trace_height > domain_size {
         return Err(IdentityError::DomainTraceMismatch {
             domain_size: domain_size,
             trace_height: trace_height,
@@ -721,9 +756,12 @@ where
     };
 
     let mmcs = new_batch_merkle();
+    // The trace is committed over the codeword domain, so the committed matrix
+    // has `domain_size` rows rather than `trace_height`. `trace_height` remains
+    // the trace polynomial's height and the order of the trace subgroup.
     let dims = [Dimensions {
         width: trace_width,
-        height: trace_height,
+        height: domain_size,
     }];
 
     for (position, opening) in openings.iter().enumerate() {
@@ -903,6 +941,25 @@ where
         }));
     }
     let degree_bound = 1usize << log_degree_bound;
+
+    // The declared domain must be the codeword domain, not the trace domain: it
+    // must exceed the degree bound, or the degree claim cannot fail.
+    let expected_codeword =
+        crate::deep_ali_fri::codeword_domain_for(out.quotient_len, log_degree_bound).ok_or(
+            IdentityError::Bound(BoundError::DomainMismatch {
+                claimed_size: out.domain_size,
+                expected_size: 0,
+                domain_len: out.domain.len(),
+            }),
+        )?;
+    if out.domain_size != expected_codeword {
+        return Err(IdentityError::Bound(BoundError::DomainMismatch {
+            claimed_size: out.domain_size,
+            expected_size: expected_codeword,
+            domain_len: out.domain.len(),
+        }));
+    }
+
     let terminal_len = exact_terminal_len(out.domain_size, degree_bound);
     if terminal_len > limits.max_terminal_layer {
         return Err(IdentityError::Bound(
@@ -988,24 +1045,27 @@ mod identity_tests {
         crate::deep_ali_fri::TEST_LIMITS
     }
 
-    /// An honest bounded identity proof verifies.
+    /// An honest bounded identity proof verifies in the split geometry.
     ///
-    /// This is the case that could not pass while the identity check read `q(x)`
-    /// from round 0's openings: an honest claim forces rounds = 0, so no such
-    /// opening exists. The check now takes `q(x)` from the terminal
-    /// reconstruction, which `fri_verify_bounded` has already matched against the
-    /// initial root.
+    /// The trace is committed over the codeword domain, so the identity check can
+    /// read `t_i(x)` at the same codeword index it reads `q(x)`, while the degree
+    /// claim still has blowup 2. Before the split this case only passed at
+    /// rounds 0, where the terminal reconstruction supplied the whole codeword.
     #[test]
     fn honest_bounded_identity_verifies() {
         let out = honest_bounded_identity();
-        assert_eq!(
-            out.proof.roots.len(),
-            1,
-            "rounds 0 keeps exactly the initial root"
+        assert!(
+            out.proof.roots.len() > 1,
+            "the codeword domain gives more than zero folding rounds"
         );
         assert_eq!(
-            out.domain_size, out.trace_height,
-            "the identity path pins n to the trace height"
+            out.domain_size, 16,
+            "the committed domain is the codeword domain, 2 * 2^3"
+        );
+        assert_eq!(
+            out.domain_size % out.trace_height,
+            0,
+            "the trace domain must remain a subgroup of the codeword domain"
         );
         assert_eq!(
             out.quotient_len,
@@ -1020,17 +1080,54 @@ mod identity_tests {
         );
     }
 
+    /// The identity path's degree claim is no longer vacuous.
+    ///
+    /// Before the split, `domain_size == trace_height` and `quotient_len ==
+    /// trace_height - 1` forced blowup 1 for every admissible profile, so the FRI
+    /// degree test could not fail. The trace is now committed over the codeword
+    /// domain, so the claim carries real redundancy.
+    ///
+    /// This asserts the deployed geometry of the bounded identity route, not a
+    /// hypothetical one.
+    #[test]
+    fn the_identity_route_codeword_domain_exceeds_its_degree_bound() {
+        let out = honest_bounded_identity();
+        let degree_bound = 1usize << out.log_degree_bound;
+
+        assert!(
+            out.domain_size > degree_bound,
+            "codeword domain {} must exceed the degree bound {} or the claim is vacuous",
+            out.domain_size,
+            degree_bound
+        );
+        assert_eq!(
+            out.domain_size / degree_bound,
+            2,
+            "the identity route's codeword domain must give blowup 2"
+        );
+        assert_eq!(
+            out.domain_size % out.trace_height,
+            0,
+            "the trace subgroup must divide the codeword domain"
+        );
+        assert_ne!(
+            out.domain_size, out.trace_height,
+            "if these are equal again, the trace is back on the trace domain and the claim is vacuous"
+        );
+    }
+
     /// Direct evidence that the terminal reconstruction authenticates the
-    /// codeword at rounds 0, rather than that being inferred.
+    /// codeword, rather than that being inferred.
     ///
     /// Changing one terminal coefficient must be caught by the root comparison
     /// inside `fri_verify_bounded`, which runs before the identity check. If the
     /// reconstruction were not authenticating, the error would be
-    /// `IdentityMismatch`; instead it must be `FriRejected`.
+    /// `IdentityMismatch`; instead it must be `FriRejected`. This held at rounds 0
+    /// before the split and still holds now that the codeword domain folds.
     #[test]
-    fn tampering_the_terminal_polynomial_is_caught_by_the_fri_layer_at_rounds_zero() {
+    fn tampering_the_terminal_polynomial_is_caught_by_the_fri_layer() {
         let mut out = honest_bounded_identity();
-        assert_eq!(out.proof.roots.len(), 1, "rounds 0");
+        assert!(out.proof.roots.len() > 1, "the split geometry folds");
         out.proof.terminal_coeffs[0] += BabyBear::ONE;
         let mut vch = challenger();
         assert!(
