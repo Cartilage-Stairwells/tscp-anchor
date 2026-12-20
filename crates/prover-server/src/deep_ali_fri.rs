@@ -955,6 +955,31 @@ impl VerificationContext {
             .map(|n| n.max(2))
     }
 
+    /// The FRI codeword domain: the point set the quotient is evaluated over and
+    /// the set the FRI fold starts from.
+    ///
+    /// This is deliberately not [`Self::expected_domain_size`]. That returns the
+    /// trace evaluation domain, which the identity check needs to equal
+    /// `trace_height` so trace rows and `q(x)` share a point set. FRI needs a
+    /// domain larger than the degree bound, or the degree test cannot fail. One
+    /// value cannot be both, so they are named separately.
+    ///
+    /// The codeword domain is `2 * 2^k`: the smallest power of two that gives
+    /// blowup 2, i.e. the least redundancy that makes `deg < 2^k` refutable.
+    pub fn codeword_domain_size(&self) -> Option<usize> {
+        let degree_bound = 1usize.checked_shl(self.log_degree_bound)?;
+        degree_bound.checked_mul(2)
+    }
+
+    /// `codeword_domain_size() / 2^k`, the FRI blowup.
+    pub fn codeword_blowup(&self) -> Option<usize> {
+        let degree_bound = 1usize.checked_shl(self.log_degree_bound)?;
+        if degree_bound == 0 {
+            return None;
+        }
+        self.codeword_domain_size().map(|n| n / degree_bound)
+    }
+
     /// Admit the verifier's own profile, returning the implied domain size.
     ///
     /// Three conditions, all arithmetic:
@@ -1001,6 +1026,26 @@ impl VerificationContext {
                 quotient_len: self.quotient_len,
                 domain_size,
                 reason: "blowup exceeds the bound, so no exact terminal bound exists at this shape",
+            });
+        }
+        // The trace evaluation domain must remain a subgroup of the codeword
+        // domain, so the identity check can read `q(x)` at trace points from the
+        // codeword evaluations rather than needing a second commitment. Both are
+        // powers of two, so divisibility is the whole requirement.
+        let Some(codeword) = self.codeword_domain_size() else {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "codeword domain overflows usize",
+            });
+        };
+        if codeword % domain_size != 0 {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size,
+                reason: "trace domain does not divide the codeword domain",
             });
         }
         Ok(domain_size)
@@ -1938,6 +1983,73 @@ mod degree_bound_audit {
                 );
             }
         }
+    }
+
+    /// The codeword domain is the one that makes the degree claim refutable.
+    ///
+    /// For every profile admission accepts, the codeword domain must exceed the
+    /// degree bound and do so by exactly the minimum factor. If this ever returns
+    /// blowup 1 again, the DEEP-ALI degree test has silently gone back to being
+    /// unable to fail, which is the defect this split exists to remove.
+    #[test]
+    fn the_codeword_domain_gives_blowup_two_for_every_admissible_profile() {
+        for (quotient_len, k) in [(2usize, 1u32), (4, 2), (7, 3), (16, 4), (100, 7)] {
+            let ctx = VerificationContext {
+                trace_height: 128,
+                quotient_len,
+                log_degree_bound: k,
+            };
+            let trace_domain = ctx.admit().expect("profile is admissible");
+            let degree_bound = 1usize << k;
+            let codeword = ctx.codeword_domain_size().expect("codeword domain");
+            let blowup = ctx.codeword_blowup().expect("blowup");
+
+            assert_eq!(
+                codeword,
+                2 * degree_bound,
+                "the codeword domain must be 2 * 2^k (q={quotient_len} k={k})"
+            );
+            assert!(
+                codeword > degree_bound,
+                "the codeword domain must exceed the degree bound or the test cannot fail \
+                 (q={quotient_len} k={k})"
+            );
+            assert_eq!(
+                blowup, 2,
+                "codeword blowup must be 2 (q={quotient_len} k={k})"
+            );
+            assert_eq!(
+                codeword % trace_domain,
+                0,
+                "the trace domain must divide the codeword domain (q={quotient_len} k={k})"
+            );
+        }
+    }
+
+    /// The two domains are named separately because, on a real profile, they
+    /// differ. This is the split stated as an assertion rather than as prose.
+    #[test]
+    fn the_two_domains_are_named_separately_because_they_differ() {
+        let ctx = VerificationContext {
+            trace_height: 8,
+            quotient_len: 7,
+            log_degree_bound: 3,
+        };
+        assert_eq!(
+            ctx.admit().expect("admissible"),
+            8,
+            "the trace domain stays at trace_height, which the identity check needs"
+        );
+        assert_eq!(
+            ctx.codeword_domain_size().expect("codeword domain"),
+            16,
+            "the codeword domain is 2 * 2^k, which FRI needs"
+        );
+        assert_ne!(
+            ctx.admit().expect("admissible"),
+            ctx.codeword_domain_size().expect("codeword domain"),
+            "if these are ever equal again, one value is doing two jobs"
+        );
     }
 
     #[test]
