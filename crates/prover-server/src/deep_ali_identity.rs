@@ -40,7 +40,7 @@ use oracle_layer::merkle::Commitment;
 use p3_baby_bear::BabyBear;
 use p3_challenger::{CanObserve, CanSample, FieldChallenger};
 use p3_commit::{BatchOpeningRef, Mmcs};
-use p3_field::PrimeCharacteristicRing;
+use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::{Dimensions, Matrix};
 
