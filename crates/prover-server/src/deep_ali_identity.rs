@@ -581,8 +581,7 @@ pub fn prove_identity_degree_bounded(
         .ok_or(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
         )))?;
-    let n = degree_bound
-        .checked_mul(2)
+    let n = crate::deep_ali_fri::codeword_domain_for(degree_bound, log_degree_bound)
         .ok_or(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
         )))?;
@@ -1227,6 +1226,25 @@ mod identity_tests {
                 "invalid exponent {k} must be a typed refusal"
             );
         }
+    }
+
+    #[test]
+    fn bounded_prover_refuses_codeword_domain_beyond_field_two_adicity() {
+        let t = trace(8, 2, 0xC0FFEE);
+        let mut ch = challenger();
+        assert_eq!(
+            prove_identity_degree_bounded(
+                &t,
+                &columns(),
+                &mut ch,
+                4,
+                crate::deep_ali_fri::MAX_TWO_ADICITY,
+            )
+            .err(),
+            Some(IdentityError::Bound(BoundError::DegreeBound(
+                crate::deep_ali_fri::MAX_TWO_ADICITY,
+            )))
+        );
     }
 
     #[test]
