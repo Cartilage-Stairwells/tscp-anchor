@@ -392,9 +392,9 @@ async fn verify_deep_ali_full_handler(
     // Admit the trusted identity shape before the decoder allocates its
     // canonical codeword domain or proof-side evaluation vectors.
     if let Err(e) = state.verification_context.bind_identity_codeword(
-        req.trace_height,
-        req.quotient_len,
-        req.domain_size,
+        req.base.trace_height,
+        req.base.quotient_len,
+        req.base.domain_size,
     ) {
         return (
             StatusCode::BAD_REQUEST,
