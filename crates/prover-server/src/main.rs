@@ -285,36 +285,29 @@ async fn verify_deep_ali_handler(
 /// well-formed payload whose proof was rejected.
 async fn verify_deep_ali_full_handler(
     State(state): State<AppState>,
-    Json(req): Json<deep_ali_identity_wire::WireIdentityProof>,
+    Json(req): Json<deep_ali_identity_wire::WireIdentityDegreeBound>,
 ) -> impl IntoResponse {
-    let (out, num_queries) = match req.decode(state.deep_ali_fri_queries, state.verifier_limits) {
+    let log_degree_bound = state.verification_context.log_degree_bound;
+    let (out, num_queries) = match req.decode(
+        state.deep_ali_fri_queries,
+        log_degree_bound,
+        state.verifier_limits,
+    ) {
         Ok(v) => v,
-        Err(e) => {
-            return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
-        }
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response(),
     };
-    if let Err(e) =
-        state
-            .verification_context
-            .bind(out.trace_height, out.quotient_len, out.domain_size)
-    {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(VerifyVerdict::Wire {
-                error: e.to_string(),
-            }),
-        )
-            .into_response();
+    if let Err(e) = state.verification_context.bind_codeword(
+        out.trace_height, out.quotient_len, out.domain_size,
+    ) {
+        return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::Wire { error: e.to_string() })).into_response();
     }
     let mut challenger =
         oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
-    match deep_ali_identity::verify_identity_bound(&out, &mut challenger, num_queries) {
+    match deep_ali_identity::verify_identity_degree_bounded(
+        &out, log_degree_bound, &mut challenger, num_queries, state.verifier_limits,
+    ) {
         Ok(()) => (StatusCode::OK, Json(VerifyVerdict::Ok { num_queries })).into_response(),
-        Err(e) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(VerifyVerdict::from_identity(e)),
-        )
-            .into_response(),
+        Err(e) => (StatusCode::UNPROCESSABLE_ENTITY, Json(VerifyVerdict::from_identity(e))).into_response(),
     }
 }
 
@@ -840,13 +833,10 @@ mod tests {
         let exact_response = verify_deep_ali_handler(State(state), Json(valid_wire))
             .await
             .into_response();
-        assert_eq!(exact_response.status(), StatusCode::OK);
-    }
-
-    #[tokio::test]
-    async fn full_identity_http_route_rejects_zero_and_reduced_query_counts() {
-        use crate::deep_ali_identity::prove_identity_bound;
-        use crate::deep_ali_identity_wire::WireIdentityProof;
+        assert_eq!(exact_response.statu    #[tokio::test]
+    async fn full_identity_http_route_uses_verifier_bounded_identity_path() {
+        use crate::deep_ali_identity::prove_identity_degree_bounded;
+        use crate::deep_ali_identity_wire::WireIdentityDegreeBound;
         use p3_baby_bear::default_babybear_poseidon2_16;
         use p3_matrix::dense::RowMajorMatrix;
 
@@ -854,22 +844,13 @@ mod tests {
         let columns = vec![0usize, 1];
         let mut prover_challenger =
             oracle_layer::fri_protocol::Challenger::new(default_babybear_poseidon2_16());
-        let out = prove_identity_bound(&trace, &columns, &mut prover_challenger, 4)
-            .expect("honest identity proof");
-        let valid_wire = WireIdentityProof::encode(&out).expect("encode");
-
-        // This fixture's own shape: trace height 8, quotient length 7, domain 8.
-        // A bound of 2^3 covers the quotient (7 <= 8) and admits an exact
-        // terminal bound (8 <= 64).
+        let out = prove_identity_degree_bounded(&trace, &columns, &mut prover_challenger, 4, 3)
+            .expect("honest bounded identity proof");
+        let valid_wire = WireIdentityDegreeBound::encode(&out).expect("encode");
         let identity_context = deep_ali_fri::VerificationContext {
-            trace_height: 8,
-            quotient_len: 7,
-            log_degree_bound: 3,
+            trace_height: 8, quotient_len: 7, log_degree_bound: 3,
         };
-        identity_context
-            .admit()
-            .expect("fixture profile is admissible");
-
+        identity_context.admit().expect("fixture profile is admissible");
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
@@ -884,22 +865,66 @@ mod tests {
         zero.base.proof.query_proofs.clear();
         zero.base.proof.query_indices.clear();
         zero.openings.clear();
-        let zero_response = verify_deep_ali_full_handler(State(state.clone()), Json(zero))
-            .await
-            .into_response();
-        assert_eq!(zero_response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            verify_deep_ali_full_handler(State(state.clone()), Json(zero)).await.into_response().status(),
+            StatusCode::BAD_REQUEST
+        );
 
         let mut reduced = valid_wire.clone();
         reduced.base.num_queries = 3;
-        let reduced_response = verify_deep_ali_full_handler(State(state.clone()), Json(reduced))
-            .await
-            .into_response();
-        assert_eq!(reduced_response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            verify_deep_ali_full_handler(State(state.clone()), Json(reduced)).await.into_response().status(),
+            StatusCode::BAD_REQUEST
+        );
 
-        let exact_response = verify_deep_ali_full_handler(State(state), Json(valid_wire))
-            .await
-            .into_response();
-        assert_eq!(exact_response.status(), StatusCode::OK);
+        let mut wrong_bound = valid_wire.clone();
+        wrong_bound.log_degree_bound = 2;
+        assert_eq!(
+            verify_deep_ali_full_handler(State(state.clone()), Json(wrong_bound)).await.into_response().status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut excess_terminal = valid_wire.clone();
+        excess_terminal.base.terminal_coeffs = vec![0; 64];
+        assert_eq!(
+            verify_deep_ali_full_handler(State(state.clone()), Json(excess_terminal)).await.into_response().status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        let mut bad_root = valid_wire.clone();
+        bad_root.base.proof.roots[0][0][0] ^= 1;
+        assert_eq!(
+            verify_deep_ali_full_handler(State(state.clone()), Json(bad_root)).await.into_response().status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let mut bad_index = valid_wire.clone();
+        let original = bad_index.base.proof.query_indices[0];
+        bad_index.base.proof.query_indices[0] = (original + 1) % bad_index.base.domain_size;
+        assert_eq!(
+            verify_deep_ali_full_handler(State(state.clone()), Json(bad_index)).await.into_response().status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let mut bad_deep_eval = valid_wire.clone();
+        bad_deep_eval.deep_evals[0] = (bad_deep_eval.deep_evals[0] + 1) % 2013265921;
+        assert_eq!(
+            verify_deep_ali_full_handler(State(state.clone()), Json(bad_deep_eval)).await.into_response().status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        let mut bad_opening = valid_wire.clone();
+        bad_opening.openings[0].row[0] = (bad_opening.openings[0].row[0] + 1) % 2013265921;
+        assert_eq!(
+            verify_deep_ali_full_handler(State(state.clone()), Json(bad_opening)).await.into_response().status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        assert_eq!(
+            verify_deep_ali_full_handler(State(state), Json(valid_wire)).await.into_response().status(),
+            StatusCode::OK
+        );
+    }tus(), StatusCode::OK);
     }
 }
 

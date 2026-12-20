@@ -56,6 +56,8 @@ pub enum WireError {
     DomainExceedsLimit { declared: u64, max: usize },
     /// The verifier-owned degree-bound exponent is outside `1 ..= 2^27`.
     DegreeBoundShape(u32),
+    /// The transported exponent differs from verifier configuration.
+    DegreeBoundMismatch { claimed: u32, required: u32 },
     /// The transported terminal layer is not the shape the verifier derives
     /// from its own degree bound and the declared domain size.
     TerminalShapeMismatch { declared: usize, expected: usize },
@@ -116,6 +118,9 @@ impl core::fmt::Display for WireError {
             WireError::DegreeBoundShape(k) => {
                 write!(f, "verifier degree bound 2^{k} is outside 1..=2^27")
             }
+            WireError::DegreeBoundMismatch { claimed, required } => write!(
+                f, "proof claims log_degree_bound {claimed}; verifier requires {required}"
+            ),
             WireError::TerminalShapeMismatch { declared, expected } => write!(
                 f,
                 "terminal_len {declared} is not the shape the verifier derives ({expected})"

@@ -408,9 +408,8 @@ mod identity_wire_tests {
 /// The bounded identity payload: identity data plus the terminal layer and the
 /// verifier-owned degree bound.
 ///
-/// **Transport only.** Nothing routes to this type. `/verify/deep-ali/full` still
-/// reaches the unbounded verifier, and wiring this decoder to a route is a
-/// separate change that has not been made.
+/// The full identity HTTP route decodes this bounded representation using the
+/// verifier-owned degree bound before it admits the terminal layer.
 ///
 /// The base is `WireBoundedProof`, so the plain route's admission-before-allocation
 /// gate, terminal shape checks, fold-count check and canonical-residue checks all
@@ -503,13 +502,18 @@ impl WireIdentityDegreeBound {
     pub fn decode(
         &self,
         required_queries: NonZeroUsize,
+        required_log_degree_bound: u32,
         limits: crate::deep_ali_fri::VerifierLimits,
     ) -> Result<(IdentityDegreeBoundOutput, usize), WireError> {
-        // Inherits the base decoder's admission-before-allocation gate, its
-        // codeword-domain derivation and its terminal-layer checks.
+        if self.log_degree_bound != required_log_degree_bound {
+            return Err(WireError::DegreeBoundMismatch {
+                claimed: self.log_degree_bound, required: required_log_degree_bound,
+            });
+        }
+        // The trusted exponent constrains terminal shape before allocation.
         let (base, num_queries) =
             self.base
-                .decode_bounded(required_queries, limits, self.log_degree_bound)?;
+                .decode_bounded(required_queries, limits, required_log_degree_bound)?;
 
         if self.openings.len() != required_queries.get() {
             return Err(WireError::QueryCountMismatch {
@@ -635,13 +639,12 @@ mod bounded_identity_wire_tests {
 
     /// An honest bounded identity proof survives transport unchanged.
     ///
-    /// This is transport fidelity only. It does not claim the decoded proof
-    /// verifies, and nothing routes to this decoder.
+    /// This is transport fidelity only; the HTTP handler has end-to-end tests.
     #[test]
     fn bounded_identity_wire_round_trips() {
         let out = honest_bounded_identity();
         let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
-        let (back, num_queries) = wire.decode(queries(), limits()).expect("decode");
+        let (back, num_queries) = wire.decode(queries(), 3, limits()).expect("decode");
 
         assert_eq!(back.domain_size, out.domain_size, "domain size");
         assert_eq!(back.trace_height, out.trace_height, "trace height");
@@ -661,6 +664,17 @@ mod bounded_identity_wire_tests {
         assert_eq!(num_queries, 4, "the derived query count is returned");
     }
 
+    #[test]
+    fn proof_cannot_select_the_degree_bound_used_for_decoding() {
+        let out = honest_bounded_identity();
+        let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        wire.log_degree_bound = 2;
+        assert!(matches!(
+            wire.decode(queries(), 3, limits()),
+            Err(WireError::DegreeBoundMismatch { claimed: 2, required: 3 })
+        ));
+    }
+
     /// A non-canonical residue in the trace commitment is refused at decode.
     #[test]
     fn a_non_canonical_trace_commitment_is_refused() {
@@ -669,7 +683,7 @@ mod bounded_identity_wire_tests {
         wire.trace_commitment[0][0] = u32::MAX;
         assert!(
             matches!(
-                wire.decode(queries(), limits()),
+                wire.decode(queries(), 3, limits()),
                 Err(WireError::NonCanonical {
                     field: "trace_commitment",
                     ..
@@ -688,7 +702,7 @@ mod bounded_identity_wire_tests {
         wire.openings.pop();
         assert!(
             matches!(
-                wire.decode(queries(), limits()),
+                wire.decode(queries(), 3, limits()),
                 Err(WireError::QueryCountMismatch { .. })
             ),
             "an opening count that disagrees with the query count must be refused"

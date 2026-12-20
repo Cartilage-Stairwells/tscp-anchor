@@ -890,28 +890,16 @@ where
 
 /// Verify a degree-bounded identity output.
 ///
-/// **This function now accepts an honest proof, and still must not be routed
-/// yet.** The data path was the blocker: an honest degree claim on this path
-/// forces rounds = 0, so there is no round-0 opening to read `q(x)` from. The
-/// shared core now takes `q(x)` from the terminal reconstruction, which
-/// `fri_verify_bounded` has already matched against the initial root, and
-/// `honest_bounded_identity_verifies` exercises that.
+/// The bounded identity verifier is the production verification path for
+/// `POST /verify/deep-ali/full`. The trace commitment is over the expanded
+/// codeword domain, which gives the degree claim blowup two while preserving the
+/// trace subgroup for authenticated identity openings.
 ///
-/// Routing remains withheld for a different reason. Under the current `admit`
-/// rule the degree bound is vacuous (blowup <= 1), so a route wired here would
-/// imply a degree guarantee this verifier cannot provide. Routing waits on the
-/// FRI geometry decision, not on this function.
-///
-/// What this function does establish, and is tested: the transported
-/// `log_degree_bound` cannot override the verifier's, resource admission runs
-/// before the canonical domain is materialised, and the terminal layer is derived
-/// from the bound rather than read from the proof.
-///
-/// The degree bound is verifier-owned: the transported `log_degree_bound` is
-/// compared against `log_degree_bound` and a disagreement is refused, so a proof
-/// cannot select or raise the claim it is judged against. Resource admission runs
-/// before the canonical domain is materialised, and the terminal layer is derived
-/// from the bound rather than read from the proof.
+/// The degree bound is verifier-owned: the wire decoder and this verifier both
+/// reject a transported value that differs from the trusted exponent. Resource
+/// admission precedes canonical-domain materialisation, and the terminal layer
+/// is derived from the trusted bound rather than read as an authoritative shape
+/// from the proof.
 pub fn verify_identity_degree_bounded<C>(
     out: &IdentityDegreeBoundOutput,
     log_degree_bound: u32,
