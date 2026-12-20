@@ -583,6 +583,29 @@ impl WireBoundedProof {
         limits: VerifierLimits,
         log_degree_bound: u32,
     ) -> Result<(crate::deep_ali_fri::DeepAliFriDegreeBoundOutput, usize), WireError> {
+        if log_degree_bound == 0 || log_degree_bound > crate::deep_ali_fri::MAX_TWO_ADICITY {
+            return Err(WireError::DegreeBoundShape(log_degree_bound));
+        }
+        let terminal_degree_bound = 1usize << log_degree_bound;
+        self.decode_bounded_with_terminal_degree_bound(
+            required_queries,
+            limits,
+            log_degree_bound,
+            terminal_degree_bound,
+        )
+    }
+
+    /// Decode a bounded proof with a separately derived terminal degree cap.
+    /// The codeword domain still comes from the verifier-owned power-of-two
+    /// envelope; callers with a stricter algebraic quotient ceiling pass it
+    /// here so the terminal coefficients bind that exact claim.
+    pub(crate) fn decode_bounded_with_terminal_degree_bound(
+        &self,
+        required_queries: NonZeroUsize,
+        limits: VerifierLimits,
+        log_degree_bound: u32,
+        terminal_degree_bound: usize,
+    ) -> Result<(crate::deep_ali_fri::DeepAliFriDegreeBoundOutput, usize), WireError> {
         let domain_size = len_to_usize(self.domain_size, "domain_size")?;
         if !domain_shape_ok(domain_size) {
             return Err(WireError::BadDomainSize(self.domain_size));
@@ -604,10 +627,12 @@ impl WireBoundedProof {
         if log_degree_bound == 0 || log_degree_bound > crate::deep_ali_fri::MAX_TWO_ADICITY {
             return Err(WireError::DegreeBoundShape(log_degree_bound));
         }
-        let degree_bound = 1usize << log_degree_bound;
+        if terminal_degree_bound == 0 || terminal_degree_bound > domain_size {
+            return Err(WireError::DegreeBoundShape(log_degree_bound));
+        }
 
         // The declared domain is the codeword domain: the least power of two that
-        // both holds the quotient and exceeds the degree bound, so blowup is 2.
+        // both holds the quotient and exceeds the power-of-two envelope, so blowup is 2.
         let expected_size =
             crate::deep_ali_fri::codeword_domain_for(quotient_len, log_degree_bound)
                 .ok_or(WireError::DomainDerivationOverflow { quotient_len })?;
@@ -650,7 +675,7 @@ impl WireBoundedProof {
         // any terminal reconstruction downstream.
         let terminal_len = len_to_usize(self.terminal_len, "terminal_len")?;
         let expected_terminal =
-            oracle_layer::fri_query::exact_terminal_len(domain_size, degree_bound);
+            oracle_layer::fri_query::exact_terminal_len(domain_size, terminal_degree_bound);
         if terminal_len != expected_terminal {
             return Err(WireError::TerminalShapeMismatch {
                 declared: terminal_len,
@@ -670,7 +695,8 @@ impl WireBoundedProof {
                 expected: expected_terminal,
             });
         }
-        let max_coeffs = oracle_layer::fri_query::terminal_coeff_bound(degree_bound, rounds);
+        let max_coeffs =
+            oracle_layer::fri_query::terminal_coeff_bound(terminal_degree_bound, rounds);
         if self.terminal_coeffs.is_empty() || self.terminal_coeffs.len() > max_coeffs {
             return Err(WireError::TerminalCoeffCount {
                 declared: self.terminal_coeffs.len(),
