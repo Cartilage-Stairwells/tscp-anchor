@@ -1887,9 +1887,8 @@ mod degree_bound_audit {
             BabyBear::from_u64(4),
         ];
         let mut pch = challenger();
-        let mut out =
-            deep_ali_fri_prove_degree_bounded(&quotient, &points, 8, 3, &mut pch, 4)
-                .expect("produce an honest bounded proof");
+        let mut out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 8, 3, &mut pch, 4)
+            .expect("produce an honest bounded proof");
         out.deep_points[1] = out.deep_points[0];
         let mut vch = challenger();
         assert_eq!(
