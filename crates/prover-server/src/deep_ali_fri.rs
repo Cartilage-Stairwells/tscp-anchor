@@ -211,9 +211,12 @@ impl core::fmt::Debug for DeepAliFriDegreeBoundOutput {
 /// Prove with an explicit, caller-stated degree bound.
 ///
 /// `log_degree_bound` is the `k` in "degree < 2^k". The domain is the next power
-/// of two above the trimmed quotient length, which is what sets the blowup
-/// factor `domain_size / 2^k`; the fold depth is `log2(domain_size) - k`, so the
-/// chain ends at a terminal layer of `2^k` leaves.
+/// of two above the trimmed quotient length, which sets the blowup factor
+/// `domain_size / 2^k`. The terminal layer is `max(2^k, domain_size >> k)`
+/// leaves, so the fold depth is `log2(domain_size) - log2(terminal_len)`, and it
+/// never exceeds `k`. That ceiling is what keeps the terminal degree bound
+/// exact: a fold depth above `k` would let the verifier accept degrees above
+/// `2^k - 1` while claiming `deg < 2^k`.
 ///
 /// The bound is a claim about the quotient, not a check: nothing in FRI rejects
 /// a higher-degree polynomial at a fixed seed, because fold consistency holds
@@ -243,7 +246,12 @@ pub fn deep_ali_fri_prove_degree_bounded(
     }
 
     let n = quotient_coeffs.len().next_power_of_two().max(2);
-    let terminal_len = 1usize << log_degree_bound;
+    let degree_bound = 1usize << log_degree_bound;
+    // Terminal layer length is derived, not assumed equal to the bound. It must
+    // cover a `deg < degree_bound` claim and keep the terminal degree bound
+    // exact; when the blowup `n / 2^k` exceeds `2^k`, `1 << k` is too small and
+    // the verifier would accept degrees above the claim.
+    let terminal_len = oracle_layer::fri_query::exact_terminal_len(n, degree_bound);
     if terminal_len > n {
         return Err(BoundError::DegreeBound(log_degree_bound));
     }
@@ -260,7 +268,7 @@ pub fn deep_ali_fri_prove_degree_bounded(
         fri_challenger,
         num_queries,
         terminal_len,
-        1usize << log_degree_bound,
+        degree_bound,
     );
 
     Ok(DeepAliFriDegreeBoundOutput {
@@ -323,14 +331,17 @@ pub fn deep_ali_fri_verify_degree_bounded(
         fri_challenger.observe(z);
     }
 
-    let terminal_len = 1usize << log_degree_bound;
+    let degree_bound = 1usize << log_degree_bound;
+    // Same derivation as the prover: a proof whose terminal layer was chosen for
+    // a slack shape is refused on shape rather than accepted as a weaker claim.
+    let terminal_len = oracle_layer::fri_query::exact_terminal_len(out.domain_size, degree_bound);
     if oracle_layer::fri_query::fri_verify_bounded(
         &out.domain,
         &out.proof,
         fri_challenger,
         num_queries,
         terminal_len,
-        1usize << log_degree_bound,
+        degree_bound,
     ) {
         Ok(())
     } else {
