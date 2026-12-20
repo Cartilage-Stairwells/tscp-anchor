@@ -364,6 +364,7 @@ fn observe_identity_statement_prefix<C, I>(
     challenger: &mut C,
     trace_height: usize,
     trace_width: usize,
+    domain_size: usize,
     num_queries: usize,
     column_count: usize,
     columns: I,
@@ -372,12 +373,13 @@ fn observe_identity_statement_prefix<C, I>(
     C: FieldChallenger<BabyBear>,
     I: IntoIterator<Item = usize>,
 {
-    // ASCII domain separators "TSCP", "DEEP", "IDEN", followed by schedule v2.
-    for tag in [0x5453_4350u64, 0x4445_4550, 0x4944_454e, 2] {
+    // ASCII domain separators "TSCP", "DEEP", "IDEN", followed by schedule v3.
+    for tag in [0x5453_4350u64, 0x4445_4550, 0x4944_454e, 3] {
         challenger.observe(BabyBear::from_u64(tag));
     }
     observe_identity_usize(challenger, trace_height);
     observe_identity_usize(challenger, trace_width);
+    observe_identity_usize(challenger, domain_size);
     observe_identity_usize(challenger, num_queries);
     observe_identity_usize(challenger, column_count);
     for column in columns {
@@ -401,11 +403,9 @@ fn observe_identity_statement_prefix<C, I>(
 fn observe_identity_statement_suffix<C: FieldChallenger<BabyBear>>(
     challenger: &mut C,
     quotient_len: usize,
-    domain_size: usize,
 ) {
     challenger.observe(BabyBear::from_u64(0x5348_4150)); // "SHAP"
     observe_identity_usize(challenger, quotient_len);
-    observe_identity_usize(challenger, domain_size);
 }
 
 pub fn prove_identity_bound(
@@ -440,6 +440,7 @@ pub fn prove_identity_bound(
         challenger,
         height,
         width,
+        height,
         num_queries,
         columns.len(),
         columns.iter().copied(),
@@ -515,7 +516,7 @@ pub fn prove_identity_bound(
     let omega = crate::deep_ali_fri::primitive_root(n);
     let evals = Radix2Interpolator::fft(&padded, omega);
     let domain = two_adic_domain(n);
-    observe_identity_statement_suffix(challenger, combined.len(), n);
+    observe_identity_statement_suffix(challenger, combined.len());
     let proof = fri_prove(evals, domain.clone(), challenger, num_queries);
 
     let mut openings: Vec<TraceRowOpening> = Vec::with_capacity(proof.query_indices.len());
@@ -621,6 +622,7 @@ pub fn prove_identity_degree_bounded(
         challenger,
         height,
         width,
+        n,
         num_queries,
         columns.len(),
         columns.iter().copied(),
@@ -713,7 +715,7 @@ pub fn prove_identity_degree_bounded(
             log_degree_bound,
         )));
     }
-    observe_identity_statement_suffix(challenger, combined.len(), n);
+    observe_identity_statement_suffix(challenger, combined.len());
     let proof = fri_prove_bounded(
         evals,
         domain.clone(),
@@ -850,6 +852,7 @@ where
         challenger,
         trace_height,
         trace_width,
+        domain_size,
         num_queries,
         queries.len(),
         queries.iter().map(|q| q.column),
@@ -902,7 +905,7 @@ where
 
     // The quotient length is determined by the sampled alphas. Bind it and
     // the codeword domain before the FRI verifier derives any fold/query challenge.
-    observe_identity_statement_suffix(challenger, quotient_len, domain_size);
+    observe_identity_statement_suffix(challenger, quotient_len);
 
     // A successful bounded check at zero folding rounds also hands back the
     // reconstructed terminal layer, which is then the whole codeword and has
@@ -1193,6 +1196,40 @@ mod identity_tests {
 
     fn limits() -> crate::deep_ali_fri::VerifierLimits {
         crate::deep_ali_fri::TEST_LIMITS
+    }
+
+    #[test]
+    fn identity_statement_prefix_binds_codeword_domain_before_sampling() {
+        let mut small_domain_challenger = challenger();
+        observe_identity_statement_prefix(
+            &mut small_domain_challenger,
+            8,
+            2,
+            16,
+            4,
+            2,
+            [0usize, 1],
+            Some(3),
+        );
+        let small_domain_draw: BabyBear = small_domain_challenger.sample();
+
+        let mut large_domain_challenger = challenger();
+        observe_identity_statement_prefix(
+            &mut large_domain_challenger,
+            8,
+            2,
+            32,
+            4,
+            2,
+            [0usize, 1],
+            Some(3),
+        );
+        let large_domain_draw: BabyBear = large_domain_challenger.sample();
+
+        assert_ne!(
+            small_domain_draw, large_domain_draw,
+            "codeword domain size must affect the transcript before DEEP sampling"
+        );
     }
 
     #[test]
