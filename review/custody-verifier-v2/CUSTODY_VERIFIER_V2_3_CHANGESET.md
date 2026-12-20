@@ -11,9 +11,9 @@ This changeset addresses the residual hardware-ISA classifier gap identified dur
 
 ### C-1 — Complete SSE family recognition
 
-The prior substring hints included `sse4` but missed `sse2`, `sse3`, and `ssse3`. The classifier now tokenizes backend labels and recognizes ISA-family token prefixes for AVX, SSE/SSSE3, NEON, SVE, and ASIMD. This catches concrete SSE variants without treating arbitrary words containing the letters as hardware backends.
+The prior substring hints included `sse4` but missed `sse2`, `sse3`, and `ssse3`. The classifier now tokenizes backend labels and matches complete ISA-family tokens for AVX, SSE/SSSE3, NEON, SVE, and ASIMD. This catches concrete SSE variants without broad-prefix false positives such as “svelte.”
 
-Regression coverage includes `sse`, `sse2`, `sse3`, `ssse3`, `sse4`, `sse4.1`, and `sse4.2`, plus negative controls (`passenger`, `message-queue`, `scalar`, `baseline`).
+Regression coverage includes `sse`, `sse2`, `sse3`, `ssse3`, `sse4`, `sse4.1`, and `sse4.2`, plus negative controls (`passenger`, `message-queue`, `svelte`, `scalar`, `baseline`).
 
 ### C-2 — Execute the Python verifier in CI
 
