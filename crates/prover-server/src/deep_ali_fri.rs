@@ -312,6 +312,17 @@ pub fn deep_ali_fri_verify_degree_bounded(
         });
     }
 
+    // Resource admission before anything that allocates or depends on
+    // `out.domain`. This runs before the quotient/domain consistency check so a
+    // proof cannot make the verifier allocate a canonical domain vector (about
+    // 512 MiB at 2^27) merely by declaring a large `domain_size`.
+    if out.domain_size > limits.max_domain_size {
+        return Err(BoundError::DomainExceedsLimit {
+            declared: out.domain_size,
+            max: limits.max_domain_size,
+        });
+    }
+
     let expected_size = out.quotient_len.next_power_of_two().max(2);
     if out.domain_size != expected_size || out.domain.len() != out.domain_size {
         return Err(BoundError::DomainMismatch {
@@ -333,18 +344,10 @@ pub fn deep_ali_fri_verify_degree_bounded(
     }
 
     let degree_bound = 1usize << log_degree_bound;
-    // Resource admission before any large allocation. The domain ceiling is
-    // re-checked here as well as in the wire decoder so this entry point is
-    // safe on its own, and the terminal ceiling is applied before the terminal
-    // vector is reconstructed.
-    if out.domain_size > limits.max_domain_size {
-        return Err(BoundError::DomainExceedsLimit {
-            declared: out.domain_size,
-            max: limits.max_domain_size,
-        });
-    }
     // Same derivation as the prover: a proof whose terminal layer was chosen for
     // a slack shape is refused on shape rather than accepted as a weaker claim.
+    // The ceiling is applied to the derived layer before the terminal vector is
+    // reconstructed or its Merkle tree is built.
     let terminal_len = oracle_layer::fri_query::exact_terminal_len(out.domain_size, degree_bound);
     if terminal_len > limits.max_terminal_layer {
         return Err(BoundError::TerminalLayerExceedsLimit {
@@ -1639,6 +1642,48 @@ mod degree_bound_audit {
                 declared: 8,
             })
         );
+    }
+
+    #[test]
+    fn verify_admits_the_domain_before_allocating_it() {
+        // An honest proof at a small shape, then a declared domain far above the
+        // ceiling. `out.domain` is deliberately left small, so the
+        // quotient/domain consistency check would fire `DomainMismatch` if
+        // admission ran after it. Observing `DomainExceedsLimit` shows admission
+        // ran first, which is what keeps the canonical-domain allocation (about
+        // 512 MiB at 2^27) unreachable from a declared size alone.
+        let quotient = high_degree_poly(9);
+        let points = vec![BabyBear::from_u64(31)];
+        let mut pch = challenger();
+        let mut out = deep_ali_fri_prove_degree_bounded(&quotient, &points, 16, 4, &mut pch, 8)
+            .expect("produce");
+        out.domain_size = 1usize << 27;
+        let tight = VerifierLimits {
+            max_domain_size: 1024,
+            max_terminal_layer: 1024,
+        };
+        let mut vch = challenger();
+        assert_eq!(
+            deep_ali_fri_verify_degree_bounded(&out, 4, &mut vch, 8, tight),
+            Err(BoundError::DomainExceedsLimit {
+                declared: 1usize << 27,
+                max: 1024,
+            })
+        );
+
+        // Control. With a ceiling that admits the declared size, the same proof
+        // reaches the consistency check and is refused there instead. Without
+        // this, the assertion above could be explained by the value rather than
+        // by the ordering.
+        let roomy = VerifierLimits {
+            max_domain_size: 1usize << 27,
+            max_terminal_layer: 1usize << 27,
+        };
+        let mut control_ch = challenger();
+        assert!(matches!(
+            deep_ali_fri_verify_degree_bounded(&out, 4, &mut control_ch, 8, roomy),
+            Err(BoundError::DomainMismatch { .. })
+        ));
     }
 
     #[test]
