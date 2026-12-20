@@ -1148,17 +1148,11 @@ impl VerificationContext {
         Ok(())
     }
 
-    /// Binding for the plain DEEP-ALI route, whose declared domain is the
-    /// codeword domain rather than the trace domain.
-    ///
-    /// The identity route keeps [`Self::bind`], because its declared domain is
-    /// the trace evaluation domain. Keeping them separate is the point: one
-    /// value cannot serve both.
-    /// Bind the bounded identity route's codeword metadata and its tighter
-    /// algebraic quotient-length ceiling. For trace height H, each divided
-    /// difference has degree at most H-2, and a linear combination over any
-    /// number of DEEP columns keeps that degree; therefore at most H-1
-    /// coefficients are possible.
+    /// Bind the bounded full-identity route to its expanded FRI codeword
+    /// domain and its tighter algebraic quotient-length ceiling. For trace
+    /// height H, each divided difference has degree at most H-2, and a linear
+    /// combination over any number of DEEP columns keeps that degree;
+    /// therefore at most H-1 coefficients are possible.
     pub fn bind_identity_codeword(
         &self,
         trace_height: usize,
@@ -1177,6 +1171,10 @@ impl VerificationContext {
         Ok(())
     }
 
+    /// Bind a bounded DEEP-ALI statement to its expanded FRI codeword
+    /// domain. This is used by both the legacy quotient-only route and the
+    /// full identity route; the latter additionally applies the H-1 quotient
+    /// coefficient ceiling in [`Self::bind_identity_codeword`].
     pub fn bind_codeword(
         &self,
         trace_height: usize,
