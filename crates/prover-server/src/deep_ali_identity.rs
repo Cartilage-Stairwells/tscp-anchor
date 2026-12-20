@@ -1109,6 +1109,12 @@ mod identity_tests {
             0,
             "the trace domain must remain a subgroup of the codeword domain"
         );
+        for query in &out.queries {
+            assert!(
+                !codeword_domain_contains(query.point, out.domain_size),
+                "bounded identity DEEP points must be outside the entire codeword subgroup"
+            );
+        }
         assert_eq!(
             out.quotient_len,
             out.trace_height - 1,
@@ -1119,6 +1125,27 @@ mod identity_tests {
             verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
             Ok(()),
             "an honest bounded identity proof must verify"
+        );
+    }
+
+    #[test]
+    fn bounded_identity_point_sampler_excludes_expanded_codeword_subgroup() {
+        let h = 8usize;
+        let n = 16usize;
+        let mut ch = challenger();
+        let z = sample_out_of_domain(&mut ch, n);
+        assert!(
+            !codeword_domain_contains(z, n),
+            "sampled DEEP point must not lie in the full FRI codeword subgroup"
+        );
+        let trace_root = crate::deep_ali_fri::primitive_root(h);
+        assert!(
+            codeword_domain_contains(trace_root, n),
+            "trace subgroup is contained in the codeword subgroup"
+        );
+        assert!(
+            trace_domain_contains(trace_root, h),
+            "the trace root remains a member of the trace subgroup"
         );
     }
 
