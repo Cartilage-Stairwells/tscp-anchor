@@ -419,11 +419,26 @@ class StrictVerifierTests(unittest.TestCase):
     def test_hardware_isa_detection_avoids_unrelated_substrings(self):
         for backend in ("passenger", "message-queue", "svelte", "scalar", "baseline"):
             with self.subTest(backend=backend):
+                def patch_receipt(receipt):
+                    receipt["execution"].update(
+                        requested_backend=backend, executed_backend=backend
+                    )
+
+                def bind_target(evidence):
+                    evidence["payload"].update(
+                        requested_backend=backend,
+                        executed_backend=backend,
+                        claimed_symbol="scalar_kernel",
+                        executed_symbol="scalar_kernel",
+                    )
+
+                def bind_execution(evidence):
+                    evidence["payload"]["executed_backend"] = backend
+
                 self.path, _ = make_case(
                     self.root,
-                    lambda receipt: receipt["execution"].update(
-                        requested_backend=backend, executed_backend=backend
-                    ),
+                    patch_receipt,
+                    {"TARGET_BINDING": bind_target, "EXECUTION_RECORD": bind_execution},
                 )
                 result = self.verify()
                 self.assertNotIn("E_RECEIPT_CLASS_MISMATCH", result.reason_codes)
