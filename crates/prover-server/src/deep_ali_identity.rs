@@ -34,7 +34,7 @@ use oracle_layer::fft::Radix2Interpolator;
 use oracle_layer::fri_protocol::Challenger;
 use oracle_layer::fri_query::{
     exact_terminal_len, fri_prove, fri_prove_bounded, fri_verify, fri_verify_bounded,
-    BoundedFriProof, FriProof, FriQueryRound,
+    fri_verify_bounded_terminal, BoundedFriProof, FriProof, FriQueryRound,
 };
 use oracle_layer::merkle::Commitment;
 use p3_baby_bear::BabyBear;
@@ -608,7 +608,7 @@ fn verify_identity_core<C, F>(
 ) -> Result<(), IdentityError>
 where
     C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
-    F: FnOnce(&mut C) -> bool,
+    F: FnOnce(&mut C) -> Result<Option<Vec<BabyBear>>, ()>,
 {
     if num_queries == 0
         || query_indices.len() != num_queries
@@ -712,9 +712,13 @@ where
         alphas.push(a);
     }
 
-    if !fri_check(challenger) {
-        return Err(IdentityError::Bound(BoundError::FriRejected));
-    }
+    // A successful bounded check at zero folding rounds also hands back the
+    // reconstructed terminal layer, which is then the whole codeword and has
+    // already been matched against the initial root.
+    let terminal_evals = match fri_check(challenger) {
+        Ok(evals) => evals,
+        Err(()) => return Err(IdentityError::Bound(BoundError::FriRejected)),
+    };
 
     let mmcs = new_batch_merkle();
     let dims = [Dimensions {
@@ -770,19 +774,35 @@ where
             let tx = opening.row[queries[i].column];
             sum += alphas[i] * (tx - deep_evals[i]) * prod_others;
         }
-        let round_zero = query_proofs[position]
-            .first()
-            .ok_or(IdentityError::IdentityMismatch {
-                position,
-                point_index: opening.index,
-            })?;
-        // Round 0's tree stores leaf `i` as the pair (eval i, eval i + n/2), so
-        // the sampled index lands on the x or the -x side of its leaf.
-        let half = domain_size / 2;
-        let qx = if opening.index < half {
-            round_zero.opening_x.leaf_value
-        } else {
-            round_zero.opening_neg_x.leaf_value
+        // With zero folding rounds the terminal reconstruction has already
+        // authenticated the whole codeword against the initial root, so the
+        // quotient evaluation is read from it directly. With one or more rounds
+        // the terminal layer is the folded polynomial, and round 0's openings
+        // carry the codeword, as before.
+        let qx = match terminal_evals.as_deref() {
+            Some(evals) => *evals
+                .get(opening.index)
+                .ok_or(IdentityError::IdentityMismatch {
+                    position,
+                    point_index: opening.index,
+                })?,
+            None => {
+                let round_zero =
+                    query_proofs[position]
+                        .first()
+                        .ok_or(IdentityError::IdentityMismatch {
+                            position,
+                            point_index: opening.index,
+                        })?;
+                // Round 0's tree stores leaf `i` as the pair (eval i, eval i + n/2),
+                // so the sampled index lands on the x or the -x side of its leaf.
+                let half = domain_size / 2;
+                if opening.index < half {
+                    round_zero.opening_x.leaf_value
+                } else {
+                    round_zero.opening_neg_x.leaf_value
+                }
+            }
         };
         if qx * prod_all != sum {
             return Err(IdentityError::IdentityMismatch {
@@ -820,19 +840,29 @@ where
         &out.proof.query_indices,
         &out.proof.query_proofs,
         challenger,
-        |ch| fri_verify(&out.domain, &out.proof, ch, num_queries),
+        |ch| {
+            if fri_verify(&out.domain, &out.proof, ch, num_queries) {
+                Ok(None)
+            } else {
+                Err(())
+            }
+        },
     )
 }
 
 /// Verify a degree-bounded identity output.
 ///
-/// **DO NOT ROUTE `/verify/deep-ali/full` TO THIS FUNCTION.** It is not yet able
-/// to accept an honest proof. The shared core reads `q(x)` from round 0's
-/// openings, and an honest degree claim on this path forces rounds = 0, because
-/// the identity verifier pins `domain_size` to `trace_height` and the quotient
-/// reaches length `trace_height - 1`. Every call on an honest proof therefore
-/// fails at the identity step. See
-/// `an_honest_bounded_identity_proof_has_no_round_zero_to_read_q_from`.
+/// **This function now accepts an honest proof, and still must not be routed
+/// yet.** The data path was the blocker: an honest degree claim on this path
+/// forces rounds = 0, so there is no round-0 opening to read `q(x)` from. The
+/// shared core now takes `q(x)` from the terminal reconstruction, which
+/// `fri_verify_bounded` has already matched against the initial root, and
+/// `honest_bounded_identity_verifies` exercises that.
+///
+/// Routing remains withheld for a different reason. Under the current `admit`
+/// rule the degree bound is vacuous (blowup <= 1), so a route wired here would
+/// imply a degree guarantee this verifier cannot provide. Routing waits on the
+/// FRI geometry decision, not on this function.
 ///
 /// What this function does establish, and is tested: the transported
 /// `log_degree_bound` cannot override the verifier's, resource admission runs
@@ -896,15 +926,19 @@ where
         &out.proof.query_indices,
         &out.proof.query_proofs,
         challenger,
-        |ch| {
-            fri_verify_bounded(
-                &out.domain,
-                &out.proof,
-                ch,
-                num_queries,
-                terminal_len,
-                degree_bound,
-            )
+        |ch| match fri_verify_bounded_terminal(
+            &out.domain,
+            &out.proof,
+            ch,
+            num_queries,
+            terminal_len,
+            degree_bound,
+        ) {
+            // At zero rounds the terminal layer is the whole codeword, already
+            // authenticated against the initial root, so it supplies q(x).
+            Some(evals) if terminal_len == out.domain_size => Ok(Some(evals)),
+            Some(_) => Ok(None),
+            None => Err(()),
         },
     )
 }
@@ -954,35 +988,45 @@ mod identity_tests {
         crate::deep_ali_fri::TEST_LIMITS
     }
 
-    /// RECORDED STRUCTURAL BLOCKER (2026-12-19). Not a defect being repaired
-    /// here, and not a proposed change.
+    /// An honest bounded identity proof verifies.
     ///
-    /// The bounded identity path cannot be produced by reusing the identity
-    /// core, because the core obtains `q(x)` from round 0's openings:
-    ///
-    ///     let round_zero = query_proofs[position].first()...
-    ///
-    /// An honest degree claim forces that round not to exist. The identity
-    /// verifier requires `domain_size == trace_height`, so `n` is pinned to the
-    /// trace height, and a generic column leaves the quotient at length
-    /// `trace_height - 1`. Covering that degree needs `2^k >= trace_height = n`,
-    /// and `exact_terminal_len(n, n) == n`, so rounds = 0 and there is no round-0
-    /// opening to read.
-    ///
-    /// This is why `/verify/deep-ali/full` has not been converted, and why the
-    /// conversion is not mechanical: it needs the identity check to obtain `q(x)`
-    /// without round-0 openings.
-    ///
-    /// Note also that an opening-tampering test on this path would pass
-    /// vacuously, since verification already fails at the identity step. None is
-    /// written, rather than one that proves nothing.
+    /// This is the case that could not pass while the identity check read `q(x)`
+    /// from round 0's openings: an honest claim forces rounds = 0, so no such
+    /// opening exists. The check now takes `q(x)` from the terminal
+    /// reconstruction, which `fri_verify_bounded` has already matched against the
+    /// initial root.
+    #[test]
+    fn honest_bounded_identity_verifies() {
+        let out = honest_bounded_identity();
+        assert_eq!(
+            out.proof.roots.len(),
+            1,
+            "rounds 0 keeps exactly the initial root"
+        );
+        assert_eq!(
+            out.domain_size, out.trace_height,
+            "the identity path pins n to the trace height"
+        );
+        assert_eq!(
+            out.quotient_len,
+            out.trace_height - 1,
+            "a generic column leaves the quotient at trace_height - 1"
+        );
+        let mut vch = challenger();
+        assert_eq!(
+            verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+            Ok(()),
+            "an honest bounded identity proof must verify"
+        );
+    }
+
     /// Direct evidence that the terminal reconstruction authenticates the
     /// codeword at rounds 0, rather than that being inferred.
     ///
     /// Changing one terminal coefficient must be caught by the root comparison
     /// inside `fri_verify_bounded`, which runs before the identity check. If the
-    /// reconstruction were not authenticating, the error would still be
-    /// `IdentityMismatch`; instead it must become `FriRejected`.
+    /// reconstruction were not authenticating, the error would be
+    /// `IdentityMismatch`; instead it must be `FriRejected`.
     #[test]
     fn tampering_the_terminal_polynomial_is_caught_by_the_fri_layer_at_rounds_zero() {
         let mut out = honest_bounded_identity();
@@ -998,44 +1042,31 @@ mod identity_tests {
         );
     }
 
+    /// The identity equation still bites on the rounds-0 path.
+    ///
+    /// `q(x)` now comes from the authenticated reconstruction, so a proof whose
+    /// trace row disagrees with it must be refused rather than accepted because
+    /// the quotient matches itself.
     #[test]
-    fn an_honest_bounded_identity_proof_has_no_round_zero_to_read_q_from() {
-        let out = honest_bounded_identity();
-        assert_eq!(
-            out.domain_size, out.trace_height,
-            "the identity path pins n to the trace height"
-        );
-        assert_eq!(
-            out.quotient_len,
-            out.trace_height - 1,
-            "a generic column leaves the quotient at trace_height - 1"
-        );
-        assert_eq!(
-            out.proof.roots.len() - 1,
-            0,
-            "an honest claim forces rounds = 0"
-        );
-        // Rounds 0 still carries the initial codeword root, so a commitment
-        // exists to authenticate against.
-        assert_eq!(
-            out.proof.roots.len(),
-            1,
-            "rounds 0 keeps exactly the initial root"
-        );
-        // The error below is IdentityMismatch, which the shared core raises only
-        // after `fri_check` has returned true. So the FRI layer accepted this
-        // proof: `fri_verify_bounded`'s terminal reconstruction recomputed the
-        // whole evaluation vector from `terminal_coeffs` and matched it against
-        // `roots[0]`. An authenticated q(x) therefore already exists at rounds 0,
-        // and what is missing is only the identity check's path to it, not
-        // authentication itself.
+    fn a_bounded_identity_with_a_tampered_trace_row_is_rejected() {
+        let mut out = honest_bounded_identity();
+        out.openings[0].row[0] += BabyBear::ONE;
         let mut vch = challenger();
         assert!(
-            matches!(
-                verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
-                Err(IdentityError::IdentityMismatch { .. })
-            ),
-            "the identity check fails because there is no round-0 opening"
+            verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()).is_err(),
+            "a tampered trace row must not verify"
+        );
+    }
+
+    /// A substituted DEEP evaluation is refused on the rounds-0 path.
+    #[test]
+    fn a_bounded_identity_with_a_substituted_deep_eval_is_rejected() {
+        let mut out = honest_bounded_identity();
+        out.deep_evals[0] += BabyBear::ONE;
+        let mut vch = challenger();
+        assert!(
+            verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()).is_err(),
+            "a substituted DEEP evaluation must not verify"
         );
     }
 

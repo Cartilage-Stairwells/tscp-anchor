@@ -1188,31 +1188,36 @@ pub fn fri_prove_bounded(
 /// The round count is derived from `terminal_len`, not from the domain, so a
 /// proof folded past the claimed bound is rejected as a shape mismatch rather
 /// than accepted as a stronger claim.
-pub fn fri_verify_bounded<C>(
+/// On success returns the reconstructed terminal evaluation vector. At zero
+/// folding rounds that vector is the whole codeword and has just been matched
+/// against `roots[0]`, so a caller may use it as the authenticated quotient
+/// evaluations. At one or more rounds it is the folded terminal layer and must
+/// not be treated as the codeword.
+pub fn fri_verify_bounded_terminal<C>(
     domain: &[BabyBear],
     proof: &BoundedFriProof,
     challenger: &mut C,
     num_queries: usize,
     terminal_len: usize,
     degree_bound: usize,
-) -> bool
+) -> Option<Vec<BabyBear>>
 where
     C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
 {
     let initial_leaf_count = domain.len();
     if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
-        return false;
+        return None;
     }
     if !terminal_len.is_power_of_two()
         || terminal_len < 2
         || terminal_len > initial_leaf_count
         || proof.terminal_len != terminal_len
     {
-        return false;
+        return None;
     }
 
     if degree_bound == 0 || degree_bound > initial_leaf_count {
-        return false;
+        return None;
     }
 
     let rounds =
@@ -1221,17 +1226,17 @@ where
     // claimed bound. Without this the verifier accepts up to 2^rounds - 1
     // degrees above the claim whenever 2^rounds does not divide degree_bound.
     if !terminal_bound_is_exact(degree_bound, rounds) {
-        return false;
+        return None;
     }
     let max_terminal_coeffs = terminal_coeff_bound(degree_bound, rounds);
     if max_terminal_coeffs == 0 || proof.terminal_coeffs.len() > max_terminal_coeffs {
-        return false;
+        return None;
     }
     if proof.roots.len() != rounds + 1
         || proof.query_indices.len() != num_queries
         || proof.query_proofs.len() != num_queries
     {
-        return false;
+        return None;
     }
 
     challenger.observe(proof.roots[0].clone());
@@ -1250,7 +1255,7 @@ where
         domains.push(current_domain.clone());
     }
     if domains[rounds].len() != terminal_len {
-        return false;
+        return None;
     }
 
     // Condition D — terminal degree binding. The terminal layer must be
@@ -1259,29 +1264,30 @@ where
     // roots makes this a deterministic check rather than a sampled one: a
     // terminal layer that is not low-degree cannot reproduce the committed
     // root, whatever the prover claims.
-    {
+    let recomputed = {
         let terminal_domain = &domains[rounds];
         let mut padded = proof.terminal_coeffs.clone();
         padded.resize(terminal_len, BabyBear::ZERO);
         let recomputed = Radix2Interpolator::fft(&padded, terminal_domain[1]);
-        if MerkleTree::build(recomputed).root() != proof.roots[rounds] {
-            return false;
+        if MerkleTree::build(recomputed.clone()).root() != proof.roots[rounds] {
+            return None;
         }
-    }
+        recomputed
+    };
 
     for q in 0..num_queries {
         let raw: BabyBear = challenger.sample();
         let expected_index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
         if proof.query_indices[q] != expected_index {
-            return false;
+            return None;
         }
         if proof.query_proofs[q].len() != rounds {
-            return false;
+            return None;
         }
         for r in 0..rounds {
             let half = domains[r].len() / 2;
             if half == 0 {
-                return false;
+                return None;
             }
             let expected_x_index = proof.query_indices[q] % half;
             let context = FriQueryRoundContext {
@@ -1292,12 +1298,35 @@ where
                 beta: betas[r],
             };
             if !verify_fri_query_round(&context, &proof.query_proofs[q][r]) {
-                return false;
+                return None;
             }
         }
     }
 
-    true
+    Some(recomputed)
+}
+
+/// Verify a bounded FRI proof, discarding the reconstructed terminal layer.
+pub fn fri_verify_bounded<C>(
+    domain: &[BabyBear],
+    proof: &BoundedFriProof,
+    challenger: &mut C,
+    num_queries: usize,
+    terminal_len: usize,
+    degree_bound: usize,
+) -> bool
+where
+    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+{
+    fri_verify_bounded_terminal(
+        domain,
+        proof,
+        challenger,
+        num_queries,
+        terminal_len,
+        degree_bound,
+    )
+    .is_some()
 }
 
 /// Structural tests for the degree-bounded variant.
