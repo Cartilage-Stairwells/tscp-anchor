@@ -1,0 +1,33 @@
+name: Fuzz Bounded Identity Wire
+
+on:
+  pull_request:
+    paths:
+      - "crates/prover-server/src/lib.rs"
+      - "crates/prover-server/src/deep_ali*.rs"
+      - "crates/prover-server/examples/**"
+      - "fuzz/**"
+      - ".github/workflows/fuzz-identity-wire.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz-identity-wire:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Generate honest bounded identity seed
+        run: |
+          mkdir -p fuzz/corpus/identity_wire
+          cargo run -p prover-server --example generate_identity_wire_seed > fuzz/corpus/identity_wire/valid.json
+      - name: Run coverage-guided fuzz smoke campaign
+        env:
+          FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '300' || '60' }}
+        run: cargo fuzz run identity_wire -- -max_total_time=${FUZZ_SECONDS} -timeout=5 -max_len=1048576
