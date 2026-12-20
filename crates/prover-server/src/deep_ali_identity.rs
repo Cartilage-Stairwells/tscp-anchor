@@ -462,14 +462,34 @@ pub fn prove_identity_degree_bounded(
         }
     }
 
+    // Validate the public exponent before shifting. In particular, an invalid
+    // exponent must return a typed error rather than panic or overflow before
+    // the verifier's normal degree-bound checks would run.
+    if !(1..=crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
+    let degree_bound = 1usize.checked_shl(log_degree_bound).ok_or_else(|| {
+        IdentityError::Bound(BoundError::DegreeBound(log_degree_bound))
+    })?;
+    let n = degree_bound.checked_mul(2).ok_or_else(|| {
+        IdentityError::Bound(BoundError::DegreeBound(log_degree_bound))
+    })?;
+
     // The codeword domain is `2 * 2^k`, fixed by the verifier-owned bound and
     // therefore known before any combination weight is drawn. The committed
     // trace is evaluated over it because FRI samples arbitrary codeword indices,
     // not trace-subgroup points, and the identity check reads `t_i(x)` at the
     // same point it reads `q(x)`. `trace` itself stays at `height` rows, which
-    // is what the DEEP interpolation needs.
-    let degree_bound = 1usize << log_degree_bound;
-    let n = degree_bound * 2;
+    // is what the DEEP interpolation needs. Enforce the same subgroup geometry
+    // here that the verifier enforces later, before interpolation or allocation.
+    if height > n || n % height != 0 {
+        return Err(IdentityError::DomainTraceMismatch {
+            domain_size: n,
+            trace_height: height,
+        });
+    }
     let omega = crate::deep_ali_fri::primitive_root(n);
     let mut ext_cols: Vec<Vec<BabyBear>> = Vec::with_capacity(width);
     for c in 0..width {
@@ -1031,6 +1051,32 @@ mod identity_tests {
 
     fn limits() -> crate::deep_ali_fri::VerifierLimits {
         crate::deep_ali_fri::TEST_LIMITS
+    }
+
+    #[test]
+    fn bounded_prover_refuses_invalid_exponents_before_shifting() {
+        for k in [0, crate::deep_ali_fri::MAX_TWO_ADICITY + 1] {
+            let t = trace(8, 2, 0xC0FFEE);
+            let mut ch = challenger();
+            assert_eq!(
+                prove_identity_degree_bounded(&t, &columns(), &mut ch, 4, k).err(),
+                Some(IdentityError::Bound(BoundError::DegreeBound(k))),
+                "invalid exponent {k} must be a typed refusal"
+            );
+        }
+    }
+
+    #[test]
+    fn bounded_prover_refuses_incompatible_trace_domain_before_interpolation() {
+        let t = trace(32, 2, 0xC0FFEE);
+        let mut ch = challenger();
+        assert!(matches!(
+            prove_identity_degree_bounded(&t, &columns(), &mut ch, 4, 3),
+            Err(IdentityError::DomainTraceMismatch {
+                domain_size: 16,
+                trace_height: 32
+            })
+        ));
     }
 
     /// An honest bounded identity proof verifies in the split geometry.
