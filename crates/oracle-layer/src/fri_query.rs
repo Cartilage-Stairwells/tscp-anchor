@@ -53,6 +53,45 @@ fn sample_uniform_index<C: FieldChallenger<BabyBear>>(
     sample_uniform_index_with(domain_size, || challenger.sample())
 }
 
+/// Bind the FRI profile before observing its first commitment root. The
+/// descriptor fixes the field, commitment, domain generator/coset, terminal
+/// schedule, query sampler, and with-replacement query model for this draft.
+fn observe_fri_profile<C: CanObserve<BabyBear>>(
+    challenger: &mut C,
+    bounded: bool,
+    domain: &[BabyBear],
+    terminal_len: usize,
+    degree_bound: usize,
+    num_queries: usize,
+) {
+    assert!(domain.len() >= 2 && domain.len().is_power_of_two());
+    let values = [
+        0x54534350u64, // TSCP
+        0x46524931,    // FRI1
+        1,             // profile version
+        if bounded { 1 } else { 0 },
+        1,             // BabyBear field identifier
+        1,             // Merkle commitment identifier
+        0,             // unshifted two-adic subgroup/coset identifier
+        1,             // maximum-exact-fold terminal schedule
+        1,             // rejection-sampled query-index distribution
+        1,             // independent query indices, with replacement
+        u64::try_from(domain.len()).expect("domain length fits u64"),
+        u64::try_from(terminal_len).expect("terminal length fits u64"),
+        u64::try_from(degree_bound).expect("degree bound fits u64"),
+        u64::try_from(num_queries).expect("query count fits u64"),
+    ];
+    for value in values {
+        assert!(
+            value < BabyBear::ORDER_U64,
+            "FRI transcript profile values must be canonical BabyBear elements"
+        );
+        challenger.observe(BabyBear::from_u64(value));
+    }
+    challenger.observe(domain[0]);
+    challenger.observe(domain[1]);
+}
+
 /// Everything needed to check one round's fold consistency at a single
 /// query index, without the verifier ever seeing the full evaluation
 /// vectors: the two openings from round i (at idx and idx+half) and
@@ -162,9 +201,10 @@ pub fn fri_prove(
 ) -> FriProof {
     let n = evals.len();
     assert!(
-        n.is_power_of_two(),
-        "initial evaluation count must be a power of two"
+        n >= 2 && n.is_power_of_two(),
+        "initial evaluation count must be a power of two of size at least two"
     );
+    assert_eq!(domain.len(), n, "domain length must equal evaluation count");
     let expected_rounds = n.trailing_zeros() as usize;
 
     let mut current_evals = evals;
@@ -172,9 +212,8 @@ pub fn fri_prove(
     let mut roots = Vec::with_capacity(expected_rounds + 1);
     let mut trees = Vec::with_capacity(expected_rounds + 1);
 
-    let initial_tree = MerkleTree::build(current_evals.clone());
-    let initial_root = initial_tree.root();
-    challenger.observe(initial_root.clone());
+    observe_fri_profile(challenger, false, &current_domain, 1, 0, num_queries);
+
     roots.push(initial_root);
     trees.push(initial_tree);
 
@@ -254,6 +293,8 @@ where
         return false;
     }
 
+    // Re-derive the same FRI profile before the commitment root.
+    observe_fri_profile(challenger, false, domain, 1, 0, num_queries);
     // Re-derive betas the same way the prover did, observing the same
     // roots in the same order.
     challenger.observe(proof.commitment.roots[0].clone());
@@ -1160,9 +1201,15 @@ pub fn fri_prove_bounded(
     let mut roots = Vec::with_capacity(rounds + 1);
     let mut trees = Vec::with_capacity(rounds + 1);
 
-    let initial_tree = MerkleTree::build(current_evals.clone());
-    let initial_root = initial_tree.root();
-    challenger.observe(initial_root.clone());
+    observe_fri_profile(
+        challenger,
+        true,
+        &current_domain,
+        terminal_len,
+        degree_bound,
+        num_queries,
+    );
+
     roots.push(initial_root);
     trees.push(initial_tree);
 
@@ -1272,6 +1319,14 @@ where
         return None;
     }
 
+    observe_fri_profile(
+        challenger,
+        true,
+        domain,
+        terminal_len,
+        degree_bound,
+        num_queries,
+    );
     challenger.observe(proof.roots[0].clone());
     let mut betas = Vec::with_capacity(rounds);
     for r in 0..rounds {
@@ -1442,6 +1497,19 @@ mod bounded_tests {
         proof.terminal_len = 2;
         let mut vch = challenger();
         assert!(!fri_verify_bounded(&domain, &proof, &mut vch, 8, 4, 4));
+    }
+
+    #[test]
+    fn bounded_fri_transcript_binds_the_degree_bound() {
+        let (evals, domain) = evals_of(3, 16);
+        let mut pch = challenger();
+        let proof = fri_prove_bounded(evals, domain.clone(), &mut pch, 4, 2, 8);
+
+        let mut vch = challenger();
+        assert!(
+            !fri_verify_bounded(&domain, &proof, &mut vch, 4, 2, 16),
+            "a proof for degree < 8 must not replay under the degree < 16 profile"
+        );
     }
 
     #[test]
