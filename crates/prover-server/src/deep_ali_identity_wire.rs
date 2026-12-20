@@ -483,7 +483,11 @@ impl WireIdentityDegreeBound {
         let mut columns = Vec::with_capacity(out.queries.len());
         let mut deep_evals = Vec::with_capacity(out.deep_evals.len());
         for (i, q) in out.queries.iter().enumerate() {
-            columns.push(q.column as u32);
+            columns.push(
+                u32::try_from(q.column).map_err(|_| WireError::LengthOverflow {
+                    field: "identity column",
+                })?,
+            );
             deep_evals.push(canonical(out.deep_evals[i], "deep_evals", i)?);
         }
 
@@ -502,7 +506,9 @@ impl WireIdentityDegreeBound {
                 proof_digests.push(cells);
             }
             openings.push(WireTraceOpening {
-                index: opening.index as u64,
+                index: u64::try_from(opening.index).map_err(|_| WireError::LengthOverflow {
+                    field: "trace opening index",
+                })?,
                 row,
                 proof_digests,
             });
@@ -510,7 +516,9 @@ impl WireIdentityDegreeBound {
 
         Ok(Self {
             base,
-            trace_width: out.trace_width as u64,
+            trace_width: u64::try_from(out.trace_width).map_err(|_| WireError::LengthOverflow {
+                field: "trace width",
+            })?,
             trace_commitment,
             columns,
             deep_evals,
@@ -548,6 +556,9 @@ impl WireIdentityDegreeBound {
         }
 
         let order = BabyBear::ORDER_U64 as u32;
+        let trace_width = usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
+            field: "trace width",
+        })?;
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
         for digest in &self.trace_commitment {
             let mut cells = [BabyBear::ZERO; 8];
@@ -578,7 +589,9 @@ impl WireIdentityDegreeBound {
         for (i, &column) in self.columns.iter().enumerate() {
             queries.push(IdentityQuery {
                 point: base.deep_points[i],
-                column: column as usize,
+                column: usize::try_from(column).map_err(|_| WireError::LengthOverflow {
+                    field: "identity column",
+                })?,
             });
         }
 
@@ -623,7 +636,9 @@ impl WireIdentityDegreeBound {
                 proof_digests.push(cells);
             }
             openings.push(TraceRowOpening {
-                index: w.index as usize,
+                index: usize::try_from(w.index).map_err(|_| WireError::LengthOverflow {
+                    field: "trace opening index",
+                })?,
                 row,
                 proof: proof_digests.into(),
             });
@@ -636,7 +651,7 @@ impl WireIdentityDegreeBound {
                 quotient_len: base.quotient_len,
                 domain_size: base.domain_size,
                 trace_height: base.trace_height,
-                trace_width: self.trace_width as usize,
+                trace_width,
                 trace_commitment,
                 queries,
                 deep_evals,
