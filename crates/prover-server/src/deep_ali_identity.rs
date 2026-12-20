@@ -302,10 +302,11 @@ fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear
 fn sample_out_of_domain<C: FieldChallenger<BabyBear>>(
     challenger: &mut C,
     domain_size: usize,
+    already_sampled: &[BabyBear],
 ) -> BabyBear {
     loop {
         let z: BabyBear = challenger.sample();
-        if !codeword_domain_contains(z, domain_size) {
+        if !codeword_domain_contains(z, domain_size) && !already_sampled.contains(&z) {
             return z;
         }
     }
@@ -349,11 +350,13 @@ pub fn prove_identity_bound(
     // unpredictable to anyone holding the trace and the point set is bound into
     // every later challenge.
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
+    let mut sampled_points = Vec::with_capacity(columns.len());
     for &column in columns {
         challenger.observe(BabyBear::from_u64(column as u64));
-        let point = sample_out_of_domain(challenger, height);
+        let point = sample_out_of_domain(challenger, height, &sampled_points);
         challenger.observe(point);
         queries.push(IdentityQuery { point, column });
+        sampled_points.push(point);
     }
 
     // Step 3: the claimed evaluations, computed and bound BEFORE any
@@ -523,11 +526,13 @@ pub fn prove_identity_degree_bounded(
     // unpredictable to anyone holding the trace and the point set is bound into
     // every later challenge.
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
+    let mut sampled_points = Vec::with_capacity(columns.len());
     for &column in columns {
         challenger.observe(BabyBear::from_u64(column as u64));
-        let point = sample_out_of_domain(challenger, n);
+        let point = sample_out_of_domain(challenger, n, &sampled_points);
         challenger.observe(point);
         queries.push(IdentityQuery { point, column });
+        sampled_points.push(point);
     }
 
     // Step 3: the claimed evaluations, computed and bound BEFORE any
@@ -741,7 +746,7 @@ where
     let mut points: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for (i, q) in queries.iter().enumerate() {
         challenger.observe(BabyBear::from_u64(q.column as u64));
-        let derived = sample_out_of_domain(challenger, domain_size);
+        let derived = sample_out_of_domain(challenger, domain_size, &points);
         if q.point != derived {
             return Err(IdentityError::DeepPointNotDerived { index: i });
         }
@@ -1124,6 +1129,14 @@ mod identity_tests {
                 "bounded identity DEEP points must be outside the entire codeword subgroup"
             );
         }
+        for i in 0..out.queries.len() {
+            for j in (i + 1)..out.queries.len() {
+                assert_ne!(
+                    out.queries[i].point, out.queries[j].point,
+                    "bounded identity DEEP points must be pairwise distinct"
+                );
+            }
+        }
         assert_eq!(
             out.quotient_len,
             out.trace_height - 1,
@@ -1138,11 +1151,25 @@ mod identity_tests {
     }
 
     #[test]
+    fn deep_point_sampler_rejects_a_previously_sampled_point() {
+        let n = 16usize;
+        let mut first = challenger();
+        let duplicate = sample_out_of_domain(&mut first, n, &[]);
+        let mut replay = challenger();
+        let next = sample_out_of_domain(&mut replay, n, &[duplicate]);
+        assert_ne!(next, duplicate, "the sampler must reject a repeated point");
+        assert!(
+            !codeword_domain_contains(next, n),
+            "the replacement point must remain outside the full codeword domain"
+        );
+    }
+
+    #[test]
     fn bounded_identity_point_sampler_excludes_expanded_codeword_subgroup() {
         let h = 8usize;
         let n = 16usize;
         let mut ch = challenger();
-        let z = sample_out_of_domain(&mut ch, n);
+        let z = sample_out_of_domain(&mut ch, n, &[]);
         assert!(
             !codeword_domain_contains(z, n),
             "sampled DEEP point must not lie in the full FRI codeword subgroup"
