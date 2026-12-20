@@ -7,6 +7,41 @@ use p3_challenger::{CanObserve, CanSample, FieldChallenger};
 #[allow(unused_imports)]
 use p3_field::{Field, PrimeCharacteristicRing, PrimeField32, PrimeField64};
 
+/// Convert one canonical field challenge into a uniform query index.
+///
+/// The incomplete tail of the field is rejected instead of reduced modulo the
+/// domain size. For a power-of-two domain this makes every index have exactly
+/// the same number of accepted field representatives.
+fn uniform_index_from_field_sample(raw: BabyBear, domain_size: usize) -> Option<usize> {
+    if domain_size < 2 || !domain_size.is_power_of_two() {
+        return None;
+    }
+    let domain_size = u64::try_from(domain_size).ok()?;
+    let modulus = BabyBear::ORDER_U64;
+    let accepted_range = modulus - (modulus % domain_size);
+    let candidate = raw.as_canonical_u64();
+    (candidate < accepted_range).then_some((candidate % domain_size) as usize)
+}
+
+/// Sample an unbiased FRI query index, rejecting the incomplete modulo tail.
+/// Queries are sampled independently (with replacement); the soundness
+/// calculation must use that exact query model.
+fn sample_uniform_index<C: FieldChallenger<BabyBear>>(
+    challenger: &mut C,
+    domain_size: usize,
+) -> usize {
+    assert!(
+        domain_size >= 2 && domain_size.is_power_of_two(),
+        "FRI query domain must be a power of two of size at least two"
+    );
+    loop {
+        let raw: BabyBear = challenger.sample();
+        if let Some(index) = uniform_index_from_field_sample(raw, domain_size) {
+            return index;
+        }
+    }
+}
+
 /// Everything needed to check one round's fold consistency at a single
 /// query index, without the verifier ever seeing the full evaluation
 /// vectors: the two openings from round i (at idx and idx+half) and
@@ -161,8 +196,7 @@ pub fn fri_prove(
     let mut query_proofs = Vec::with_capacity(num_queries);
 
     for _ in 0..num_queries {
-        let raw: BabyBear = challenger.sample();
-        let index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
+        let index = sample_uniform_index(challenger, initial_leaf_count);
         query_indices.push(index);
 
         let mut rounds_for_this_query = Vec::with_capacity(expected_rounds);
@@ -229,8 +263,7 @@ where
     }
 
     for q in 0..num_queries {
-        let raw: BabyBear = challenger.sample();
-        let expected_index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
+        let expected_index = sample_uniform_index(challenger, initial_leaf_count);
         if proof.query_indices[q] != expected_index {
             return false;
         }
@@ -1154,8 +1187,7 @@ pub fn fri_prove_bounded(
     let mut query_indices = Vec::with_capacity(num_queries);
     let mut query_proofs = Vec::with_capacity(num_queries);
     for _ in 0..num_queries {
-        let raw: BabyBear = challenger.sample();
-        let index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
+        let index = sample_uniform_index(challenger, initial_leaf_count);
         query_indices.push(index);
         let mut rounds_for_this_query = Vec::with_capacity(rounds);
         for r in 0..rounds {
@@ -1266,8 +1298,7 @@ where
     };
 
     for q in 0..num_queries {
-        let raw: BabyBear = challenger.sample();
-        let expected_index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
+        let expected_index = sample_uniform_index(challenger, initial_leaf_count);
         if proof.query_indices[q] != expected_index {
             return None;
         }
@@ -1400,6 +1431,26 @@ mod bounded_tests {
         proof.terminal_len = 2;
         let mut vch = challenger();
         assert!(!fri_verify_bounded(&domain, &proof, &mut vch, 8, 4, 4));
+    }
+
+    #[test]
+    fn query_index_sampler_rejects_the_incomplete_modulo_tail() {
+        let n = 16usize;
+        let modulus = BabyBear::ORDER_U64;
+        let accepted_range = modulus - (modulus % n as u64);
+        assert_eq!(
+            uniform_index_from_field_sample(BabyBear::from_u64(accepted_range - 1), n),
+            Some(n - 1)
+        );
+        assert_eq!(
+            uniform_index_from_field_sample(BabyBear::from_u64(accepted_range), n),
+            None,
+            "the incomplete tail must be rejected, not reduced modulo n"
+        );
+        assert_eq!(
+            uniform_index_from_field_sample(BabyBear::ZERO, n),
+            Some(0)
+        );
     }
 
     #[test]
