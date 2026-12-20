@@ -721,6 +721,9 @@ impl WireIdentityDegreeBound {
 mod bounded_identity_wire_tests {
     use super::*;
     use crate::deep_ali_identity::honest_bounded_identity;
+    use crate::deep_ali_identity::verify_identity_degree_bounded;
+    use oracle_layer::fri_protocol::Challenger;
+    use p3_baby_bear::default_babybear_poseidon2_16;
     use std::num::NonZeroUsize;
 
     fn limits() -> crate::deep_ali_fri::VerifierLimits {
@@ -876,5 +879,20 @@ mod bounded_identity_wire_tests {
             ),
             "an opening count that disagrees with the query count must be refused"
         );
+    }
+
+    /// The codec and the verifier must agree: a proof that survives transport
+    /// still verifies. The round-trip test alone cannot show this, because it
+    /// asserts fidelity and never runs the decoded proof.
+    #[test]
+    fn a_decoded_honest_proof_still_verifies() {
+        let out = honest_bounded_identity();
+        let wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        let (back, _nq) = wire
+            .decode(queries(), limits(), &identity_limits(), 3)
+            .expect("decode");
+        let mut vch = Challenger::new(default_babybear_poseidon2_16());
+        verify_identity_degree_bounded(&back, 3, &mut vch, 4, limits())
+            .expect("a decoded honest bounded identity proof must still verify");
     }
 }
