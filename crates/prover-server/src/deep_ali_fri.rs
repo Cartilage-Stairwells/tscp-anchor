@@ -1314,12 +1314,12 @@ fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
         0x52415731,    // RAW1: caller-supplied DEEP statement points
         1,             // transcript profile version
         if bounded { 2 } else { 1 },
-        1,             // BabyBear field identifier
-        1,             // Merkle commitment identifier
-        0,             // unshifted two-adic subgroup/coset identifier
-        1,             // caller-supplied point statement encoding
-        1,             // rejection-sampled FRI query indices
-        1,             // FRI queries with replacement
+        1, // BabyBear field identifier
+        1, // Merkle commitment identifier
+        0, // unshifted two-adic subgroup/coset identifier
+        1, // caller-supplied point statement encoding
+        1, // rejection-sampled FRI query indices
+        1, // FRI queries with replacement
         u64::try_from(trace_height).expect("trace height fits u64"),
         u64::try_from(quotient_len).expect("quotient length fits u64"),
         u64::try_from(domain_size).expect("domain size fits u64"),
