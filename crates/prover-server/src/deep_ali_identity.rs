@@ -735,9 +735,9 @@ pub fn prove_identity_degree_bounded(
     padded.resize(n, BabyBear::ZERO);
     let evals = Radix2Interpolator::fft(&padded, omega);
     let domain = two_adic_domain(n);
-    // The terminal layer is derived from the verifier-owned bound, exactly as
-    // `deep_ali_fri_prove_degree_bounded` does, so a proof cannot pick a slack
-    // shape and be accepted as a weaker claim.
+    // The terminal layer is derived from the exact quotient degree cap, not
+    // from the power-of-two codeword envelope alone, so a proof cannot exploit
+    // the one-coefficient gap between H-1 and H.
     if !(1..=crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
         return Err(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
@@ -1094,14 +1094,15 @@ where
 ///
 /// The bounded identity verifier is the production verification path for
 /// `POST /verify/deep-ali/full`. The trace commitment is over the expanded
-/// codeword domain, which gives the degree claim blowup two while preserving the
-/// trace subgroup for authenticated identity openings.
+/// codeword domain, sized from the verifier-owned power-of-two envelope while
+/// preserving the trace subgroup for authenticated identity openings. The
+/// actual quotient cap is `min(2^k, trace_height - 1)`, so the H-sized profile
+/// enforces the exact H-1-coefficient algebraic ceiling.
 ///
-/// The degree bound is verifier-owned: the wire decoder and this verifier both
-/// reject a transported value that differs from the trusted exponent. Resource
+/// The degree envelope is verifier-owned: the wire decoder and this verifier
+/// reject a transported exponent that differs from trusted context. Resource
 /// admission precedes canonical-domain materialisation, and the terminal layer
-/// is derived from the trusted bound rather than read as an authoritative shape
-/// from the proof.
+/// is derived from both the envelope and trace height rather than proof metadata.
 pub fn verify_identity_degree_bounded<C>(
     out: &IdentityDegreeBoundOutput,
     log_degree_bound: u32,
