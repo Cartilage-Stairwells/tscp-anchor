@@ -360,6 +360,9 @@ fn observe_identity_usize<C: FieldChallenger<BabyBear>>(challenger: &mut C, valu
 
 /// Bind the identity statement shape before deriving any DEEP point or alpha.
 /// The tag versions this transcript schedule independently of legacy FRI streams.
+// These values are deliberately explicit so the transcript statement and its
+// order remain auditable; grouping them would hide security-relevant inputs.
+#[allow(clippy::too_many_arguments)]
 fn observe_identity_statement_prefix<C, I>(
     challenger: &mut C,
     trace_height: usize,
