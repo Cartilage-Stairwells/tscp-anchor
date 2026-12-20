@@ -29,9 +29,9 @@ fn uniform_index_from_field_sample(raw: BabyBear, domain_size: usize) -> Option<
 /// Sample an unbiased FRI query index, rejecting the incomplete modulo tail.
 /// Queries are sampled independently (with replacement); the soundness
 /// calculation must use that exact query model.
-fn sample_uniform_index<C: FieldChallenger<BabyBear>>(
-    challenger: &mut C,
+fn sample_uniform_index_with(
     domain_size: usize,
+    mut sample: impl FnMut() -> BabyBear,
 ) -> usize {
     assert!(
         domain_size >= 2
@@ -40,11 +40,17 @@ fn sample_uniform_index<C: FieldChallenger<BabyBear>>(
         "FRI query domain must be a power of two between 2 and the field order"
     );
     loop {
-        let raw: BabyBear = challenger.sample();
-        if let Some(index) = uniform_index_from_field_sample(raw, domain_size) {
+        if let Some(index) = uniform_index_from_field_sample(sample(), domain_size) {
             return index;
         }
     }
+}
+
+fn sample_uniform_index<C: FieldChallenger<BabyBear>>(
+    challenger: &mut C,
+    domain_size: usize,
+) -> usize {
+    sample_uniform_index_with(domain_size, || challenger.sample())
 }
 
 /// Everything needed to check one round's fold consistency at a single
@@ -1458,6 +1464,17 @@ mod bounded_tests {
             None,
             "a domain larger than the field must not create an empty rejection range"
         );
+
+        let mut candidates = [
+            BabyBear::from_u64(accepted_range),
+            BabyBear::from_u64(accepted_range - 1),
+        ]
+        .into_iter();
+        let index = sample_uniform_index_with(n, || {
+            candidates.next().expect("the rejection sampler consumes two candidates")
+        });
+        assert_eq!(index, n - 1);
+        assert!(candidates.next().is_none());
     }
 
     #[test]
