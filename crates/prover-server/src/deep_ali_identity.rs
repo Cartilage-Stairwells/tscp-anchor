@@ -472,7 +472,9 @@ pub fn prove_identity_degree_bounded(
     }
     let degree_bound = 1usize
         .checked_shl(log_degree_bound)
-        .ok_or(IdentityError::Bound(BoundError::DegreeBound(log_degree_bound)))?;
+        .ok_or(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )))?;
     let n = degree_bound
         .checked_mul(2)
         .ok_or(IdentityError::Bound(BoundError::DegreeBound(log_degree_bound)))?;
@@ -719,7 +721,8 @@ where
     // longer the trace height. What the identity check needs is that the trace
     // domain is a subgroup of the codeword domain, so every trace point is also
     // a codeword point.
-    if trace_height == 0 || !domain_size.is_multiple_of(trace_height) || trace_height > domain_size {
+    if trace_height == 0 || !domain_size.is_multiple_of(trace_height) || trace_height > domain_size
+    {
         return Err(IdentityError::DomainTraceMismatch {
             domain_size,
             trace_height,
