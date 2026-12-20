@@ -17,7 +17,7 @@ fn uniform_index_from_field_sample(raw: BabyBear, domain_size: usize) -> Option<
         return None;
     }
     let domain_size = u64::try_from(domain_size).ok()?;
-    let modulus = BabyBear::ORDER_U64;
+    let modulus = u64::from(BabyBear::ORDER_U32);
     if domain_size > modulus {
         return None;
     }
@@ -33,7 +33,7 @@ fn sample_uniform_index_with(domain_size: usize, mut sample: impl FnMut() -> Bab
     assert!(
         domain_size >= 2
             && domain_size.is_power_of_two()
-            && u64::try_from(domain_size).is_ok_and(|size| size <= BabyBear::ORDER_U64),
+            && u64::try_from(domain_size).is_ok_and(|size| size <= u64::from(BabyBear::ORDER_U32)),
         "FRI query domain must be a power of two between 2 and the field order"
     );
     loop {
@@ -103,7 +103,7 @@ fn observe_fri_profile<C: CanObserve<BabyBear>>(
     ];
     for value in values {
         assert!(
-            value < BabyBear::ORDER_U64,
+            value < u64::from(BabyBear::ORDER_U32),
             "FRI transcript profile values must be canonical BabyBear elements"
         );
         challenger.observe(BabyBear::from_u64(value));
@@ -886,7 +886,7 @@ mod transcript_binding_tests {
         let log_n = n.trailing_zeros() as usize;
         let w = {
             let g = BabyBear::from_u64(31);
-            g.exp_u64((BabyBear::ORDER_U64 - 1) / n as u64)
+            g.exp_u64((u64::from(BabyBear::ORDER_U32) - 1) / n as u64)
         };
         let mut domain: Vec<BabyBear> = (0..(n / 2) as u64).map(|i| w.exp_u64(i)).collect();
         let negs: Vec<BabyBear> = domain.iter().map(|&x| BabyBear::ZERO - x).collect();
@@ -1480,7 +1480,7 @@ mod bounded_tests {
 
     fn root_of_unity(n: usize) -> BabyBear {
         let g = BabyBear::from_u64(31);
-        g.exp_u64((BabyBear::ORDER_U64 - 1) / n as u64)
+        g.exp_u64((u64::from(BabyBear::ORDER_U32) - 1) / n as u64)
     }
 
     /// Evaluations of a degree-`deg` polynomial over an `n`-point two-adic
@@ -1577,7 +1577,7 @@ mod bounded_tests {
     #[test]
     fn query_index_sampler_rejects_the_incomplete_modulo_tail() {
         let n = 16usize;
-        let modulus = BabyBear::ORDER_U64;
+        let modulus = u64::from(BabyBear::ORDER_U32);
         let accepted_range = modulus - (modulus % n as u64);
         assert_eq!(
             uniform_index_from_field_sample(BabyBear::from_u64(accepted_range - 1), n),
