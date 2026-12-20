@@ -1386,9 +1386,15 @@ mod identity_tests {
     #[test]
     fn honest_bounded_identity_verifies() {
         let out = honest_bounded_identity();
-        assert!(
-            out.proof.roots.len() > 1,
-            "the codeword domain gives more than zero folding rounds"
+        assert_eq!(
+            out.proof.terminal_len,
+            out.domain_size,
+            "the exact H-1 quotient cap uses the full codeword as its terminal layer"
+        );
+        assert_eq!(
+            out.proof.roots.len(),
+            1,
+            "the exact non-power-of-two quotient cap does not fold"
         );
         assert_eq!(
             out.domain_size, 16,
