@@ -601,6 +601,33 @@ impl WireIdentityDegreeBound {
             usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
                 field: "trace width",
             })?;
+        if trace_width == 0 {
+            return Err(WireError::TraceWidthZero);
+        }
+        if self.trace_commitment.len() != 1 {
+            return Err(WireError::TraceCommitmentCapShape {
+                digests: self.trace_commitment.len(),
+            });
+        }
+        let expected_path_len = base.domain_size.trailing_zeros() as usize;
+        for (position, opening) in self.openings.iter().enumerate() {
+            if opening.row.len() != trace_width {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "row elements",
+                    expected: trace_width,
+                    got: opening.row.len(),
+                });
+            }
+            if opening.proof_digests.len() != expected_path_len {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "Merkle path digests",
+                    expected: expected_path_len,
+                    got: opening.proof_digests.len(),
+                });
+            }
+        }
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
         for digest in &self.trace_commitment {
             let mut cells = [BabyBear::ZERO; 8];
