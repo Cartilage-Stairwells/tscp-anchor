@@ -118,8 +118,10 @@ impl WireIdentityProof {
     pub fn decode(
         &self,
         required_queries: NonZeroUsize,
+        limits: crate::deep_ali_fri::VerifierLimits,
     ) -> Result<(IdentityBoundOutput, usize), WireError> {
-        let (base, num_queries) = self.base.decode(required_queries)?;
+        // Inherits the base decoder's admission-before-allocation gate.
+        let (base, num_queries) = self.base.decode(required_queries, limits)?;
         if self.openings.len() != required_queries.get() {
             return Err(WireError::QueryCountMismatch {
                 declared: required_queries.get(),
@@ -272,7 +274,12 @@ mod identity_wire_tests {
         let wire = WireIdentityProof::encode(&out).expect("encode");
         let json = serde_json::to_string(&wire).expect("json");
         let back: WireIdentityProof = serde_json::from_str(&json).expect("from json");
-        let (decoded, num_queries) = back.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
+        let (decoded, num_queries) = back
+            .decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS,
+            )
+            .expect("decode");
         assert_eq!(num_queries, 4);
         let mut ch = challenger();
         assert_eq!(
@@ -286,7 +293,12 @@ mod identity_wire_tests {
         let out = honest();
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.deep_evals[0] = (wire.deep_evals[0] + 1) % 2013265921;
-        let (decoded, num_queries) = wire.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
+        let (decoded, num_queries) = wire
+            .decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS,
+            )
+            .expect("decode");
         let mut ch = challenger();
         assert!(verify_identity_bound(&decoded, &mut ch, num_queries).is_err());
     }
@@ -297,7 +309,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.columns.pop();
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::DeepQueryArrayMismatch { .. })
         ));
     }
@@ -308,7 +323,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.deep_evals.pop();
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::DeepQueryArrayMismatch { .. })
         ));
     }
@@ -319,7 +337,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.base.deep_points.pop();
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::DeepQueryArrayMismatch { .. })
         ));
     }
@@ -330,7 +351,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.openings.pop();
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::QueryCountMismatch {
                 declared: 4,
                 transported: 3
@@ -344,7 +368,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.base.num_queries = 3;
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::VerifierQueryCountMismatch {
                 required: 4,
                 declared: 3
@@ -358,7 +385,10 @@ mod identity_wire_tests {
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
         wire.deep_evals[0] = 2013265921; // exactly the modulus: not a residue
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::NonCanonical { .. })
         ));
     }

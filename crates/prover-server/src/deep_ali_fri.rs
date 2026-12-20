@@ -753,12 +753,59 @@ impl core::error::Error for BoundError {}
 /// Exposed so a wire decoder can *derive* the domain rather than accept a
 /// claimed one: a proof arriving over the network carries its domain size,
 /// not its domain.
+/// A verifier-owned resource admission policy.
+///
+/// The **mechanism** is implemented here; the **values** are deployment
+/// decisions and are deliberately not frozen in source. This follows the
+/// `TSCP_DEEP_ALI_FRI_QUERIES` precedent: there is no implicit default, the
+/// operator supplies both limits, and startup fails closed if either is absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerifierLimits {
+    /// Largest accepted domain size, in field elements.
+    pub max_domain_size: usize,
+    /// Largest accepted terminal layer, in field elements.
+    pub max_terminal_layer: usize,
+}
+
+/// Cheap, allocation-free shape predicate for a proof-declared domain size.
+///
+/// This is the arithmetic limit only. It says nothing about whether the size is
+/// affordable, which is [`VerifierLimits`]'s job.
+pub fn domain_shape_ok(n: usize) -> bool {
+    n >= 2 && n.is_power_of_two() && n.trailing_zeros() <= MAX_TWO_ADICITY
+}
+
+/// Admit a proof-declared domain size against the verifier's resource policy
+/// **without allocating**.
+///
+/// This gate must run before [`two_adic_domain`], which materialises the whole
+/// evaluation vector. At `MAX_TWO_ADICITY` a single integer in a payload can ask
+/// for `2^27` elements, roughly 512 MiB of `BabyBear`, so the size is admitted
+/// here and the vector is built only after every cheap check has passed.
+pub fn admit_domain_size(n: usize, limits: VerifierLimits) -> Option<usize> {
+    if !domain_shape_ok(n) {
+        return None;
+    }
+    if n > limits.max_domain_size {
+        return None;
+    }
+    Some(n)
+}
+
 pub fn canonical_two_adic_domain(n: usize) -> Option<Vec<BabyBear>> {
-    if n < 2 || !n.is_power_of_two() || n.trailing_zeros() > MAX_TWO_ADICITY {
+    if !domain_shape_ok(n) {
         return None;
     }
     Some(two_adic_domain(n))
 }
+
+/// Explicit limits for unit tests. Never used by the server: `main` requires
+/// operator-supplied values and has no default.
+#[cfg(test)]
+pub(crate) const TEST_LIMITS: VerifierLimits = VerifierLimits {
+    max_domain_size: 1 << 20,
+    max_terminal_layer: 1 << 20,
+};
 
 /// The largest two-adic subgroup order this field admits: `p - 1 = 2^27 * 15`.
 pub const MAX_TWO_ADICITY: u32 = 27;

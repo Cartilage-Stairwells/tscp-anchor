@@ -19,7 +19,10 @@
 //! domain; the verifier's own `DomainNotCanonical` check then becomes
 //! unreachable over the wire, which is the correct direction for it to fail.
 
-use crate::deep_ali_fri::{canonical_two_adic_domain, BoundError, DeepAliFriBoundOutput};
+use crate::deep_ali_fri::{
+    admit_domain_size, domain_shape_ok, two_adic_domain, BoundError, DeepAliFriBoundOutput,
+    VerifierLimits,
+};
 use oracle_layer::fri_query::{FriProof, FriQueryRound};
 use oracle_layer::merkle::MerkleOpening;
 use p3_baby_bear::BabyBear;
@@ -46,6 +49,9 @@ pub enum WireError {
     },
     /// `domain_size` is not a power of two in `2 ..= 2^27`.
     BadDomainSize(u64),
+    /// `domain_size` is arithmetically valid but exceeds the verifier's
+    /// configured resource policy. Checked before any large allocation.
+    DomainExceedsLimit { declared: u64, max: usize },
     /// A length did not fit the platform's `usize`.
     LengthOverflow { field: &'static str },
     /// A verifier request must contain a positive number of FRI queries.
@@ -80,6 +86,10 @@ impl core::fmt::Display for WireError {
             WireError::BadDomainSize(n) => {
                 write!(f, "domain_size {n} is not a power of two in 2..=2^27")
             }
+            WireError::DomainExceedsLimit { declared, max } => write!(
+                f,
+                "domain_size {declared} exceeds the verifier's admitted maximum of {max}"
+            ),
             WireError::LengthOverflow { field } => write!(f, "{field} length exceeds usize"),
             WireError::ZeroQueries => write!(f, "FRI query count must be positive"),
             WireError::VerifierQueryCountMismatch { required, declared } => write!(
@@ -263,10 +273,22 @@ impl WireBoundProof {
     pub fn decode(
         &self,
         required_queries: NonZeroUsize,
+        limits: VerifierLimits,
     ) -> Result<(DeepAliFriBoundOutput, usize), WireError> {
         let domain_size = len_to_usize(self.domain_size, "domain_size")?;
-        let domain = canonical_two_adic_domain(domain_size)
-            .ok_or(WireError::BadDomainSize(self.domain_size))?;
+        // Admission before allocation. A proof-declared integer must not be able
+        // to trigger a large allocation, so the arithmetic shape and the
+        // verifier's resource policy are both settled here, before the domain
+        // vector is built and before the remaining shape checks run.
+        if !domain_shape_ok(domain_size) {
+            return Err(WireError::BadDomainSize(self.domain_size));
+        }
+        if admit_domain_size(domain_size, limits).is_none() {
+            return Err(WireError::DomainExceedsLimit {
+                declared: self.domain_size,
+                max: limits.max_domain_size,
+            });
+        }
 
         if self.proof.roots.is_empty() {
             return Err(WireError::EmptyProof);
@@ -366,7 +388,7 @@ impl WireBoundProof {
                     query_proofs,
                     query_indices,
                 },
-                domain,
+                domain: two_adic_domain(domain_size),
                 quotient_len: len_to_usize(self.quotient_len, "quotient_len")?,
                 domain_size,
                 trace_height: len_to_usize(self.trace_height, "trace_height")?,
@@ -493,7 +515,12 @@ mod wire_tests {
     fn round_trip_through_the_wire_verifies() {
         let out = honest();
         let wire = WireBoundProof::encode(&out).expect("encode");
-        let (decoded, num_queries) = wire.decode(NonZeroUsize::new(4).unwrap()).expect("decode");
+        let (decoded, num_queries) = wire
+            .decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS,
+            )
+            .expect("decode");
         assert_eq!(
             deep_ali_fri_verify_bound(&decoded, &mut challenger(), num_queries),
             Ok(())
@@ -506,7 +533,10 @@ mod wire_tests {
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.proof.query_proofs[0][0].x.leaf_value += 1;
         let (decoded, num_queries) = wire
-            .decode(NonZeroUsize::new(4).unwrap())
+            .decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS,
+            )
             .expect("still well formed");
         assert_eq!(
             deep_ali_fri_verify_bound(&decoded, &mut challenger(), num_queries),
@@ -520,7 +550,10 @@ mod wire_tests {
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.deep_points[0] = BabyBear::ORDER_U64 as u32; // exactly p
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::NonCanonical {
                 field: "deep_points",
                 index: 0,
@@ -537,7 +570,10 @@ mod wire_tests {
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.deep_points[0] = 1; // 1 is in every subgroup
         let (decoded, num_queries) = wire
-            .decode(NonZeroUsize::new(4).unwrap())
+            .decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS,
+            )
             .expect("well formed");
         assert_eq!(
             deep_ali_fri_verify_bound(&decoded, &mut challenger(), num_queries),
@@ -551,7 +587,10 @@ mod wire_tests {
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.domain_size = 6;
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::BadDomainSize(6))
         ));
     }
@@ -564,7 +603,10 @@ mod wire_tests {
         wire.proof.query_proofs.clear();
         wire.proof.query_indices.clear();
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::ZeroQueries)
         ));
     }
@@ -575,7 +617,10 @@ mod wire_tests {
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.proof.query_proofs.pop();
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::QueryCountMismatch {
                 declared: 4,
                 transported: 3
@@ -589,7 +634,10 @@ mod wire_tests {
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.proof.query_indices.pop();
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::QueryCountMismatch { .. })
         ));
     }
@@ -600,7 +648,10 @@ mod wire_tests {
         let mut lower = WireBoundProof::encode(&out).expect("encode");
         lower.num_queries = 3;
         assert!(matches!(
-            lower.decode(NonZeroUsize::new(4).unwrap()),
+            lower.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::VerifierQueryCountMismatch {
                 required: 4,
                 declared: 3
@@ -610,7 +661,10 @@ mod wire_tests {
         let mut higher = WireBoundProof::encode(&out).expect("encode");
         higher.num_queries = 5;
         assert!(matches!(
-            higher.decode(NonZeroUsize::new(4).unwrap()),
+            higher.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::VerifierQueryCountMismatch {
                 required: 4,
                 declared: 5
@@ -624,8 +678,110 @@ mod wire_tests {
         let mut wire = WireBoundProof::encode(&out).expect("encode");
         wire.num_queries += 1;
         assert!(matches!(
-            wire.decode(NonZeroUsize::new(4).unwrap()),
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
             Err(WireError::VerifierQueryCountMismatch { .. })
         ));
+    }
+
+    /// A payload carrying nothing but a large `domain_size` must be refused
+    /// before the domain vector is built.
+    ///
+    /// The ordering is what makes this a resource-admission test rather than a
+    /// shape test: the payload also has empty `roots`, which would otherwise be
+    /// reported first as `EmptyProof`. Observing `DomainExceedsLimit` therefore
+    /// proves the limit was checked before both the allocation and the remaining
+    /// shape checks. `2^27` elements is about 512 MiB of `BabyBear`, so the
+    /// defect this pins is a memory-amplification one, reachable from a single
+    /// integer in the request body.
+    #[test]
+    fn an_oversized_domain_is_refused_before_any_allocation() {
+        let wire = WireBoundProof {
+            quotient_len: 8,
+            domain_size: 1u64 << 27,
+            trace_height: 8,
+            deep_points: Vec::new(),
+            num_queries: 4,
+            proof: WireFriProof {
+                roots: Vec::new(),
+                final_value: 0,
+                query_proofs: Vec::new(),
+                query_indices: Vec::new(),
+            },
+        };
+        let limits = VerifierLimits {
+            max_domain_size: 1 << 12,
+            max_terminal_layer: 1 << 12,
+        };
+        assert_eq!(
+            wire.decode(NonZeroUsize::new(4).unwrap(), limits).err(),
+            Some(WireError::DomainExceedsLimit {
+                declared: 1u64 << 27,
+                max: 1 << 12,
+            }),
+            "an oversized domain must be refused at admission, not after allocation"
+        );
+    }
+
+    #[test]
+    fn an_arithmetically_invalid_domain_is_still_reported_as_a_shape_error() {
+        // Shape is checked before policy, so a non-power-of-two size keeps its
+        // own diagnostic rather than being reported as an oversize.
+        for bad in [0u64, 1, 3, 6, 1u64 << 40] {
+            let wire = WireBoundProof {
+                quotient_len: 8,
+                domain_size: bad,
+                trace_height: 8,
+                deep_points: Vec::new(),
+                num_queries: 4,
+                proof: WireFriProof {
+                    roots: Vec::new(),
+                    final_value: 0,
+                    query_proofs: Vec::new(),
+                    query_indices: Vec::new(),
+                },
+            };
+            let limits = VerifierLimits {
+                max_domain_size: 1 << 12,
+                max_terminal_layer: 1 << 12,
+            };
+            assert_eq!(
+                wire.decode(NonZeroUsize::new(4).unwrap(), limits).err(),
+                Some(WireError::BadDomainSize(bad)),
+                "domain_size {bad} should be a shape error"
+            );
+        }
+    }
+
+    #[test]
+    fn admission_boundary_is_inclusive_at_the_configured_maximum() {
+        // The limit is a maximum admitted size, so exactly `max` is admitted and
+        // `2 * max` is not. The honest proof's own domain is small, so a limit
+        // equal to it must still decode.
+        let out = honest();
+        let wire = WireBoundProof::encode(&out).expect("encode");
+        let n = wire.domain_size as usize;
+        let exact = VerifierLimits {
+            max_domain_size: n,
+            max_terminal_layer: 1 << 20,
+        };
+        assert!(
+            wire.decode(NonZeroUsize::new(4).unwrap(), exact).is_ok(),
+            "a domain exactly at the configured maximum must be admitted"
+        );
+        let below = VerifierLimits {
+            max_domain_size: n / 2,
+            max_terminal_layer: 1 << 20,
+        };
+        assert_eq!(
+            wire.decode(NonZeroUsize::new(4).unwrap(), below).err(),
+            Some(WireError::DomainExceedsLimit {
+                declared: wire.domain_size,
+                max: n / 2,
+            }),
+            "one element below the needed size must be refused"
+        );
     }
 }

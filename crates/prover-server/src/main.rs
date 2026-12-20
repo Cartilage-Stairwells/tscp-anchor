@@ -45,6 +45,9 @@ struct AppState {
     owsl_status_path: Option<String>,
     /// Operator-owned FRI query count for both DEEP-ALI verification routes.
     deep_ali_fri_queries: NonZeroUsize,
+    /// Operator-owned resource admission policy for both verification routes.
+    /// No implicit default: startup fails closed if the values are absent.
+    verifier_limits: deep_ali_fri::VerifierLimits,
 }
 
 #[derive(Deserialize)]
@@ -103,11 +106,29 @@ async fn main() {
         .expect("TSCP_DEEP_ALI_FRI_QUERIES must be a positive usize");
     let deep_ali_fri_queries = NonZeroUsize::new(deep_ali_fri_queries)
         .expect("TSCP_DEEP_ALI_FRI_QUERIES must be greater than zero");
+
+    // Resource admission policy. Same discipline as the query count: the
+    // mechanism is implemented, the values are the operator's, and startup
+    // fails closed rather than inventing a default. These gate allocation, so a
+    // proof-declared domain size cannot request an arbitrary allocation.
+    let max_domain_size = std::env::var("TSCP_MAX_DOMAIN_SIZE")
+        .expect("TSCP_MAX_DOMAIN_SIZE must be set by the verifier operator")
+        .parse::<usize>()
+        .expect("TSCP_MAX_DOMAIN_SIZE must be a usize");
+    let max_terminal_layer = std::env::var("TSCP_MAX_TERMINAL_LAYER")
+        .expect("TSCP_MAX_TERMINAL_LAYER must be set by the verifier operator")
+        .parse::<usize>()
+        .expect("TSCP_MAX_TERMINAL_LAYER must be a usize");
+    let verifier_limits = deep_ali_fri::VerifierLimits {
+        max_domain_size,
+        max_terminal_layer,
+    };
     let state = AppState {
         proving_permits: Arc::new(Semaphore::new(4)), // max 4 concurrent proofs; tune as needed
         edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(16))),
         owsl_status_path: None,
         deep_ali_fri_queries,
+        verifier_limits,
     };
     let app = Router::new()
         .route("/prove/sumcheck", post(prove_handler))
@@ -142,7 +163,7 @@ async fn verify_deep_ali_handler(
     State(state): State<AppState>,
     Json(req): Json<WireBoundProof>,
 ) -> impl IntoResponse {
-    let (out, num_queries) = match req.decode(state.deep_ali_fri_queries) {
+    let (out, num_queries) = match req.decode(state.deep_ali_fri_queries, state.verifier_limits) {
         Ok(v) => v,
         Err(e) => {
             return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
@@ -171,7 +192,7 @@ async fn verify_deep_ali_full_handler(
     State(state): State<AppState>,
     Json(req): Json<deep_ali_identity_wire::WireIdentityProof>,
 ) -> impl IntoResponse {
-    let (out, num_queries) = match req.decode(state.deep_ali_fri_queries) {
+    let (out, num_queries) = match req.decode(state.deep_ali_fri_queries, state.verifier_limits) {
         Ok(v) => v,
         Err(e) => {
             return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
@@ -522,6 +543,7 @@ mod tests {
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(16))),
             owsl_status_path: Some(owsl_path),
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+            verifier_limits: deep_ali_fri::TEST_LIMITS,
         };
 
         let req = ProofRequest {
@@ -681,6 +703,7 @@ mod tests {
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+            verifier_limits: deep_ali_fri::TEST_LIMITS,
         };
 
         let mut zero = valid_wire.clone();
@@ -725,6 +748,7 @@ mod tests {
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+            verifier_limits: deep_ali_fri::TEST_LIMITS,
         };
 
         let mut zero = valid_wire.clone();
