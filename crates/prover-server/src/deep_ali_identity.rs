@@ -1122,6 +1122,7 @@ where
 mod identity_tests {
     use super::*;
     use p3_baby_bear::default_babybear_poseidon2_16;
+    use p3_challenger::CanSample;
     use p3_field::PrimeCharacteristicRing;
 
     fn challenger() -> Challenger {
