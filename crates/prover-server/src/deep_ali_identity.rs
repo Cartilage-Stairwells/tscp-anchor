@@ -1766,6 +1766,122 @@ mod binding_repair_tests {
         assert_eq!(challenger.samples, 3, "the repeated draw must be rejected");
     }
 
+    /// Audit pin, not a desired property: the current verifier accepts a
+    /// degree-H trace polynomial and a degree-(H-1) quotient while the wire
+    /// metadata claims only H-1 quotient coefficients. The FRI envelope is
+    /// degree < H, and quotient_len is transcript-bound but not tied to the
+    /// committed polynomial's actual degree.
+    ///
+    /// The committed codeword is T(X)=X^H on the 2H domain. Its restriction
+    /// to the H-point trace subgroup is constant, so this is not the LDE of
+    /// any trace whose interpolant has degree < H. Yet the current verifier
+    /// accepts it. Keep this pin until the exact quotient/trace bound is
+    /// enforced; then invert the assertion to require rejection.
+    #[test]
+    fn audit_pin_currently_accepts_degree_h_trace_under_h_minus_one_length_claim() {
+        let height = 8usize;
+        let width = 1usize;
+        let n = 16usize;
+        let log_degree_bound = 3u32;
+        let degree_bound = 1usize << log_degree_bound;
+        let num_queries = 4usize;
+        let mut trace_coeffs = vec![BabyBear::ZERO; n];
+        trace_coeffs[height] = BabyBear::ONE;
+        let omega = crate::deep_ali_fri::primitive_root(n);
+        let trace_evals = Radix2Interpolator::fft(&trace_coeffs, omega);
+        let trace_matrix = RowMajorMatrix::new(trace_evals, width);
+
+        let mmcs = new_batch_merkle();
+        let (trace_commitment, prover_data) = mmcs.commit_matrix(trace_matrix);
+        let mut pch = challenger();
+        observe_identity_statement_prefix(
+            &mut pch,
+            height,
+            width,
+            n,
+            num_queries,
+            1,
+            [0usize],
+            Some(log_degree_bound),
+        );
+        for digest in trace_commitment.roots() {
+            pch.observe(*digest);
+        }
+
+        let z = sample_out_of_domain(&mut pch, n, &[]);
+        pch.observe(z);
+        let deep_eval = horner(&trace_coeffs, z);
+        pch.observe(deep_eval);
+
+        let mut alpha: BabyBear = pch.sample();
+        while alpha == BabyBear::ZERO {
+            alpha = pch.sample();
+        }
+        // (X^H - z^H)/(X-z), which has degree H-1 and H coefficients.
+        let mut quotient_coeffs = vec![BabyBear::ZERO; height];
+        let mut power = BabyBear::ONE;
+        for i in 0..height {
+            quotient_coeffs[height - 1 - i] = alpha * power;
+            power *= z;
+        }
+
+        // Lie in the metadata only: the verifier admits H-1 coefficients,
+        // while the actual quotient has H coefficients and degree H-1.
+        let claimed_quotient_len = height - 1;
+        observe_identity_statement_suffix(&mut pch, claimed_quotient_len);
+        let mut padded_quotient = quotient_coeffs;
+        padded_quotient.resize(n, BabyBear::ZERO);
+        let quotient_evals = Radix2Interpolator::fft(&padded_quotient, omega);
+        let domain = two_adic_domain(n);
+        let terminal_len = exact_terminal_len(n, degree_bound);
+        let proof = fri_prove_bounded(
+            quotient_evals,
+            domain.clone(),
+            &mut pch,
+            num_queries,
+            terminal_len,
+            degree_bound,
+        );
+
+        let mut openings = Vec::with_capacity(proof.query_indices.len());
+        for &index in &proof.query_indices {
+            let batch = mmcs.open_batch(index, &prover_data);
+            openings.push(TraceRowOpening {
+                index,
+                row: batch.opened_values[0].clone(),
+                proof: batch.opening_proof,
+            });
+        }
+        let out = IdentityDegreeBoundOutput {
+            proof,
+            domain,
+            quotient_len: claimed_quotient_len,
+            domain_size: n,
+            trace_height: height,
+            trace_width: width,
+            trace_commitment,
+            queries: vec![IdentityQuery {
+                point: z,
+                column: 0,
+            }],
+            deep_evals: vec![deep_eval],
+            openings,
+            log_degree_bound,
+        };
+
+        assert!(
+            verify_identity_degree_bounded(
+                &out,
+                log_degree_bound,
+                &mut challenger(),
+                num_queries,
+                crate::deep_ali_fri::TEST_LIMITS,
+            )
+            .is_ok(),
+            "this is an audit pin for the current degree/length binding gap"
+        );
+    }
+
     /// Negative control: the duplicate guard must not reject valid input.
     #[test]
     fn distinct_points_accepted_control() {
