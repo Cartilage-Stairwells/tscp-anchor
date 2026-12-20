@@ -1496,6 +1496,7 @@ pub fn deep_ali_fri_verify_bound(
 mod bound_tests {
     use super::*;
     use p3_baby_bear::default_babybear_poseidon2_16;
+    use p3_challenger::CanSample;
 
     /// Out-of-domain witness: 31 generates `F_p^*` (order `p - 1 = 2^27 * 15`),
     /// so it lies in no proper two-adic subgroup of this field. Using it keeps
@@ -1873,15 +1874,22 @@ mod degree_bound_audit {
 
     #[test]
     fn bounded_verifier_rejects_duplicate_deep_points() {
-        let first = point(31);
+        let first = BabyBear::from_u64(31);
         let second = (32u64..)
-            .map(point)
+            .map(BabyBear::from_u64)
             .find(|z| *z != first && !codeword_domain_contains(*z, 16))
             .expect("find a second point outside the codeword subgroup");
         let points = [first, second];
+        let quotient = vec![
+            BabyBear::ONE,
+            BabyBear::from_u64(2),
+            BabyBear::from_u64(3),
+            BabyBear::from_u64(4),
+        ];
         let mut pch = challenger();
-        let mut out = deep_ali_fri_prove_degree_bounded(&quotient(), &points, 8, 3, &mut pch, 4)
-            .expect("produce an honest bounded proof");
+        let mut out =
+            deep_ali_fri_prove_degree_bounded(&quotient, &points, 8, 3, &mut pch, 4)
+                .expect("produce an honest bounded proof");
         out.deep_points[1] = out.deep_points[0];
         let mut vch = challenger();
         assert_eq!(
