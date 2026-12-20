@@ -1259,7 +1259,8 @@ pub(crate) fn check_points_outside_codeword_domain(
     points: &[BabyBear],
     codeword_domain_size: usize,
 ) -> Result<(), BoundError> {
-    if codeword_domain_size < 2 || !codeword_domain_size.is_power_of_two()
+    if codeword_domain_size < 2
+        || !codeword_domain_size.is_power_of_two()
         || codeword_domain_size.trailing_zeros() > MAX_TWO_ADICITY
     {
         return Err(BoundError::DomainMismatch {
