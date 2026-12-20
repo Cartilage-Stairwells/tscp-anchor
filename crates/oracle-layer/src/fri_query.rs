@@ -103,6 +103,7 @@ fn observe_fri_profile<C: CanObserve<BabyBear>>(
         u64::try_from(terminal_len).expect("terminal length fits u64"),
         u64::try_from(degree_bound).expect("degree bound fits u64"),
         u64::try_from(num_queries).expect("query count fits u64"),
+        0, // no grinding is applied in this profile
     ];
     for value in values {
         assert!(
