@@ -495,7 +495,7 @@ pub struct WireBoundedProof {
     pub trace_height: u64,
     pub deep_points: Vec<u32>,
     pub num_queries: u64,
-    /// Leaf count of the terminal layer, `2^k`.
+    /// Verifier-derived leaf count of the terminal layer.
     pub terminal_len: u64,
     /// Terminal polynomial coefficients, low to high, as canonical residues.
     pub terminal_coeffs: Vec<u32>,
