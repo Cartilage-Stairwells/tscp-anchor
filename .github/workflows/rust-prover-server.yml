@@ -19,5 +19,5 @@ jobs:
           components: rustfmt
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - name: Test prover server
-        run: cargo test -p prover-server --locked
+      - name: Test workspace
+        run: cargo test --workspace --locked

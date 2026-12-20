@@ -14,15 +14,3 @@ jobs:
           node-version: 22
       - run: npm install --omit=optional --ignore-scripts --no-audit
       - run: npm run verify:classified
-
-  rust-prover-server:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
-      - name: Test prover server
-        run: cargo test -p prover-server --locked
