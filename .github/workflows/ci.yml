@@ -18,7 +18,7 @@ jobs:
     name: Formatting (cargo fmt)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-10-08
@@ -30,7 +30,7 @@ jobs:
     name: Lints (cargo clippy)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-10-08
@@ -43,7 +43,7 @@ jobs:
     needs: [fmt, clippy]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-10-08
@@ -57,7 +57,7 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # A pinned Mathlib revision carries its own lean-toolchain. If the two
       # disagree the build is non-reproducible in a way that still looks pinned,
       # and the failure only surfaces later as a build break or a Lake override.
@@ -68,7 +68,7 @@ jobs:
     name: Plonky3 advisory classification
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Two of the known advisories are commit-tracked and one concerns a vendored
       # fork, so no dependency scanner can decide them. This reports the
       # version-tracked class and refuses to answer for the rest rather than
@@ -83,7 +83,7 @@ jobs:
       status: ${{ steps.audit.outputs.status }}
       exit_code: ${{ steps.audit.outputs.exit_code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: taiki-e/install-action@cargo-audit
       - name: Run cargo audit (capture result without misreporting it as a pass)
         id: audit
