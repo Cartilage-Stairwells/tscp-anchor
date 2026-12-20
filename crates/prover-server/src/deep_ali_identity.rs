@@ -106,9 +106,9 @@ pub struct IdentityBoundOutput {
 /// A degree-bounded identity-bound output.
 ///
 /// Same DEEP membership data as [`IdentityBoundOutput`], with a bounded FRI proof
-/// that carries the terminal layer. `log_degree_bound` records the claim the
-/// prover built against; the verifier compares it to its own trusted value and
-/// refuses a disagreement rather than adopting the transported one.
+/// that carries the terminal layer. `log_degree_bound` records the trusted
+/// power-of-two codeword envelope; the verifier derives the stricter quotient
+/// cap as `min(2^k, trace_height - 1)` and refuses a transported mismatch.
 pub struct IdentityDegreeBoundOutput {
     pub proof: BoundedFriProof,
     pub domain: Vec<BabyBear>,
@@ -1241,8 +1241,8 @@ mod identity_tests {
         prove_identity_bound(&t, &columns(), &mut ch, 4).expect("honest production")
     }
 
-    /// The same trace, proved against a `degree < 8` claim. The quotient has
-    /// length 7, so its degree is at most 6 and the claim is honest.
+    /// The same trace, proved with the exact quotient cap `degree < 7`. The
+    /// quotient has length 7, so its degree is at most 6.
     pub(crate) fn honest_bounded_identity() -> IdentityDegreeBoundOutput {
         let t = trace(8, 2, 0xC0FFEE);
         let mut ch = challenger();
@@ -1841,7 +1841,9 @@ mod binding_repair_tests {
         padded_quotient.resize(n, BabyBear::ZERO);
         let quotient_evals = Radix2Interpolator::fft(&padded_quotient, omega);
         let domain = two_adic_domain(n);
-        let terminal_len = exact_terminal_len(n, degree_bound);
+        // Keep the correct full-codeword terminal shape here so the regression
+        // exercises coefficient-count admission, not only a stale-shape refusal.
+        let terminal_len = n;
         let proof = fri_prove_bounded(
             quotient_evals,
             domain.clone(),
@@ -1877,17 +1879,16 @@ mod binding_repair_tests {
             log_degree_bound,
         };
 
-        assert!(
+        assert!(matches!(
             verify_identity_degree_bounded(
                 &out,
                 log_degree_bound,
                 &mut challenger(),
                 num_queries,
                 crate::deep_ali_fri::TEST_LIMITS,
-            )
-            .is_err(),
-            "the exact quotient coefficient ceiling must reject degree H-1"
-        );
+            ),
+            Err(IdentityError::Bound(BoundError::FriRejected))
+        ), "the exact quotient coefficient ceiling must reject degree H-1");
     }
 
     /// Negative control: the duplicate guard must not reject valid input.
