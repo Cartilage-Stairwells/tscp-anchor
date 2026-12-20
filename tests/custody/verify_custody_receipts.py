@@ -122,13 +122,44 @@ def _reject_nonfinite_json_constant(value: str) -> None:
     raise json.JSONDecodeError(f"non-standard numeric constant: {value}", "", 0)
 
 
+MAX_JSON_NESTING_DEPTH = 256
+
+
+def _enforce_json_nesting_limit(raw: bytes, max_depth: int = MAX_JSON_NESTING_DEPTH) -> None:
+    """Reject excessive JSON container nesting consistently across Python versions.
+
+    Do not rely on the interpreter's recursion limit: JSON decoder behavior can
+    vary by Python release. Brackets inside quoted strings are ignored.
+    """
+    depth = 0
+    in_string = False
+    escaped = False
+    for byte in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == 0x5C:
+                escaped = True
+            elif byte == 0x22:
+                in_string = False
+        elif byte == 0x22:
+            in_string = True
+        elif byte in (0x5B, 0x7B):
+            depth += 1
+            if depth > max_depth:
+                raise ValueError(f"JSON nesting exceeds maximum depth of {max_depth}")
+        elif byte in (0x5D, 0x7D):
+            depth = max(0, depth - 1)
+
+
 def _load_json(path: Path) -> Any:
-    with path.open("r", encoding="utf-8") as stream:
-        return json.load(
-            stream,
-            object_pairs_hook=_reject_duplicate_json_keys,
-            parse_constant=_reject_nonfinite_json_constant,
-        )
+    raw = path.read_bytes()
+    _enforce_json_nesting_limit(raw)
+    return json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=_reject_duplicate_json_keys,
+        parse_constant=_reject_nonfinite_json_constant,
+    )
 
 
 def _safe_evidence_path(root: Path, relative: Any) -> Path:
@@ -401,6 +432,7 @@ def verify_receipt(
             result.add("E_EVIDENCE_DIGEST_MISMATCH", f"Evidence digest mismatch: {evidence_id}")
             continue
         try:
+            _enforce_json_nesting_limit(raw)
             evidence = json.loads(
                 raw,
                 object_pairs_hook=_reject_duplicate_json_keys,
