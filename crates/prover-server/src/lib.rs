@@ -5,6 +5,7 @@ pub mod deep_ali_identity_wire;
 pub mod deep_ali_wire;
 
 pub mod edia;
+pub mod owsl_bridge;
 
 #[cfg(test)]
 mod tests {
