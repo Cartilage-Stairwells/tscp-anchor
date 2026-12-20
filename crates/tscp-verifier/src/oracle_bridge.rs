@@ -477,12 +477,8 @@ pub fn prove_instrumented_internal(
     // Frozen tscp-fri-proof-serialization-v1 fixtures use the historical
     // arbitrary-domain transcript. Keep this benchmark/compatibility bridge on
     // the explicitly legacy path; new protocol code uses canonical-domain FRI.
-    let proof = fri_prove_legacy_v1_unchecked_domain(
-        evals,
-        domain.clone(),
-        &mut challenger,
-        num_queries,
-    );
+    let proof =
+        fri_prove_legacy_v1_unchecked_domain(evals, domain.clone(), &mut challenger, num_queries);
 
     timer.stop(); // fri
     timer.stop(); // proving_total
