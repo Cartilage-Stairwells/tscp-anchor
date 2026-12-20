@@ -1326,6 +1326,7 @@ fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
         u64::from(log_degree_bound),
         u64::try_from(num_queries).expect("query count fits u64"),
         u64::try_from(deep_point_count).expect("DEEP point count fits u64"),
+        0, // no grinding is applied in this profile
     ];
     for value in values {
         assert!(
