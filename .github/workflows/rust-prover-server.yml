@@ -3,7 +3,7 @@ name: Rust Prover Server
 on:
   push:
     branches:
-      - repair/bounded-identity-http
+      - 'repair/**'
   pull_request:
 
 permissions:
