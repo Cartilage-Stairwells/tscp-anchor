@@ -1849,8 +1849,12 @@ mod degree_bound_audit {
 
     #[test]
     fn bounded_verifier_rejects_duplicate_deep_points() {
-        let points = [point(31), point(37)];
-        assert!(points.iter().all(|z| !codeword_domain_contains(*z, 16)));
+        let first = point(31);
+        let second = (32u64..)
+            .map(point)
+            .find(|z| *z != first && !codeword_domain_contains(*z, 16))
+            .expect("find a second point outside the codeword subgroup");
+        let points = [first, second];
         let mut pch = challenger();
         let mut out = deep_ali_fri_prove_degree_bounded(&quotient(), &points, 8, 3, &mut pch, 4)
             .expect("produce an honest bounded proof");
