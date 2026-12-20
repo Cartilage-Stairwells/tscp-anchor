@@ -1900,6 +1900,127 @@ mod binding_repair_tests {
         );
     }
 
+    fn single_off_subgroup_row_corruption(
+        bad_index: usize,
+        delta: BabyBear,
+    ) -> IdentityDegreeBoundOutput {
+        let height = 8usize;
+        let width = 1usize;
+        let n = 16usize;
+        let log_degree_bound = 3u32;
+        let num_queries = 4usize;
+        assert_eq!(bad_index % 2, 1, "the bad row must be outside the trace subgroup");
+
+        // All eight trace-subgroup rows are zero, so the valid LDE is the
+        // all-zero codeword. Corrupt exactly one codeword row outside that
+        // subgroup; the quotient and claimed DEEP evaluation remain zero.
+        let mut trace_values = vec![BabyBear::ZERO; n];
+        trace_values[bad_index] = delta;
+        let trace_matrix = RowMajorMatrix::new(trace_values, width);
+        let mmcs = new_batch_merkle();
+        let (trace_commitment, prover_data) = mmcs.commit_matrix(trace_matrix);
+
+        let mut pch = challenger();
+        observe_identity_statement_prefix(
+            &mut pch,
+            height,
+            width,
+            n,
+            num_queries,
+            1,
+            [0usize],
+            Some(log_degree_bound),
+        );
+        for digest in trace_commitment.roots() {
+            pch.observe(*digest);
+        }
+        let z = sample_out_of_domain(&mut pch, n, &[]);
+        pch.observe(z);
+        let deep_eval = BabyBear::ZERO;
+        pch.observe(deep_eval);
+        let mut alpha: BabyBear = pch.sample();
+        while alpha == BabyBear::ZERO {
+            alpha = pch.sample();
+        }
+        let quotient_len = 1usize;
+        observe_identity_statement_suffix(&mut pch, quotient_len);
+
+        let domain = two_adic_domain(n);
+        let quotient_degree_bound = height - 1;
+        let proof = fri_prove_bounded(
+            vec![BabyBear::ZERO; n],
+            domain.clone(),
+            &mut pch,
+            num_queries,
+            n,
+            quotient_degree_bound,
+        );
+        let mut openings = Vec::with_capacity(proof.query_indices.len());
+        for &index in &proof.query_indices {
+            let batch = mmcs.open_batch(index, &prover_data);
+            openings.push(TraceRowOpening {
+                index,
+                row: batch.opened_values[0].clone(),
+                proof: batch.opening_proof,
+            });
+        }
+
+        IdentityDegreeBoundOutput {
+            proof,
+            domain,
+            quotient_len,
+            domain_size: n,
+            trace_height: height,
+            trace_width: width,
+            trace_commitment,
+            queries: vec![IdentityQuery {
+                point: z,
+                column: 0,
+            }],
+            deep_evals: vec![deep_eval],
+            openings,
+            log_degree_bound,
+        }
+    }
+
+    /// Audit pin, not a desired property: the verifier only checks the trace
+    /// commitment at its sampled query rows. A single off-subgroup corruption
+    /// is therefore accepted whenever the query set misses that row. The
+    /// deterministic search finds such a transcript among several one-row
+    /// corruptions; a real random-oracle estimate is approximately
+    /// (1 - 1/N)^q, not 2^-q.
+    #[test]
+    fn audit_pin_accepts_single_off_subgroup_row_corruption_when_queries_miss_it() {
+        let mut accepted = None;
+        for bad_index in (1usize..16).step_by(2) {
+            for delta in 1u64..=4 {
+                let out = single_off_subgroup_row_corruption(
+                    bad_index,
+                    BabyBear::from_u64(delta),
+                );
+                if verify_identity_degree_bounded(
+                    &out,
+                    3,
+                    &mut challenger(),
+                    4,
+                    crate::deep_ali_fri::TEST_LIMITS,
+                )
+                .is_ok()
+                {
+                    accepted = Some((bad_index, out.proof.query_indices.clone()));
+                    break;
+                }
+            }
+            if accepted.is_some() {
+                break;
+            }
+        }
+        assert!(
+            accepted.is_some(),
+            "a one-row off-subgroup corruption should be missed by some four-query transcript"
+        );
+    }
+
     /// Negative control: the duplicate guard must not reject valid input.
     #[test]
     fn distinct_points_accepted_control() {
