@@ -72,9 +72,9 @@ fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<
                 "TSCP_REQUIRED_IDENTITY_COLUMNS contains an empty entry at position {position}"
             ));
         }
-        let column = token.parse::<u32>().map_err(|_| {
-            format!("TSCP_REQUIRED_IDENTITY_COLUMNS entry {token:?} is not a u32")
-        })?;
+        let column = token
+            .parse::<u32>()
+            .map_err(|_| format!("TSCP_REQUIRED_IDENTITY_COLUMNS entry {token:?} is not a u32"))?;
         let index = usize::try_from(column)
             .map_err(|_| format!("identity column {column} does not fit usize"))?;
         if index >= max_trace_width {
