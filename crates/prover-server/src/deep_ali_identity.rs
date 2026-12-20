@@ -346,6 +346,7 @@ fn observe_identity_profile<C: CanObserve<BabyBear>>(
         u64::from(log_degree_bound),
         u64::try_from(num_fri_queries).expect("FRI query count fits u64"),
         u64::try_from(num_identity_queries).expect("identity query count fits u64"),
+        0, // no grinding is applied in this profile
     ];
     for value in values {
         assert!(
