@@ -1343,7 +1343,7 @@ fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
     challenger.observe(primitive_root(domain_size));
 }
 
-fn check_points_outside_codeword_domain(
+pub(crate) fn check_points_outside_codeword_domain(
     points: &[BabyBear],
     codeword_domain_size: usize,
 ) -> Result<(), BoundError> {
