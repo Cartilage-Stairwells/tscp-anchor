@@ -94,6 +94,17 @@ pub enum WireError {
         columns: usize,
         evaluations: usize,
     },
+    /// The identity trace commitment uses cap height zero and therefore one digest.
+    TraceCommitmentCapShape { digests: usize },
+    /// The transported trace width must be positive.
+    TraceWidthZero,
+    /// An identity opening row or authentication path has the wrong shape.
+    TraceOpeningShape {
+        position: usize,
+        field: &'static str,
+        expected: usize,
+        got: usize,
+    },
     /// A commitment cap had a length that is not a positive power of two.
     /// Rejected here because `MerkleCap::new` would otherwise assert.
     BadCapShape { round: usize, digests: usize },
@@ -161,6 +172,15 @@ impl core::fmt::Display for WireError {
             WireError::DeepQueryArrayMismatch { points, columns, evaluations } => write!(
                 f,
                 "DEEP query metadata lengths differ: {points} points, {columns} columns, {evaluations} evaluations"
+            ),
+            WireError::TraceCommitmentCapShape { digests } => write!(
+                f,
+                "identity trace commitment carries {digests} cap digests; exactly one is required"
+            ),
+            WireError::TraceWidthZero => write!(f, "identity trace width must be positive"),
+            WireError::TraceOpeningShape { position, field, expected, got } => write!(
+                f,
+                "trace opening {position} has {got} {field}; expected {expected}"
             ),
             WireError::BadCapShape { round, digests } => write!(
                 f,
