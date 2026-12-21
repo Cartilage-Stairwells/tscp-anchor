@@ -2206,6 +2206,15 @@ mod zero_alpha_tests {
         }
     }
 
+    impl CanSampleUniformBits<BabyBear> for ZeroInjectingChallenger {
+        fn sample_uniform_bits<const RESAMPLE: bool>(
+            &mut self,
+            bits: usize,
+        ) -> Result<usize, p3_challenger::ResamplingError> {
+            self.inner.sample_uniform_bits::<RESAMPLE>(bits)
+        }
+    }
+
     // Every FieldChallenger method has a default; the supertraits above are the
     // whole requirement, so this marker is all that is needed.
     impl FieldChallenger<BabyBear> for ZeroInjectingChallenger {}
