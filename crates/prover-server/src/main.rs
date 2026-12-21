@@ -1002,6 +1002,13 @@ mod tests {
             max_trace_width: 16,
         };
 
+        let mut saturated = state.clone();
+        saturated.verification_permits = Arc::new(Semaphore::new(0));
+        let overloaded = verify_deep_ali_handler(State(saturated), Json(valid_wire.clone()))
+            .await
+            .into_response();
+        assert_eq!(overloaded.status(), StatusCode::SERVICE_UNAVAILABLE);
+
         let mut zero = valid_wire.clone();
         zero.num_queries = 0;
         zero.proof.query_proofs.clear();
@@ -1079,6 +1086,13 @@ mod tests {
             .verification_context
             .admit()
             .expect("trusted profile is admissible");
+
+        let mut saturated = state.clone();
+        saturated.verification_permits = Arc::new(Semaphore::new(0));
+        assert_eq!(
+            post_full_identity(saturated, &valid_wire).await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
 
         let mut zero = valid_wire.clone();
         zero.base.num_queries = 0;
