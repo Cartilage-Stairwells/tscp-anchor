@@ -1,0 +1,27 @@
+name: Rust Prover Server
+
+on:
+  push:
+    branches:
+      - 'repair/**'
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  prover-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy all workspace targets and features
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Test workspace
+        run: cargo test --workspace --locked
+      - name: Test workspace in release mode
+        run: cargo test --workspace --release --locked
