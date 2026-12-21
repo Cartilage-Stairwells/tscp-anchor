@@ -1390,7 +1390,7 @@ fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
     ];
     for value in values {
         assert!(
-            value < u64::from(BabyBear::ORDER_U64),
+            value < BabyBear::ORDER_U64,
             "DEEP-ALI transcript profile values must be canonical BabyBear elements"
         );
         challenger.observe(BabyBear::from_u64(value));
