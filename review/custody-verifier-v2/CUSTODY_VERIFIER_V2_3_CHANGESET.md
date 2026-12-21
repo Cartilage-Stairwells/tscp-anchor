@@ -1,9 +1,9 @@
 # Custody Verifier v2.3 Changeset
 
-**Status:** IMPLEMENTATION BRANCH — NOT INDEPENDENTLY REVIEWED  
+**Status:** MERGED — IMPLEMENTATION REVIEWED; SEE PR #112 AND POST-MERGE PR #114  
 **Date:** 2026-12-20  
 **Base:** `5c440bd566804dde238eea01cb7fbc6c065ce318` (v2.2 branch tip)  
-**Branch:** `repair/custody-verifier-v2.3`
+**Branch:** `repair/custody-verifier-v2.3` (merged to `master` by PR #112)
 
 ## Scope
 
@@ -19,10 +19,12 @@ Regression coverage includes `sse`, `sse2`, `sse3`, `ssse3`, `sse4`, `sse4.1`, a
 
 The receipt workflow now provisions Python 3.12, compiles the verifier and unit-test module, runs the custody mutation/integration suite, and checks the immutable fixture manifest before running the existing Node classified-receipt gate.
 
+**Merge commit:** `a2cf1e427cb1f84e2b71ffe2db8a8a612b03b064` (PR #112).
+
 ## Evidence boundary
 
 - This is an implementation changeset, not an independent evaluator report.
-- CI execution is pending until GitHub Actions runs on this branch.
+- CI execution was independently confirmed by the v2.3 evaluation recorded in PR #112 (run `50671930581`); this changeset document is historical and the merged implementation is at `a2cf1e427cb1f84e2b71ffe2db8a8a612b03b064`.
 - No receipt authenticity or trust-root claim is added.
 - The verifier's LIMITED ceiling remains unchanged where authenticity is not established.
-- No VERIFIED promotion, release, merge, or formal TSCP Condition D closure is asserted or authorized by this changeset.
+- No VERIFIED promotion, release, or formal TSCP Condition D closure is asserted or authorized by this changeset. The implementation merge is recorded above; this changeset document itself does not grant authority.

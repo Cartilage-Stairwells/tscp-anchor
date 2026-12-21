@@ -11,6 +11,7 @@ CORE_HASHES
 # Backups
 *.bak
 *.bak2
+.plonky3_upgrade_backup/
 
 # Experimental / local workspace
 tscp-polyir-verification/

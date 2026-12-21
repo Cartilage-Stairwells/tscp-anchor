@@ -3,7 +3,7 @@
 **Date:** 2026-12-20
 **Evaluator:** Hermes Agent (independent reviewer instance; distinct from implementer)
 **Repository:** Cartilage-Stairwells/tscp-anchor
-**Review branch:** repair/custody-verifier-v2 (local, uncommitted)
+**Implementation branch:** `repair/custody-verifier-v2.3` (merged by PR #112; merge commit `a2cf1e427cb1f84e2b71ffe2db8a8a612b03b064`)
 **Baseline commit:** 3fee345dedd73d9ea3d9f7103dc49170ff8ac54f
 **Package:** custody-verifier-v2-evaluator-package.tar.gz (sha256 8353cee5ad9cf1707fb784885ce97687f07457dffd5bd51f4c0e6cefff633d39)
 **Environment:** Linux 6.12.120-adc-1, Python 3.14.9, git worktree at baseline, no implementer working state used
@@ -27,11 +27,11 @@ Executed exactly the brief §5 commands on the clean applied checkout (not the i
 |---|---|---|
 | `python3 -m py_compile ...` (4 files) | 0 | clean compile |
 | `python3 tests/custody/verify_custody_receipts.py` | 0 | **13/13 manifest entries matched**; dispositions: 3 existing HOLD, 1 synthetic LIMITED (W_AUTHENTICITY_UNVERIFIED), 9 historical FAILED with expected reason-code sets |
-| `python3 tests/custody/mutation_tests.py` | 0 | **32/32 tests OK** in 0.317s (28 unit + 4 integration cases; 5 integration test names in output, total reported 32) |
+| `python3 tests/custody/mutation_tests.py` | 0 | **32/32 tests OK** on the v2.1 evaluator package (28 unit + 4 integration cases; 5 integration test names in output, total reported 32). Later v2.3 evaluation reported 37/37; post-merge depth review reported 38/38. |
 | `python3 scripts/run_review_lifecycle_tests.py` | 0 | **5/5 passed** (1 positive, 4 negative as expected) |
 | `git diff --check` | 0 | no whitespace errors |
 
-Implementer-claimed results (13/13, 32/32, 5/5) are **independently reproduced**. No environmental differences of consequence.
+The original v2.1 package results (13/13, 32/32, 5/5) were **independently reproduced** at that package revision. They are not the final merged-tree test count: the v2.3 evaluator reported 37/37, and the post-merge depth-limit evaluator reported 38/38 on the PR #112 merge commit. No environmental differences of consequence were reported for the original package reproduction.
 
 ## 3. Code inspection — design claims verified
 
@@ -75,15 +75,13 @@ The 32-test suite is genuinely adversarial within its covered areas (byte substi
 - `evidence["observed_at"].replace("Z", "+00:00")` replaces every "Z" anywhere in the string, not only a trailing suffix; a crafted value like `"20Z6-..."` would be silently transformed before parsing (it would then fail ISO parsing, so it is fail-closed, but the transform is sloppy). Use `dateutil`-free suffix handling or `str.endswith`.
 - Same pattern in lifecycle timestamp parsing (L556).
 
-## 5. Verdict
+## 5. Verdict (v2.1 package; historical finding record)
 
 - **Internally coherent:** yes. **Fail-closed where required:** yes, with the F-1/F-2 crash-instead-of-disposition exception (still nonzero-exit fail-closed). **Correctly bound to referenced bytes and execution identities:** yes, verified. **Adequately tested:** strong within covered areas; the three gaps above are the adversarial remainder.
 - **Safe to merge as an implementation change:** **yes, with recommended follow-ups.** None of the findings is a soundness bypass or permits a record to reach LIMITED/VERIFIED that should not. F-1/F-2 are robustness fixes (hours); F-3 is a design hardening that should be resolved before the verifier is used as a gate for third-party-produced receipts.
 - **Consistent with the package's own status markers:** independent evaluator review — now PERFORMED (this report); trust-root authenticity — remains NOT_ESTABLISHED (the design's LIMITED ceiling is correct); VERIFIED promotion — NOT_AUTHORIZED, unchanged.
 - No GitHub Actions run has been performed for this changeset by this evaluator; all results above are from a local clean checkout at the recorded baseline.
 
-**Recommended next actions for the implementer:**
-1. Fix F-1/F-2 (broaden exception handling; add mutation tests) — low effort, closes the §6.1 priority area.
-2. Decide F-3 policy (backend→class implication) and encode it with a test.
-3. Remove dead code (F-4), tidy timestamp handling (F-5).
-4. Re-issue the package (v2.2) or commit the fixes on the review branch; this review then applies to the reviewed changeset only.
+**Historical follow-up disposition:** F-1/F-2 were addressed in v2.2; F-3 was addressed in v2.2; F-4 dead-code/no-op branches and F-5 timestamp suffix handling were also addressed in v2.2. v2.3 added token-level ISA-family classification and CI execution. PR #112 merged v2.2/v2.3 at `a2cf1e427cb1f84e2b71ffe2db8a8a612b03b064`. The subsequent post-merge depth-limit review is recorded separately and reports 38/38 mutation/regression tests, 13/13 manifest entries, and 5/5 lifecycle tests. PR #114 merged that review record at `b277e7a5c474c4218fc7b640e58e3b60ee24c591`.
+
+This v2.1 report remains a historical record of the original findings and must not be read as the final disposition of later fixes. The final implementation review and post-merge evidence are in the v2.3 and post-merge reports.

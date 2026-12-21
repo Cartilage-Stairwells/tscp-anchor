@@ -51,8 +51,7 @@ removes reliance on interpreter recursion limits entirely.
 ## Notes (non-blocking)
 
 1. **Depth semantics include the root container**: the effective maximum is root + 255
-   nested containers. Real receipts are ~5 deep, so no false-positive risk, but the
-   docstring/constant could state that the root counts.
+   nested containers. Real receipts are ~5 deep, so no false-positive risk. **Resolved by PR #115** (`a45f8dc1fe8c82a6e45604370624e0963b10b5f4`), which clarifies the root-inclusive 256-container budget in `VERIFICATION_INVARIANTS.md`.
 2. The scanner is O(n) over bytes and UTF-8-safe by construction (multibyte
    continuation bytes are ≥ 0x80 and cannot collide with the ASCII delimiters).
 3. Evidence-side enforcement runs after the digest check, so an over-deep evidence
