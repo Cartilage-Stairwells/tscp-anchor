@@ -221,13 +221,13 @@ dependencies = [
  "p3-challenger",
  "p3-commit",
  "p3-dft",
- "p3-field",
+ "p3-field 0.6.1",
  "p3-fri",
  "p3-matrix",
  "p3-merkle-tree",
  "p3-monty-31",
  "p3-poseidon2",
- "p3-symmetric",
+ "p3-symmetric 0.8.0",
  "rand 0.10.2",
 ]
 
@@ -448,7 +448,7 @@ dependencies = [
  "oracle-layer",
  "p3-commit",
  "p3-dft",
- "p3-field",
+ "p3-field 0.6.1",
  "p3-fri",
 ]
 
@@ -1360,6 +1360,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "itertools"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+dependencies = [
+ "either",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1537,7 +1546,7 @@ version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35bd024e8b2ff75562e5f34e7f4905839deb4b22955ef5e73d2fea1b9813cb23"
 dependencies = [
- "num-bigint",
+ "num-bigint 0.4.6",
  "num-complex",
  "num-integer",
  "num-iter",
@@ -1550,6 +1559,16 @@ name = "num-bigint"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a5e44f723f1133c9deac646763579fdb3ac745e418f2a7af9cd0c431da1f20b9"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "num-bigint"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0"
 dependencies = [
  "num-integer",
  "num-traits",
@@ -1601,7 +1620,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
 dependencies = [
- "num-bigint",
+ "num-bigint 0.4.6",
  "num-integer",
  "num-traits",
 ]
@@ -1663,12 +1682,12 @@ dependencies = [
  "p3-challenger",
  "p3-commit",
  "p3-dft",
- "p3-field",
+ "p3-field 0.6.1",
  "p3-fri",
  "p3-matrix",
  "p3-poseidon2",
- "p3-symmetric",
- "p3-util",
+ "p3-symmetric 0.8.0",
+ "p3-util 0.6.1",
  "serde",
 ]
 
@@ -1679,12 +1698,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "675a4529a10df3f0ba8545918497e51588ca2357e1ffb6a680b2f355d37a059b"
 dependencies = [
  "p3-challenger",
- "p3-field",
+ "p3-field 0.6.1",
  "p3-mds",
  "p3-monty-31",
  "p3-poseidon1",
  "p3-poseidon2",
- "p3-symmetric",
+ "p3-symmetric 0.6.1",
  "rand 0.10.2",
 ]
 
@@ -1694,11 +1713,11 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "272b2cfdcd3cf1affeab292aa7888ed7e4c156e0d5ffc19612c86553941db178"
 dependencies = [
- "p3-field",
- "p3-maybe-rayon",
+ "p3-field 0.6.1",
+ "p3-maybe-rayon 0.6.1",
  "p3-monty-31",
- "p3-symmetric",
- "p3-util",
+ "p3-symmetric 0.6.1",
+ "p3-util 0.6.1",
  "tracing",
 ]
 
@@ -1711,10 +1730,10 @@ dependencies = [
  "itertools 0.14.0",
  "p3-challenger",
  "p3-dft",
- "p3-field",
+ "p3-field 0.6.1",
  "p3-matrix",
  "p3-multilinear-util",
- "p3-util",
+ "p3-util 0.6.1",
  "serde",
 ]
 
@@ -1725,10 +1744,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1dc420990b39aa4cdb78ac248d5defe97f760c1056aeceb160dcf3e62baf4eb7"
 dependencies = [
  "itertools 0.14.0",
- "p3-field",
+ "p3-field 0.6.1",
  "p3-matrix",
- "p3-maybe-rayon",
- "p3-util",
+ "p3-maybe-rayon 0.6.1",
+ "p3-util 0.6.1",
  "spin",
  "tracing",
 ]
@@ -1740,9 +1759,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab37408c6c964e7e18c2305a15e31bc784aa20eb82eb513b4850aaa13ee445d3"
 dependencies = [
  "itertools 0.14.0",
- "num-bigint",
- "p3-maybe-rayon",
- "p3-util",
+ "num-bigint 0.4.6",
+ "p3-maybe-rayon 0.6.1",
+ "p3-util 0.6.1",
+ "paste",
+ "rand 0.10.2",
+ "serde",
+ "tracing",
+]
+
+[[package]]
+name = "p3-field"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7cc6ecaf9cd198bb7d3b07eedf0c1524ca8fff07cffe8928785e302f45156cf"
+dependencies = [
+ "itertools 0.15.0",
+ "num-bigint 0.5.1",
+ "p3-maybe-rayon 0.8.0",
+ "p3-util 0.8.0",
  "paste",
  "rand 0.10.2",
  "serde",
@@ -1759,10 +1794,10 @@ dependencies = [
  "p3-challenger",
  "p3-commit",
  "p3-dft",
- "p3-field",
+ "p3-field 0.6.1",
  "p3-matrix",
- "p3-maybe-rayon",
- "p3-util",
+ "p3-maybe-rayon 0.6.1",
+ "p3-util 0.6.1",
  "rand 0.10.2",
  "serde",
  "spin",
@@ -1777,9 +1812,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7c5e32dd61fa6341f8ce7abe2a97e9c3f8a93d9ea17bf4f675a2f6c987b658e"
 dependencies = [
  "itertools 0.14.0",
- "p3-field",
- "p3-maybe-rayon",
- "p3-util",
+ "p3-field 0.6.1",
+ "p3-maybe-rayon 0.6.1",
+ "p3-util 0.6.1",
  "rand 0.10.2",
  "serde",
  "tracing",
@@ -1792,15 +1827,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "49c17330c94d04221bafe310d2c13afedd9d26bb57a63ec088b68b6cfe64b357"
 
 [[package]]
+name = "p3-maybe-rayon"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe1d83295d958b3d098e11b7868ac35c866c9c0432ce5266b90f7844dad513de"
+
+[[package]]
 name = "p3-mds"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09ea6f54d4436d44f14841f78238b79199b83ea983a4a2fa3c4d16202f28f119"
 dependencies = [
  "p3-dft",
- "p3-field",
- "p3-symmetric",
- "p3-util",
+ "p3-field 0.6.1",
+ "p3-symmetric 0.6.1",
+ "p3-util 0.6.1",
  "rand 0.10.2",
 ]
 
@@ -1812,11 +1853,11 @@ checksum = "72553183a32393dda348c1bcfb478657d35f6242e962c378644a9bc062b5798f"
 dependencies = [
  "itertools 0.14.0",
  "p3-commit",
- "p3-field",
+ "p3-field 0.6.1",
  "p3-matrix",
- "p3-maybe-rayon",
- "p3-symmetric",
- "p3-util",
+ "p3-maybe-rayon 0.6.1",
+ "p3-symmetric 0.6.1",
+ "p3-util 0.6.1",
  "rand 0.10.2",
  "serde",
  "spin",
@@ -1831,16 +1872,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "12d3acd0d5f0ba2e8a1c903e80c92e778368b68c2e551a6c30fc3982a4be023e"
 dependencies = [
  "itertools 0.14.0",
- "num-bigint",
+ "num-bigint 0.4.6",
  "p3-dft",
- "p3-field",
+ "p3-field 0.6.1",
  "p3-matrix",
- "p3-maybe-rayon",
+ "p3-maybe-rayon 0.6.1",
  "p3-mds",
  "p3-poseidon1",
  "p3-poseidon2",
- "p3-symmetric",
- "p3-util",
+ "p3-symmetric 0.6.1",
+ "p3-util 0.6.1",
  "paste",
  "rand 0.10.2",
  "serde",
@@ -1855,10 +1896,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4cdcde123a2ddfe3bc0232d41fe13f75c17786901ee196588f3c0f4a41c8f8c"
 dependencies = [
  "itertools 0.14.0",
- "p3-field",
+ "p3-field 0.6.1",
  "p3-matrix",
- "p3-maybe-rayon",
- "p3-util",
+ "p3-maybe-rayon 0.6.1",
+ "p3-util 0.6.1",
  "rand 0.10.2",
  "serde",
  "tracing",
@@ -1870,9 +1911,9 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9cccfe593f85f87681f885c32f1447ea7afe12b3c9b11b4149c4534edacacb51"
 dependencies = [
- "p3-field",
+ "p3-field 0.6.1",
  "p3-mds",
- "p3-symmetric",
+ "p3-symmetric 0.6.1",
  "rand 0.10.2",
 ]
 
@@ -1882,10 +1923,10 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d28bb6596f38c493d7a590e3b7d30eae86cbcfc325fb44f652ec3540933bcaa0"
 dependencies = [
- "p3-field",
+ "p3-field 0.6.1",
  "p3-mds",
- "p3-symmetric",
- "p3-util",
+ "p3-symmetric 0.6.1",
+ "p3-util 0.6.1",
  "rand 0.10.2",
 ]
 
@@ -1896,9 +1937,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "284db1f284c4007eeb65cef4656426c93192af9bd9703b7f3afbf7faab274500"
 dependencies = [
  "itertools 0.14.0",
- "p3-field",
- "p3-util",
+ "p3-field 0.6.1",
+ "p3-util 0.6.1",
  "serde",
+]
+
+[[package]]
+name = "p3-symmetric"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb7b7cc37b4f9592c57bfceabc737de757267b23ae956b2e648d24461f93fb42"
+dependencies = [
+ "itertools 0.15.0",
+ "p3-field 0.8.0",
+ "p3-util 0.8.0",
+ "serde",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -1909,6 +1963,16 @@ checksum = "f241f0faa735a03b1af8c923b4728a9fac5e4a26e573a087656c354a784dfcae"
 dependencies = [
  "serde",
  "transpose",
+]
+
+[[package]]
+name = "p3-util"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2deb6b0e30be32c696ab3cd443cc6f10b2ffce0faa31d37bd59e58789dd6df1"
+dependencies = [
+ "p3-maybe-rayon 0.8.0",
+ "serde",
 ]
 
 [[package]]
@@ -2039,12 +2103,12 @@ dependencies = [
  "p3-challenger",
  "p3-commit",
  "p3-dft",
- "p3-field",
+ "p3-field 0.6.1",
  "p3-fri",
  "p3-matrix",
  "p3-merkle-tree",
  "p3-poseidon2",
- "p3-symmetric",
+ "p3-symmetric 0.8.0",
  "serde",
  "serde_json",
  "sha2",
@@ -2824,7 +2888,7 @@ version = "0.1.0"
 dependencies = [
  "p3-baby-bear",
  "p3-dft",
- "p3-field",
+ "p3-field 0.6.1",
 ]
 
 [[package]]
@@ -2877,7 +2941,7 @@ dependencies = [
  "jsonschema",
  "oracle-layer",
  "p3-baby-bear",
- "p3-field",
+ "p3-field 0.6.1",
  "serde",
  "serde_json",
  "sha2",
