@@ -82,6 +82,7 @@ fn parse_fri_query_count(raw: &str) -> Result<NonZeroUsize, String> {
 /// because columns are absorbed into the Fiat-Shamir transcript in that order.
 fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<Vec<u32>, String> {
     let mut columns = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for (position, part) in raw.split(',').enumerate() {
         let token = part.trim();
         if token.is_empty() {
@@ -99,7 +100,7 @@ fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<
                 "identity column {column} is outside TSCP_MAX_TRACE_WIDTH={max_trace_width}"
             ));
         }
-        if columns.contains(&column) {
+        if !seen.insert(column) {
             return Err(format!(
                 "TSCP_REQUIRED_IDENTITY_COLUMNS contains duplicate column {column}"
             ));
