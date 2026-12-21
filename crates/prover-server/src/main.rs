@@ -1241,6 +1241,24 @@ mod golden_check {
     use super::*;
 
     #[test]
+    fn fri_query_count_enforces_the_profile_encoding_ceiling() {
+        let field_order = usize::try_from(BabyBear::ORDER_U64).expect("field order fits usize");
+        assert_eq!(
+            parse_fri_query_count("1"),
+            Ok(NonZeroUsize::new(1).unwrap())
+        );
+        assert_eq!(
+            parse_fri_query_count(&(field_order - 1).to_string()),
+            Ok(NonZeroUsize::new(field_order - 1).unwrap())
+        );
+        assert!(parse_fri_query_count(&field_order.to_string())
+            .unwrap_err()
+            .contains("not a distinct-query requirement"));
+        assert!(parse_fri_query_count("0").is_err());
+        assert!(parse_fri_query_count("not-a-number").is_err());
+    }
+
+    #[test]
     fn smoke_test_input_claim_is_88() {
         let col0: Vec<F> = [1, 2, 3, 4].iter().map(|&v| F::from_u32(v)).collect();
         let col1: Vec<F> = [5, 6, 7, 8].iter().map(|&v| F::from_u32(v)).collect();
