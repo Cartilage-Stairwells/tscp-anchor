@@ -267,6 +267,9 @@ pub fn deep_ali_fri_prove_degree_bounded(
     num_queries: usize,
 ) -> Result<DeepAliFriDegreeBoundOutput, BoundError> {
     check_trace_height(trace_height)?;
+    if num_queries == 0 {
+        return Err(BoundError::ZeroQueries);
+    }
     if quotient_coeffs.is_empty() {
         return Err(BoundError::QuotientAbsent);
     }
@@ -1419,6 +1422,9 @@ pub fn deep_ali_fri_prove_bound(
     num_queries: usize,
 ) -> Result<DeepAliFriBoundOutput, BoundError> {
     check_trace_height(trace_height)?;
+    if num_queries == 0 {
+        return Err(BoundError::ZeroQueries);
+    }
     if quotient_coeffs.is_empty() {
         return Err(BoundError::QuotientAbsent);
     }
