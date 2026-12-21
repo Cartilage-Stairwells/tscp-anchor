@@ -1560,6 +1560,31 @@ mod bound_tests {
         BabyBear::from_u64(v)
     }
 
+    #[test]
+    fn deep_points_inside_codeword_domain_are_rejected() {
+        assert_eq!(
+            check_points_outside_codeword_domain(&[BabyBear::ONE], 16),
+            Err(BoundError::PointInCodewordDomain { index: 0 })
+        );
+        assert_eq!(
+            check_points_outside_codeword_domain(&[point(OUT_OF_DOMAIN)], 16),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn duplicate_deep_points_are_rejected_by_profile_validation() {
+        let z = point(OUT_OF_DOMAIN);
+        assert_eq!(
+            check_points_distinct(&[z, z]),
+            Err(BoundError::DuplicateDeepPoint {
+                first: 0,
+                second: 1
+            })
+        );
+        assert_eq!(check_points_distinct(&[z, point(OUT_OF_DOMAIN + 1)]), Ok(()));
+    }
+
     // ── The predicate itself ────────────────────────────────────────────
 
     #[test]
