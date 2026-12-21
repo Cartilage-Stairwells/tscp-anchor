@@ -1055,8 +1055,7 @@ mod transcript_binding_tests {
         let _ = fri_verify(&domain_b, &mutated, &mut rec2, 2);
 
         assert_ne!(
-            rec2.uniform_samples,
-            baseline,
+            rec2.uniform_samples, baseline,
             "query-index draws must depend on the final root"
         );
     }
