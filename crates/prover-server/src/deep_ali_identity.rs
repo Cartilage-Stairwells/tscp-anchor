@@ -386,8 +386,22 @@ fn observe_identity_statement_prefix<C, I>(
     C: FieldChallenger<BabyBear>,
     I: IntoIterator<Item = usize>,
 {
-    // ASCII domain separators "TSCP", "DEEP", "IDEN", followed by schedule v3.
-    for tag in [0x5453_4350u64, 0x4445_4550, 0x4944_454e, 3] {
+    // Schedule v4 binds the implementation identifiers and sampling model.
+    // Sampler id 2 is p3_challenger 0.6.1 CanSampleUniformBits::<true>.
+    for tag in [
+        0x5453_4350u64, // TSCP
+        0x4445_4550,    // DEEP
+        0x4944_454e,    // IDEN
+        4,              // identity transcript schedule version
+        1,              // BabyBear field identifier
+        1,              // BatchMerkle commitment identifier
+        1,              // DuplexChallenger Poseidon2BabyBear<16>, rate 8
+        1,              // distinct out-of-domain DEEP-point sampler
+        1,              // nonzero alpha sampler
+        2,              // exact-uniform FRI query sampler
+        1,              // FRI queries sampled with replacement
+        0,              // no grinding in this candidate profile
+    ] {
         challenger.observe(BabyBear::from_u64(tag));
     }
     observe_identity_usize(challenger, trace_height);
@@ -408,6 +422,8 @@ fn observe_identity_statement_prefix<C, I>(
             observe_identity_u64(challenger, 0);
         }
     }
+    challenger.observe(crate::deep_ali_fri::primitive_root(trace_height));
+    challenger.observe(crate::deep_ali_fri::primitive_root(domain_size));
 }
 
 /// Bind quotient length after alpha sampling and before any FRI challenge.
@@ -814,7 +830,10 @@ fn verify_identity_core<C, F>(
     fri_check: F,
 ) -> Result<(), IdentityError>
 where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
     F: FnOnce(&mut C) -> Result<Option<Vec<BabyBear>>, ()>,
 {
     if num_queries == 0
