@@ -1367,7 +1367,14 @@ pub fn fri_prove_bounded(
     let mut roots = Vec::with_capacity(rounds + 1);
     let mut trees = Vec::with_capacity(rounds + 1);
 
-    observe_fri_profile(challenger, true, &current_domain, terminal_len, degree_bound, num_queries);
+    observe_fri_profile(
+        challenger,
+        true,
+        &current_domain,
+        terminal_len,
+        degree_bound,
+        num_queries,
+    );
     let initial_tree = MerkleTree::build(current_evals.clone());
     let initial_root = initial_tree.root();
     challenger.observe(initial_root.clone());
