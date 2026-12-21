@@ -146,7 +146,10 @@ fn check_points_outside_codeword_domain(
 
 fn check_points_distinct(points: &[BabyBear]) -> Result<(), BoundError> {
     for second in 0..points.len() {
-        if let Some(first) = points[..second].iter().position(|point| *point == points[second]) {
+        if let Some(first) = points[..second]
+            .iter()
+            .position(|point| *point == points[second])
+        {
             return Err(BoundError::DuplicateDeepPoint { first, second });
         }
     }
