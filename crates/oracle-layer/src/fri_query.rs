@@ -1040,11 +1040,11 @@ mod transcript_binding_tests {
 
         let mut rec = RecordingChallenger::new();
         let _ = fri_verify(&domain, &proof, &mut rec, 2);
-        let baseline = rec.samples.clone();
+        let baseline = rec.uniform_samples.clone();
         assert_eq!(
             baseline.len(),
-            rounds + 2,
-            "expected one sample per fold round plus per query"
+            2,
+            "expected one exact-uniform bit sample per query"
         );
 
         let (_, domain_b, mut mutated) = honest_proof(8, 2);
@@ -1058,9 +1058,24 @@ mod transcript_binding_tests {
 
         let tail_start = rounds;
         assert_ne!(
-            &rec2.samples[tail_start..],
-            &baseline[tail_start..],
+            rec2.uniform_samples,
+            baseline,
             "query-index draws must depend on the final root"
+        );
+    }
+
+    #[test]
+    fn unbounded_query_indices_use_rejection_backed_uniform_bits() {
+        let (_, domain, proof) = honest_proof(16, 8);
+        let mut verifier = RecordingChallenger::new();
+        assert!(fri_verify(&domain, &proof, &mut verifier, 8));
+        assert_eq!(
+            verifier.uniform_samples, proof.query_indices,
+            "profile-bound unbounded FRI must derive indices through sample_uniform_bits"
+        );
+        assert!(
+            verifier.uniform_samples.iter().all(|&i| i < domain.len()),
+            "uniform bit sampling must stay inside the power-of-two query domain"
         );
     }
 
@@ -1106,8 +1121,13 @@ mod transcript_binding_tests {
             assert!(ok, "honest proof of height {height} must verify");
             assert_eq!(
                 rec.samples.len(),
-                rounds + 1,
-                "height {height}: expected {rounds} betas plus 1 query draw"
+                rounds,
+                "height {height}: expected {rounds} beta field samples"
+            );
+            assert_eq!(
+                rec.uniform_samples.len(),
+                1,
+                "height {height}: expected one exact-uniform query-index draw"
             );
         }
     }
