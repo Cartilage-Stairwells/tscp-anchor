@@ -474,7 +474,8 @@ pub fn prove_instrumented_internal(
     // File: oracle-layer/src/fri_query.rs, fn fri_prove (fold loop + query phase)
     timer.start(phases::FRI);
 
-    let proof = fri_prove_legacy_v1_unchecked_domain(evals, domain.clone(), &mut challenger, num_queries);
+    let proof =
+        fri_prove_legacy_v1_unchecked_domain(evals, domain.clone(), &mut challenger, num_queries);
 
     timer.stop(); // fri
     timer.stop(); // proving_total
