@@ -1568,6 +1568,7 @@ mod golden_check {
             "TSCP_MAX_REQUEST_BYTES",
             "TSCP_MAX_DOMAIN_SIZE",
             "TSCP_MAX_TERMINAL_LAYER",
+            "TSCP_MAX_CONCURRENT_VERIFICATIONS",
         ] {
             assert!(
                 parse_positive_usize(var, "0").is_err(),
