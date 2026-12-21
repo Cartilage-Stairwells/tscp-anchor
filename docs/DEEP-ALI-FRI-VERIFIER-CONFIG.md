@@ -10,6 +10,10 @@ TSCP_DEEP_ALI_FRI_QUERIES=<positive integer>
 
 There is deliberately no default. The server refuses to start if the variable is absent, unparsable, or zero. The value is converted to `NonZeroUsize` once at startup and held in `AppState`; request data cannot change it.
 
+The candidate profile encodes the count as one BabyBear field element. Startup therefore also rejects values greater than or equal to the BabyBear field order. This is an encoding ceiling, **not** a distinct-query requirement: FRI query indices are independently sampled with replacement. It is also not a practical resource cap; operators must choose a value appropriate to the service's resource budget.
+
+For new profile-bound FRI paths, query indices use `p3_challenger 0.6.1` `CanSampleUniformBits::<true>` over the power-of-two domain width. This API performs rejection sampling when needed to preserve exact uniformity. Historical v1 compatibility remains separate and retains the original field-sample modulo mapping and one challenge per query.
+
 Both `/verify/deep-ali` and `/verify/deep-ali/full` pass this verifier-owned value into their wire decoders and verification functions. The proof's `num_queries` field is checked for exact equality. The decoder also requires exact cardinality for the FRI query-index and query-proof arrays, and for the fully bound path's trace-opening array. The identity metadata arrays (DEEP points, columns, and DEEP evaluations) must agree with each other.
 
 The value in `FriParameters.num_queries` in `main.rs` is not used: that PCS is currently constructed and discarded, and it is not the DEEP-ALI route's authority.
@@ -22,10 +26,4 @@ Tests use 4 as a fixture value only; it is not a recommended production security
 
 ## Validation status
 
-GitHub Actions workflow `DEEP-ALI Staging Verification`, run `50193630984`, completed successfully against commit `59b606f95819cf2604e4a3a45f14926688f89b5e`:
-
-- `cargo fmt --all -- --check`: PASS.
-- `cargo clippy --workspace --all-targets --all-features -- -D warnings`: PASS.
-- `cargo test --workspace --release`: PASS; 189 tests passed across 13 non-empty test binaries, 0 failed.
-
-The added tests cover zero, one-below, exact, and one-above query counts; aligned-array cardinality; FRI opening-index mutations; and both HTTP routes. This is CI execution evidence, not an independently executed local build or exploit. No adversarial end-to-end HTTP request was run.
+The isolated integration candidate is under construction. Exact-head formatting, strict Clippy, debug tests, release tests, and receipt verification are pending for this candidate. The earlier PR #109 exact-head CI run validated its source branch, not this combined candidate. Do not treat it as validation of this branch.
