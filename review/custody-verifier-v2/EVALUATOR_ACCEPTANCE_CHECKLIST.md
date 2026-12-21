@@ -1,11 +1,11 @@
 # Custody Receipt Verifier v2.1 — Evaluator Acceptance Checklist
 
-**Status:** DRAFT — INDEPENDENT EVALUATOR USE
+**Status:** HISTORICAL EVALUATOR CHECKLIST — EXECUTION RESULTS RECORDED IN COMPANION REPORTS
 **Baseline:** `3fee345dedd73d9ea3d9f7103dc49170ff8ac54f`
-**Target branch:** `repair/custody-verifier-v2`
+**Implementation branch:** `repair/custody-verifier-v2.3` (merged by PR #112; post-merge review PR #114)
 **Acceptance scope:** implementation quality and test integrity only. This checklist does not authorize or establish VERIFIED evidence.
 
-Mark each item PASS / FAIL / NOT TESTED and attach evidence. Do not mark PASS solely because the implementer reported it.
+This checklist is retained as the evaluator's review instrument. Do not treat its unchecked boxes as the final result; consult the companion v2.2/v2.3 and post-merge depth reports for executed results and findings. Do not infer VERIFIED evidence or promotion authority from implementation acceptance.
 
 ## A. Provenance and clean checkout
 
