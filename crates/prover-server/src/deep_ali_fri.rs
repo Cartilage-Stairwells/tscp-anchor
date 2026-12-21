@@ -1585,7 +1585,10 @@ mod bound_tests {
                 second: 1
             })
         );
-        assert_eq!(check_points_distinct(&[z, point(OUT_OF_DOMAIN + 1)]), Ok(()));
+        assert_eq!(
+            check_points_distinct(&[z, point(OUT_OF_DOMAIN + 1)]),
+            Ok(())
+        );
     }
 
     // ── The predicate itself ────────────────────────────────────────────
