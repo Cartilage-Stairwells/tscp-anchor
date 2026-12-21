@@ -1056,7 +1056,6 @@ mod transcript_binding_tests {
         let mut rec2 = RecordingChallenger::new();
         let _ = fri_verify(&domain_b, &mutated, &mut rec2, 2);
 
-        let tail_start = rounds;
         assert_ne!(
             rec2.uniform_samples,
             baseline,
