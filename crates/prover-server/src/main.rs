@@ -255,8 +255,7 @@ async fn main() {
             .unwrap_or_else(|e| panic!("{e}"));
     let max_trace_width =
         u64::try_from(max_trace_width).expect("TSCP_MAX_TRACE_WIDTH must fit u64");
-    let max_concurrent_verifications =
-        required_positive_usize("TSCP_MAX_CONCURRENT_VERIFICATIONS");
+    let max_concurrent_verifications = required_positive_usize("TSCP_MAX_CONCURRENT_VERIFICATIONS");
 
     let state = AppState {
         proving_permits: Arc::new(Semaphore::new(4)), // max 4 concurrent proofs; tune as needed
