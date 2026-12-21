@@ -1,16 +1,16 @@
-# DEEP-ALI FRI verifier query-count configuration
+# DEEP-ALI FRI verifier resource configuration
 
 Status: IMPLEMENTED AS AN OPERATOR-INJECTED VERIFIER REQUIREMENT; protocol-profile value NOT YET FROZEN.
 
-The two DEEP-ALI HTTP verification routes require the verifier operator to set:
+The two DEEP-ALI HTTP verification routes require the verifier operator to set both a protocol query count and a service concurrency ceiling:
 
 ```text
-TSCP_DEEP_ALI_FRI_QUERIES=<positive integer>
+TSCP_DEEP_ALI_FRI_QUERIES=<positive integer>\nTSCP_MAX_CONCURRENT_VERIFICATIONS=<positive integer>
 ```
 
 There is deliberately no default. The server refuses to start if the variable is absent, unparsable, or zero. The value is converted to `NonZeroUsize` once at startup and held in `AppState`; request data cannot change it.
 
-The candidate profile encodes the count as one BabyBear field element. Startup therefore also rejects values greater than or equal to the BabyBear field order. This is an encoding ceiling, **not** a distinct-query requirement: FRI query indices are independently sampled with replacement. It is also not a practical resource cap; operators must choose a value appropriate to the service's resource budget.
+The candidate profile encodes the count as one BabyBear field element. Startup therefore also rejects values greater than or equal to the BabyBear field order. This is an encoding ceiling, **not** a distinct-query requirement: FRI query indices are independently sampled with replacement. It is not a practical per-request resource cap; operators must choose a query count appropriate to the service's resource budget.\n\n\`TSCP_MAX_CONCURRENT_VERIFICATIONS\` is a positive startup-required service setting. Both DEEP-ALI verification routes use a shared, non-blocking semaphore before proof decoding and cryptographic verification. When all permits are occupied, the route returns HTTP 503 rather than queueing additional verification work. The request body has already passed Axum's configured body-size limit and JSON extraction before the handler can acquire a permit; this setting bounds concurrent verification work, not concurrent body parsing or socket reads.
 
 For new profile-bound FRI paths, query indices use `p3_challenger 0.6.1` `CanSampleUniformBits::<true>` over the power-of-two domain width. This API performs rejection sampling when needed to preserve exact uniformity. Historical v1 compatibility remains separate and retains the original field-sample modulo mapping and one challenge per query.
 
