@@ -1,9 +1,9 @@
 # Custody Verifier v2.3 Changeset
 
-**Status:** IMPLEMENTATION BRANCH — NOT INDEPENDENTLY REVIEWED  
+**Status:** MERGED — IMPLEMENTATION REVIEWED; SEE PR #112 AND POST-MERGE PR #114  
 **Date:** 2026-12-20  
 **Base:** `5c440bd566804dde238eea01cb7fbc6c065ce318` (v2.2 branch tip)  
-**Branch:** `repair/custody-verifier-v2.3`
+**Branch:** `repair/custody-verifier-v2.3` (merged to `master` by PR #112)
 
 ## Scope
 
@@ -18,6 +18,8 @@ Regression coverage includes `sse`, `sse2`, `sse3`, `ssse3`, `sse4`, `sse4.1`, a
 ### C-2 — Execute the Python verifier in CI
 
 The receipt workflow now provisions Python 3.12, compiles the verifier and unit-test module, runs the custody mutation/integration suite, and checks the immutable fixture manifest before running the existing Node classified-receipt gate.
+
+**Merge commit:** `a2cf1e427cb1f84e2b71ffe2db8a8a612b03b064` (PR #112).
 
 ## Evidence boundary
 
