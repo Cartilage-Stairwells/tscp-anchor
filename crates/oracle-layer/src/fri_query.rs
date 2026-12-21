@@ -216,6 +216,7 @@ fn fri_prove_inner(
     bind_profile: bool,
     require_canonical_domain: bool,
 ) -> FriProof {
+    assert!(num_queries > 0, "FRI requires at least one query");
     let n = evals.len();
     assert!(
         n >= 2 && n.is_power_of_two(),
