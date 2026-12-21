@@ -145,13 +145,16 @@ fn check_points_outside_codeword_domain(
 }
 
 fn check_points_distinct(points: &[BabyBear]) -> Result<(), BoundError> {
-    for second in 0..points.len() {
-        if let Some(first) = points[..second]
-            .iter()
-            .position(|point| *point == points[second])
-        {
-            return Err(BoundError::DuplicateDeepPoint { first, second });
+    let mut first_by_value = std::collections::BTreeMap::new();
+    for (second, point) in points.iter().enumerate() {
+        let value = point.as_canonical_u64();
+        if let Some(first) = first_by_value.get(&value) {
+            return Err(BoundError::DuplicateDeepPoint {
+                first: *first,
+                second,
+            });
         }
+        first_by_value.insert(value, second);
     }
     Ok(())
 }
