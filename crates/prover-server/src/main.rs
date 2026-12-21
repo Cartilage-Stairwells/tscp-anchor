@@ -823,6 +823,7 @@ mod tests {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(4)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(16))),
             owsl_status_path: Some(owsl_path),
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
