@@ -517,7 +517,8 @@ pub fn verify_instrumented_with_proof(
     let perm = p3_baby_bear::default_babybear_poseidon2_16();
     let mut challenger = Challenger::new(perm);
 
-    let verification_ok = fri_verify_legacy_v1_unchecked_domain(domain, proof, &mut challenger, num_queries);
+    let verification_ok =
+        fri_verify_legacy_v1_unchecked_domain(domain, proof, &mut challenger, num_queries);
 
     timer.stop(); // verification
 
