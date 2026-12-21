@@ -1,5 +1,9 @@
 pub mod deep_ali;
 pub mod deep_ali_fri;
+pub mod deep_ali_identity;
+pub mod deep_ali_identity_wire;
+pub mod deep_ali_trace;
+pub mod deep_ali_wire;
 pub mod edia;
 pub mod owsl_bridge;
 use axum::{
@@ -12,9 +16,11 @@ use axum::{
 use owsl_bridge::owsl_permits_verification;
 use p3_baby_bear::BabyBear;
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
+use deep_ali_wire::{VerifyVerdict, WireBoundProof};
 use oracle_layer::folded::FoldedOracleBuilder;
 use oracle_layer::oracle::MleOracle;
 use p3_baby_bear::Poseidon2BabyBear;
@@ -37,6 +43,8 @@ struct AppState {
     /// this status file instead of the process-global default path.
     /// Production wires None; tests own a unique file.
     owsl_status_path: Option<String>,
+    /// Operator-owned FRI query count for both DEEP-ALI verification routes.
+    deep_ali_fri_queries: NonZeroUsize,
 }
 
 #[derive(Deserialize)]
@@ -85,13 +93,26 @@ async fn main() {
         fri_params,
     );
     let _ = &pcs; // PCS constructed for future opening/commitment phase; not yet used by prove_handler.
+
+    // No implicit or proof-selected query count: deployment must supply the
+    // verifier-owned protocol parameter explicitly. Startup fails closed if
+    // it is absent, zero, or not a usize.
+    let deep_ali_fri_queries = std::env::var("TSCP_DEEP_ALI_FRI_QUERIES")
+        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be set by the verifier operator")
+        .parse::<usize>()
+        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be a positive usize");
+    let deep_ali_fri_queries = NonZeroUsize::new(deep_ali_fri_queries)
+        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be greater than zero");
     let state = AppState {
         proving_permits: Arc::new(Semaphore::new(4)), // max 4 concurrent proofs; tune as needed
         edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(16))),
         owsl_status_path: None,
+        deep_ali_fri_queries,
     };
     let app = Router::new()
         .route("/prove/sumcheck", post(prove_handler))
+        .route("/verify/deep-ali", post(verify_deep_ali_handler))
+        .route("/verify/deep-ali/full", post(verify_deep_ali_full_handler))
         .with_state(state);
     let addr = SocketAddr::from(([127, 0, 0, 1], 3030));
     let listener = tokio::net::TcpListener::bind(addr)
@@ -99,6 +120,73 @@ async fn main() {
         .expect("Failed to bind");
     println!("TSCP Prover Server listening on {}", addr);
     axum::serve(listener, app).await.expect("Server failed");
+}
+
+/// `POST /verify/deep-ali` — verify a bound DEEP-ALI to FRI proof.
+///
+/// The route exists because the DEEP point membership obligation and the
+/// transcript binding are only meaningful if a *verifier* can be reached that
+/// enforces them; before this route the only verifier in the binary was the
+/// self-check inside `prove_handler`.
+///
+/// Status codes separate two different facts: `400` means the payload was
+/// malformed and nothing was verified, `422` means it was well formed and the
+/// proof was rejected. A caller must not conflate them, and neither does this
+/// handler.
+///
+/// Not gated on OWSL: that gate exists to stop the prover producing proofs
+/// over corrupted telemetry. Verification consumes no telemetry and must
+/// remain available precisely when the prover is halted, otherwise a halt
+/// would also blind the check on work already produced.
+async fn verify_deep_ali_handler(
+    State(state): State<AppState>,
+    Json(req): Json<WireBoundProof>,
+) -> impl IntoResponse {
+    let (out, num_queries) = match req.decode(state.deep_ali_fri_queries) {
+        Ok(v) => v,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
+        }
+    };
+    let mut challenger =
+        oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
+    match deep_ali_fri::deep_ali_fri_verify_bound(&out, &mut challenger, num_queries) {
+        Ok(()) => (StatusCode::OK, Json(VerifyVerdict::Ok { num_queries })).into_response(),
+        Err(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(VerifyVerdict::from_bound(e)),
+        )
+            .into_response(),
+    }
+}
+
+/// `POST /verify/deep-ali/full` — the fully bound path: DEEP membership, the
+/// trace commitment, authenticated trace openings, and the DEEP-ALI identity,
+/// all under one Fiat-Shamir stream.
+///
+/// The status-code contract is the same as the bound route and for the same
+/// reason: `400` is a malformed payload (nothing verified), `422` is a
+/// well-formed payload whose proof was rejected.
+async fn verify_deep_ali_full_handler(
+    State(state): State<AppState>,
+    Json(req): Json<deep_ali_identity_wire::WireIdentityProof>,
+) -> impl IntoResponse {
+    let (out, num_queries) = match req.decode(state.deep_ali_fri_queries) {
+        Ok(v) => v,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, Json(VerifyVerdict::from_wire(e))).into_response();
+        }
+    };
+    let mut challenger =
+        oracle_layer::fri_protocol::Challenger::new(p3_baby_bear::default_babybear_poseidon2_16());
+    match deep_ali_identity::verify_identity_bound(&out, &mut challenger, num_queries) {
+        Ok(()) => (StatusCode::OK, Json(VerifyVerdict::Ok { num_queries })).into_response(),
+        Err(e) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(VerifyVerdict::from_identity(e)),
+        )
+            .into_response(),
+    }
 }
 
 fn prover_round(oracle: &impl MleOracle<F>, prefix: &[F]) -> [F; 2] {
@@ -433,6 +521,7 @@ mod tests {
             proving_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(16))),
             owsl_status_path: Some(owsl_path),
+            deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
         };
 
         let req = ProofRequest {
@@ -568,6 +657,97 @@ mod tests {
             !sumcheck_verify(&proof, &mut wrong_challenger, &oracle),
             "verifying with a transcript seeded from different public inputs must fail"
         );
+    }
+    #[tokio::test]
+    async fn deep_ali_http_route_rejects_zero_and_reduced_query_counts() {
+        use crate::deep_ali_wire::WireBoundProof;
+        use p3_baby_bear::default_babybear_poseidon2_16;
+
+        let quotient: Vec<BabyBear> = (1u64..=4).map(BabyBear::from_u64).collect();
+        let mut prover_challenger =
+            oracle_layer::fri_protocol::Challenger::new(default_babybear_poseidon2_16());
+        let out = deep_ali_fri::deep_ali_fri_prove_bound(
+            &quotient,
+            &[BabyBear::from_u64(31)],
+            8,
+            &mut prover_challenger,
+            4,
+        )
+        .expect("honest bound proof");
+        let valid_wire = WireBoundProof::encode(&out).expect("encode");
+
+        let state = AppState {
+            proving_permits: Arc::new(Semaphore::new(1)),
+            edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
+            owsl_status_path: None,
+            deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+        };
+
+        let mut zero = valid_wire.clone();
+        zero.num_queries = 0;
+        zero.proof.query_proofs.clear();
+        zero.proof.query_indices.clear();
+        let zero_response = verify_deep_ali_handler(State(state.clone()), Json(zero))
+            .await
+            .into_response();
+        assert_eq!(zero_response.status(), StatusCode::BAD_REQUEST);
+
+        let mut reduced = valid_wire.clone();
+        reduced.num_queries = 3;
+        let reduced_response = verify_deep_ali_handler(State(state.clone()), Json(reduced))
+            .await
+            .into_response();
+        assert_eq!(reduced_response.status(), StatusCode::BAD_REQUEST);
+
+        let exact_response = verify_deep_ali_handler(State(state), Json(valid_wire))
+            .await
+            .into_response();
+        assert_eq!(exact_response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn full_identity_http_route_rejects_zero_and_reduced_query_counts() {
+        use crate::deep_ali_identity::prove_identity_bound;
+        use crate::deep_ali_identity_wire::WireIdentityProof;
+        use p3_baby_bear::default_babybear_poseidon2_16;
+        use p3_matrix::dense::RowMajorMatrix;
+
+        let trace = RowMajorMatrix::new((1u64..=16).map(BabyBear::from_u64).collect(), 2);
+        let columns = vec![0usize, 1];
+        let mut prover_challenger =
+            oracle_layer::fri_protocol::Challenger::new(default_babybear_poseidon2_16());
+        let out = prove_identity_bound(&trace, &columns, &mut prover_challenger, 4)
+            .expect("honest identity proof");
+        let valid_wire = WireIdentityProof::encode(&out).expect("encode");
+
+        let state = AppState {
+            proving_permits: Arc::new(Semaphore::new(1)),
+            edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
+            owsl_status_path: None,
+            deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+        };
+
+        let mut zero = valid_wire.clone();
+        zero.base.num_queries = 0;
+        zero.base.proof.query_proofs.clear();
+        zero.base.proof.query_indices.clear();
+        zero.openings.clear();
+        let zero_response = verify_deep_ali_full_handler(State(state.clone()), Json(zero))
+            .await
+            .into_response();
+        assert_eq!(zero_response.status(), StatusCode::BAD_REQUEST);
+
+        let mut reduced = valid_wire.clone();
+        reduced.base.num_queries = 3;
+        let reduced_response = verify_deep_ali_full_handler(State(state.clone()), Json(reduced))
+            .await
+            .into_response();
+        assert_eq!(reduced_response.status(), StatusCode::BAD_REQUEST);
+
+        let exact_response = verify_deep_ali_full_handler(State(state), Json(valid_wire))
+            .await
+            .into_response();
+        assert_eq!(exact_response.status(), StatusCode::OK);
     }
 }
 
