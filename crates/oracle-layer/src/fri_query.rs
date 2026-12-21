@@ -527,13 +527,12 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "FRI requires at least one query")]
     fn zero_query_count_is_rejected() {
         let domain = negation_closed_domain(omega8(), 8);
         let evals = vec![F::ZERO; 8];
         let mut prover_challenger = fresh_challenger();
-        let proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 0);
-        let mut verifier_challenger = fresh_challenger();
-        assert!(!fri_verify(&domain, &proof, &mut verifier_challenger, 0));
+        let _ = fri_prove(evals, domain, &mut prover_challenger, 0);
     }
 
     #[test]
