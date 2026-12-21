@@ -1082,7 +1082,10 @@ pub fn verify_identity_bound<C>(
     num_queries: usize,
 ) -> Result<(), IdentityError>
 where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
 {
     verify_identity_core(
         out.trace_height,
