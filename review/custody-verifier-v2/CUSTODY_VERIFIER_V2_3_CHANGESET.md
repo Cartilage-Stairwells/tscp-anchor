@@ -27,4 +27,4 @@ The receipt workflow now provisions Python 3.12, compiles the verifier and unit-
 - CI execution was independently confirmed by the v2.3 evaluation recorded in PR #112 (run `50671930581`); this changeset document is historical and the merged implementation is at `a2cf1e427cb1f84e2b71ffe2db8a8a612b03b064`.
 - No receipt authenticity or trust-root claim is added.
 - The verifier's LIMITED ceiling remains unchanged where authenticity is not established.
-- No VERIFIED promotion, release, merge, or formal TSCP Condition D closure is asserted or authorized by this changeset.
+- No VERIFIED promotion, release, or formal TSCP Condition D closure is asserted or authorized by this changeset. The implementation merge is recorded above; this changeset document itself does not grant authority.
