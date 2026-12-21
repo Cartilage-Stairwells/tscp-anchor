@@ -131,6 +131,8 @@ fn build_router(state: AppState, max_request_bytes: usize) -> Router {
 #[derive(Clone)]
 struct AppState {
     proving_permits: Arc<Semaphore>,
+    /// Non-blocking admission ceiling for concurrent DEEP-ALI verification requests.
+    verification_permits: Arc<Semaphore>,
     pub edia_agent: std::sync::Arc<tokio::sync::Mutex<edia::EdiaAgent>>,
     /// Issue #47 injection point: when Some, prove_handler gates OWSL on
     /// this status file instead of the process-global default path.
@@ -253,9 +255,12 @@ async fn main() {
             .unwrap_or_else(|e| panic!("{e}"));
     let max_trace_width =
         u64::try_from(max_trace_width).expect("TSCP_MAX_TRACE_WIDTH must fit u64");
+    let max_concurrent_verifications =
+        required_positive_usize("TSCP_MAX_CONCURRENT_VERIFICATIONS");
 
     let state = AppState {
         proving_permits: Arc::new(Semaphore::new(4)), // max 4 concurrent proofs; tune as needed
+        verification_permits: Arc::new(Semaphore::new(max_concurrent_verifications)),
         edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(16))),
         owsl_status_path: None,
         deep_ali_fri_queries,
@@ -294,6 +299,18 @@ async fn verify_deep_ali_handler(
     State(state): State<AppState>,
     Json(req): Json<WireBoundedProof>,
 ) -> impl IntoResponse {
+    let _verification_permit = match state.verification_permits.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(VerifyVerdict::Wire {
+                    error: "verification capacity is currently exhausted".to_string(),
+                }),
+            )
+                .into_response();
+        }
+    };
     // The degree bound is read from verifier-owned context, never from the
     // request. `decode_bounded` uses it to derive the terminal shape the proof
     // must match, and the verifier uses it again to judge the degree claim, so a
@@ -351,6 +368,18 @@ async fn verify_deep_ali_full_handler(
     State(state): State<AppState>,
     Json(req): Json<deep_ali_identity_wire::WireIdentityDegreeBound>,
 ) -> impl IntoResponse {
+    let _verification_permit = match state.verification_permits.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(VerifyVerdict::Wire {
+                    error: "verification capacity is currently exhausted".to_string(),
+                }),
+            )
+                .into_response();
+        }
+    };
     // These are protocol policy, not prover-selected metadata. Check them before
     // the decoder allocates trace rows or accepts a prover-selected column set.
     if req.trace_width == 0 || req.trace_width > state.max_trace_width {
@@ -963,6 +992,7 @@ mod tests {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -1032,6 +1062,7 @@ mod tests {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -1215,6 +1246,7 @@ mod tests {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -1322,6 +1354,7 @@ mod golden_check {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -1344,6 +1377,7 @@ mod golden_check {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -1390,6 +1424,7 @@ mod golden_check {
     fn bounded_app() -> Router {
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
