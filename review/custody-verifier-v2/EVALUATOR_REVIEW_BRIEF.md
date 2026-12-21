@@ -1,10 +1,10 @@
 # Independent Evaluator Review Brief — Custody Receipt Verifier v2.1
 
-**Status:** DRAFT — FOR INDEPENDENT REVIEW; NOT AN APPROVAL OR PROMOTION RECORD
+**Status:** REVIEW COMPLETED — HISTORICAL REVIEW BRIEF; NOT AN APPROVAL OR PROMOTION RECORD
 **Repository:** `Cartilage-Stairwells/tscp-anchor`
-**Review branch:** `repair/custody-verifier-v2`
+**Implementation branch:** `repair/custody-verifier-v2.3` (merged via PR #112)
 **Baseline commit:** `3fee345dedd73d9ea3d9f7103dc49170ff8ac54f`
-**Implementation status:** local, uncommitted changes; no commit, push, merge, release, or promotion
+**Implementation status:** merged to `master` by PR #112 at `a2cf1e427cb1f84e2b71ffe2db8a8a612b03b064`; post-merge depth hardening review documented by PR #114 at `b277e7a5c474c4218fc7b640e58e3b60ee24c591`
 **Requested review:** independent technical review of the complete changeset, including strict JSON parser hardening and regression tests.
 
 ## 1. Review objective
@@ -129,4 +129,6 @@ Return:
 
 This brief authorizes review only. It does not authorize edits to frozen artifacts, commits, pushes, merges, releases, or promotion. Any requested remediation must be returned as findings for separate authorization.
 
-**Disposition at dispatch:** REVIEW_REQUESTED / IMPLEMENTATION_NOT_INDEPENDENTLY_VERIFIED / PROMOTION_NOT_AUTHORIZED.
+**Disposition at dispatch (historical):** REVIEW_REQUESTED / IMPLEMENTATION_NOT_INDEPENDENTLY_VERIFIED / PROMOTION_NOT_AUTHORIZED.
+
+**Outcome:** Independent v2.2/v2.3 review and post-merge depth-limit review are recorded in the companion evaluator reports. PR #112 merged the implementation; PR #114 added the post-merge depth review. Trust-root authenticity remains NOT_ESTABLISHED and VERIFIED promotion remains NOT_AUTHORIZED.
