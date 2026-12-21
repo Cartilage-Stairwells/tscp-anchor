@@ -15,9 +15,7 @@ fn is_canonical_domain(domain: &[BabyBear]) -> bool {
         return false;
     }
     let omega = domain[1];
-    if omega.exp_u64(n as u64) != BabyBear::ONE
-        || omega.exp_u64((n / 2) as u64) != -BabyBear::ONE
-    {
+    if omega.exp_u64(n as u64) != BabyBear::ONE || omega.exp_u64((n / 2) as u64) != -BabyBear::ONE {
         return false;
     }
     let mut expected = BabyBear::ONE;
