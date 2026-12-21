@@ -28,7 +28,7 @@ p3-commit.workspace = true
 p3-fri.workspace = true
 p3-dft.workspace = true
 p3-util.workspace = true
-itertools = "0.12"
+itertools = "0.14"
 batch-merkle = { path = "../batch-merkle" }
 
 [dev-dependencies]
