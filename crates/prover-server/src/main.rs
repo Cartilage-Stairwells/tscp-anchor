@@ -61,6 +61,23 @@ fn required_positive_usize(var: &str) -> usize {
     parse_positive_usize(var, &raw).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// Parse the verifier-owned FRI query count. The candidate transcript profile
+/// encodes this count as one BabyBear element, so it must be below the field
+/// order. This is an encoding ceiling, not a distinct-query requirement:
+/// query indices remain sampled independently with replacement.
+fn parse_fri_query_count(raw: &str) -> Result<NonZeroUsize, String> {
+    let count = parse_positive_usize("TSCP_DEEP_ALI_FRI_QUERIES", raw)?;
+    let encoded = u64::try_from(count)
+        .map_err(|_| "TSCP_DEEP_ALI_FRI_QUERIES does not fit u64".to_string())?;
+    if encoded >= BabyBear::ORDER_U64 {
+        return Err(format!(
+            "TSCP_DEEP_ALI_FRI_QUERIES must be below the BabyBear field order ({}) because the transcript profile encodes it as one field element; this is not a distinct-query requirement",
+            BabyBear::ORDER_U64
+        ));
+    }
+    Ok(NonZeroUsize::new(count).expect("parse_positive_usize rejects zero"))
+}
+
 /// Parse the verifier-owned identity column list. The order is protocol-significant
 /// because columns are absorbed into the Fiat-Shamir transcript in that order.
 fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<Vec<u32>, String> {
@@ -183,12 +200,10 @@ async fn main() {
     // No implicit or proof-selected query count: deployment must supply the
     // verifier-owned protocol parameter explicitly. Startup fails closed if
     // it is absent, zero, or not a usize.
-    let deep_ali_fri_queries = std::env::var("TSCP_DEEP_ALI_FRI_QUERIES")
-        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be set by the verifier operator")
-        .parse::<usize>()
-        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be a positive usize");
-    let deep_ali_fri_queries = NonZeroUsize::new(deep_ali_fri_queries)
-        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be greater than zero");
+    let raw_deep_ali_fri_queries = std::env::var("TSCP_DEEP_ALI_FRI_QUERIES")
+        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be set by the verifier operator");
+    let deep_ali_fri_queries =
+        parse_fri_query_count(&raw_deep_ali_fri_queries).unwrap_or_else(|e| panic!("{e}"));
 
     // Resource admission policy. Same discipline as the query count: the
     // mechanism is implemented, the values are the operator's, and startup
