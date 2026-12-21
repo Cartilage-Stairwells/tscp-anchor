@@ -48,7 +48,7 @@ use oracle_layer::merkle::Commitment;
 use p3_baby_bear::BabyBear;
 use p3_challenger::{CanObserve, CanSample, CanSampleUniformBits, FieldChallenger};
 use p3_commit::{BatchOpeningRef, Mmcs};
-use p3_field::PrimeCharacteristicRing;
+use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::{Dimensions, Matrix};
 
@@ -945,12 +945,14 @@ where
 
     // A repeated point collapses the identity sum: prod_others vanishes for
     // every copy, so distinctness is a soundness condition, not hygiene.
-    for i in 0..queries.len() {
-        for j in (i + 1)..queries.len() {
-            if queries[i].point == queries[j].point {
-                return Err(IdentityError::DuplicateDeepPoint { i, j });
-            }
+    // Keep the first occurrence and detect duplicates in O(n log n) time.
+    let mut first_by_value = std::collections::BTreeMap::new();
+    for (j, query) in queries.iter().enumerate() {
+        let value = query.point.as_canonical_u32();
+        if let Some(i) = first_by_value.get(&value) {
+            return Err(IdentityError::DuplicateDeepPoint { i: *i, j });
         }
+        first_by_value.insert(value, j);
     }
 
     let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
