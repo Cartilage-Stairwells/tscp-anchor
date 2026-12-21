@@ -5,4 +5,4 @@ edition = "2024"
 
 [dependencies]
 rayon = "1.10"
-rand = "0.8"
+rand = "0.10"
