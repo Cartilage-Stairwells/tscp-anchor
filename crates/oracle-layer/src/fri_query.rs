@@ -1500,7 +1500,14 @@ where
         return None;
     }
 
-    observe_fri_profile(challenger, true, domain, terminal_len, degree_bound, num_queries);
+    observe_fri_profile(
+        challenger,
+        true,
+        domain,
+        terminal_len,
+        degree_bound,
+        num_queries,
+    );
     challenger.observe(proof.roots[0].clone());
     let mut betas = Vec::with_capacity(rounds);
     for r in 0..rounds {
