@@ -108,6 +108,12 @@ class AlgorithmTelemetryAdmissionTests(unittest.TestCase):
         self.assertEqual(result.disposition, "LIMITED")
         self.assertFalse(any(code.startswith("E_ALGORITHM_TELEMETRY_") for code in result.reason_codes))
 
+    def test_declared_bundle_remains_producer_reported(self):
+        path, _ = make_telemetry_case(self.root, "DECLARED")
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "LIMITED")
+        self.assertFalse(any(code.startswith("E_ALGORITHM_TELEMETRY_") for code in result.reason_codes))
+
     def test_manifest_tamper_rejected(self):
         path, _ = make_telemetry_case(self.root)
         target = self.root / "telemetry" / "manifest.json"

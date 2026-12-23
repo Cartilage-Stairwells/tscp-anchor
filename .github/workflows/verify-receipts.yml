@@ -16,6 +16,8 @@ jobs:
         run: python -m py_compile tests/custody/verify_custody_receipts.py tests/custody/unit/test_verifier_v2.py tests/custody/unit/test_algorithm_telemetry_bundle.py
       - name: Run custody mutation and regression suite
         run: python tests/custody/mutation_tests.py
+      - name: Run algorithm telemetry bundle admission tests
+        run: python tests/custody/unit/test_algorithm_telemetry_bundle.py
       - name: Verify immutable receipt fixture manifest
         run: python tests/custody/verify_custody_receipts.py
       - uses: actions/setup-node@v4
