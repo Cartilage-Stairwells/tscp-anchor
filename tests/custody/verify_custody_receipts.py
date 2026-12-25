@@ -31,6 +31,7 @@ INVARIANTS = {
 }
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
+CANONICAL_ALGORITHM_ID = re.compile(r"^algo/[a-z0-9-]+@[0-9]+$")
 RECEIPT_REQUIRED = {
     "schema_version", "receipt_id", "receipt_class", "subject", "execution",
     "claim", "build", "evidence_refs", "gate_refs", "lifecycle_ref",
@@ -411,6 +412,12 @@ def _verify_algorithm_telemetry_bundle(
 
     subject = bridge.get("subject")
     identity = manifest["identity"]
+    required_identity_fields = ("hostId", "canonical", "adapterId", "poolEndpointId")
+    if (not all(_nonempty(identity.get(key)) for key in required_identity_fields)
+            or not CANONICAL_ALGORITHM_ID.fullmatch(identity.get("canonical", ""))):
+        result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
+                   f"Canonical bundle identity fields are missing, malformed, or non-string: {evidence_id}")
+        return
     expected_origin = (
         "SYNTHETIC_TEST_ONLY"
         if manifest["evidenceClass"] == "SYNTHETIC_FIXTURE"
