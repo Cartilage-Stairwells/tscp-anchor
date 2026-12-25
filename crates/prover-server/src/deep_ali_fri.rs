@@ -121,6 +121,18 @@ pub(crate) fn two_adic_domain(n: usize) -> Vec<BabyBear> {
     (0..n as u64).map(|i| omega.exp_u64(i)).collect()
 }
 
+/// Return the first non-canonical element index without allocating a second
+/// domain-sized vector. Invalid domain shapes are rejected at index zero.
+pub(crate) fn canonical_domain_mismatch(domain: &[BabyBear]) -> Option<usize> {
+    if !domain_shape_ok(domain.len()) {
+        return Some(0);
+    }
+    let omega = primitive_root(domain.len());
+    domain.iter().enumerate().find_map(|(index, &claimed)| {
+        (claimed != omega.exp_u64(index as u64)).then_some(index)
+    })
+}
+
 fn codeword_domain_contains(point: BabyBear, domain_size: usize) -> bool {
     point.exp_u64(domain_size as u64) == BabyBear::ONE
 }
@@ -398,11 +410,8 @@ pub fn deep_ali_fri_verify_degree_bounded(
             domain_len: out.domain.len(),
         });
     }
-    let canonical = two_adic_domain(out.domain_size);
-    for (index, (claimed, expected)) in out.domain.iter().zip(canonical.iter()).enumerate() {
-        if claimed != expected {
-            return Err(BoundError::DomainNotCanonical { index });
-        }
+    if let Some(index) = canonical_domain_mismatch(&out.domain) {
+        return Err(BoundError::DomainNotCanonical { index });
     }
 
     check_points_out_of_domain(&out.deep_points, out.trace_height)?;
@@ -1740,6 +1749,17 @@ mod bound_tests {
             deep_ali_fri_verify_bound(&out, &mut verifier_ch, 4),
             Err(BoundError::PointInTraceDomain { index: 0 })
         );
+    }
+
+    #[test]
+    fn canonical_domain_check_is_allocation_free_and_reports_first_mismatch() {
+        let domain = two_adic_domain(16);
+        assert_eq!(canonical_domain_mismatch(&domain), None);
+
+        let mut tampered = domain;
+        tampered[7] += BabyBear::ONE;
+        assert_eq!(canonical_domain_mismatch(&tampered), Some(7));
+        assert_eq!(canonical_domain_mismatch(&[]), Some(0));
     }
 
     #[test]
