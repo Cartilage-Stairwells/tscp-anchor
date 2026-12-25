@@ -87,6 +87,51 @@ def rebind_wrapper(parent_path: Path, root: Path, mutate):
     write_json(parent_path, parent)
 
 
+def mutate_identity_bundle(parent_path: Path, root: Path, field: str, value, *, remove=False):
+    manifest_path = root / "telemetry" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    if remove:
+        manifest["identity"].pop(field, None)
+    else:
+        manifest["identity"][field] = value
+
+    subject_fields = {
+        "hostId": "host_id",
+        "canonical": "canonical",
+        "adapterId": "adapter_id",
+        "poolEndpointId": "pool_endpoint_id",
+    }
+    receipt_path = root / "telemetry" / "receipt.json"
+    receipt = json.loads(receipt_path.read_text())
+    subject_key = subject_fields[field]
+    if remove:
+        receipt["subject"].pop(subject_key, None)
+    else:
+        receipt["subject"][subject_key] = value
+
+    receipt_by_role = {item["record_type"]: item for item in receipt["records"]}
+    for manifest_ref in manifest["records"]:
+        record_path = root / "telemetry" / "evidence" / manifest_ref["path"]
+        record = json.loads(record_path.read_text())
+        if remove:
+            record["subject"].pop(field, None)
+        else:
+            record["subject"][field] = value
+        digest = write_json(record_path, record)
+        manifest_ref["sha256"] = digest
+        receipt_by_role[manifest_ref["role"]]["sha256"] = digest
+
+    manifest_digest = write_json(manifest_path, manifest)
+    receipt["bundle_manifest_sha256"] = manifest_digest
+    receipt_digest = write_json(receipt_path, receipt)
+
+    def update_wrapper(wrapper):
+        wrapper["payload"]["manifest_sha256"] = manifest_digest
+        wrapper["payload"]["receipt_sha256"] = receipt_digest
+
+    rebind_wrapper(parent_path, root, update_wrapper)
+
+
 class AlgorithmTelemetryAdmissionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -150,6 +195,39 @@ class AlgorithmTelemetryAdmissionTests(unittest.TestCase):
         result = verify_receipt(path, self.root)
         self.assertEqual(result.disposition, "FAILED")
         self.assertIn("E_IDENTITY_MISMATCH", result.reason_codes)
+
+
+    def test_missing_telemetry_identity_fields_rejected_after_digest_rebinding(self):
+        for field in ("hostId", "canonical", "adapterId", "poolEndpointId"):
+            with self.subTest(field=field):
+                case_root = self.root / ("missing-" + field)
+                case_root.mkdir()
+                path, _ = make_telemetry_case(case_root)
+                mutate_identity_bundle(path, case_root, field, None, remove=True)
+                result = verify_receipt(path, case_root)
+                self.assertEqual(result.disposition, "FAILED")
+                self.assertIn("E_ALGORITHM_TELEMETRY_SCHEMA", result.reason_codes)
+
+    def test_non_string_and_empty_telemetry_identity_fields_rejected(self):
+        for field in ("hostId", "canonical", "adapterId", "poolEndpointId"):
+            for value in (7, ""):
+                with self.subTest(field=field, value=value):
+                    case_root = self.root / ("invalid-" + field + "-" + str(value))
+                    case_root.mkdir()
+                    path, _ = make_telemetry_case(case_root)
+                    mutate_identity_bundle(path, case_root, field, value)
+                    result = verify_receipt(path, case_root)
+                    self.assertEqual(result.disposition, "FAILED")
+                    self.assertIn("E_ALGORITHM_TELEMETRY_SCHEMA", result.reason_codes)
+
+    def test_noncanonical_algorithm_identifier_rejected(self):
+        case_root = self.root / "malformed-canonical"
+        case_root.mkdir()
+        path, _ = make_telemetry_case(case_root)
+        mutate_identity_bundle(path, case_root, "canonical", "etchash@1")
+        result = verify_receipt(path, case_root)
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_SCHEMA", result.reason_codes)
 
 
 if __name__ == "__main__":
