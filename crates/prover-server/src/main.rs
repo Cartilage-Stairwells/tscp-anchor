@@ -61,11 +61,29 @@ fn required_positive_usize(var: &str) -> usize {
     parse_positive_usize(var, &raw).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// Parse the verifier-owned FRI query count. The candidate transcript profile
-/// encodes this count as one BabyBear element, so it must be below the field
-/// order. This is an encoding ceiling, not a distinct-query requirement:
-/// query indices remain sampled independently with replacement.
-fn parse_fri_query_count(raw: &str) -> Result<NonZeroUsize, String> {
+/// Parse the operator-owned maximum FRI query count. The candidate transcript
+/// profile encodes the count as one BabyBear element, so the ceiling must be
+/// below the field order. This is a resource ceiling, not a distinct-query
+/// requirement: query indices remain sampled independently with replacement.
+fn parse_fri_query_limit(raw: &str) -> Result<NonZeroUsize, String> {
+    let limit = parse_positive_usize("TSCP_MAX_FRI_QUERIES", raw)?;
+    let encoded = u64::try_from(limit)
+        .map_err(|_| "TSCP_MAX_FRI_QUERIES does not fit u64".to_string())?;
+    if encoded >= BabyBear::ORDER_U64 {
+        return Err(format!(
+            "TSCP_MAX_FRI_QUERIES must be below the BabyBear field order ({})",
+            BabyBear::ORDER_U64
+        ));
+    }
+    Ok(NonZeroUsize::new(limit).expect("parse_positive_usize rejects zero"))
+}
+
+/// Parse the verifier-owned FRI query count against the operator's practical
+/// resource ceiling and the transcript's field-encoding ceiling.
+fn parse_fri_query_count(
+    raw: &str,
+    max_queries: NonZeroUsize,
+) -> Result<NonZeroUsize, String> {
     let count = parse_positive_usize("TSCP_DEEP_ALI_FRI_QUERIES", raw)?;
     let encoded = u64::try_from(count)
         .map_err(|_| "TSCP_DEEP_ALI_FRI_QUERIES does not fit u64".to_string())?;
@@ -73,6 +91,12 @@ fn parse_fri_query_count(raw: &str) -> Result<NonZeroUsize, String> {
         return Err(format!(
             "TSCP_DEEP_ALI_FRI_QUERIES must be below the BabyBear field order ({}) because the transcript profile encodes it as one field element; this is not a distinct-query requirement",
             BabyBear::ORDER_U64
+        ));
+    }
+    if count > max_queries.get() {
+        return Err(format!(
+            "TSCP_DEEP_ALI_FRI_QUERIES ({count}) must not exceed TSCP_MAX_FRI_QUERIES ({})",
+            max_queries.get()
         ));
     }
     Ok(NonZeroUsize::new(count).expect("parse_positive_usize rejects zero"))
@@ -238,13 +262,17 @@ async fn main() {
     );
     let _ = &pcs; // PCS constructed for future opening/commitment phase; not yet used by prove_handler.
 
-    // No implicit or proof-selected query count: deployment must supply the
-    // verifier-owned protocol parameter explicitly. Startup fails closed if
-    // it is absent, zero, or not a usize.
+    // No implicit or proof-selected query count or resource ceiling:
+    // deployment supplies both values, and startup fails closed if the count
+    // exceeds the operator-owned ceiling or the transcript encoding limit.
+    let raw_max_fri_queries = std::env::var("TSCP_MAX_FRI_QUERIES")
+        .expect("TSCP_MAX_FRI_QUERIES must be set by the verifier operator");
+    let max_fri_queries =
+        parse_fri_query_limit(&raw_max_fri_queries).unwrap_or_else(|e| panic!("{e}"));
     let raw_deep_ali_fri_queries = std::env::var("TSCP_DEEP_ALI_FRI_QUERIES")
         .expect("TSCP_DEEP_ALI_FRI_QUERIES must be set by the verifier operator");
-    let deep_ali_fri_queries =
-        parse_fri_query_count(&raw_deep_ali_fri_queries).unwrap_or_else(|e| panic!("{e}"));
+    let deep_ali_fri_queries = parse_fri_query_count(&raw_deep_ali_fri_queries, max_fri_queries)
+        .unwrap_or_else(|e| panic!("{e}"));
 
     // Resource admission policy. Same discipline as the query count: the
     // mechanism is implemented, the values are the operator's, and startup
@@ -1308,21 +1336,38 @@ mod golden_check {
     use super::*;
 
     #[test]
-    fn fri_query_count_enforces_the_profile_encoding_ceiling() {
+    fn fri_query_count_enforces_operator_and_profile_ceilings() {
         let field_order = usize::try_from(BabyBear::ORDER_U64).expect("field order fits usize");
+        let practical_limit = NonZeroUsize::new(32).unwrap();
         assert_eq!(
-            parse_fri_query_count("1"),
+            parse_fri_query_count("1", practical_limit),
             Ok(NonZeroUsize::new(1).unwrap())
         );
         assert_eq!(
-            parse_fri_query_count(&(field_order - 1).to_string()),
+            parse_fri_query_count("32", practical_limit),
+            Ok(practical_limit)
+        );
+        assert!(parse_fri_query_count("33", practical_limit)
+            .unwrap_err()
+            .contains("TSCP_MAX_FRI_QUERIES"));
+        assert_eq!(
+            parse_fri_query_count(
+                &(field_order - 1).to_string(),
+                NonZeroUsize::new(field_order - 1).unwrap()
+            ),
             Ok(NonZeroUsize::new(field_order - 1).unwrap())
         );
-        assert!(parse_fri_query_count(&field_order.to_string())
-            .unwrap_err()
-            .contains("not a distinct-query requirement"));
-        assert!(parse_fri_query_count("0").is_err());
-        assert!(parse_fri_query_count("not-a-number").is_err());
+        assert!(parse_fri_query_count(
+            &field_order.to_string(),
+            NonZeroUsize::new(field_order - 1).unwrap()
+        )
+        .unwrap_err()
+        .contains("not a distinct-query requirement"));
+        assert!(parse_fri_query_count("0", practical_limit).is_err());
+        assert!(parse_fri_query_count("not-a-number", practical_limit).is_err());
+        assert!(parse_fri_query_limit("0").is_err());
+        assert!(parse_fri_query_limit("not-a-number").is_err());
+        assert!(parse_fri_query_limit(&field_order.to_string()).is_err());
     }
 
     #[test]
