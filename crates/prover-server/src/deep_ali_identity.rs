@@ -1833,8 +1833,7 @@ mod binding_repair_tests {
         let rejected = BabyBear::ONE;
         assert!(trace_domain_contains(rejected, 16));
         let mut challenger = ScriptedSampler {
-            values: std::iter::repeat_n(rejected, MAX_CHALLENGE_SAMPLING_ATTEMPTS)
-                .collect(),
+            values: std::iter::repeat_n(rejected, MAX_CHALLENGE_SAMPLING_ATTEMPTS).collect(),
             samples: 0,
         };
 
@@ -1851,8 +1850,7 @@ mod binding_repair_tests {
     #[test]
     fn nonzero_sampler_fails_closed_after_its_attempt_budget() {
         let mut challenger = ScriptedSampler {
-            values: std::iter::repeat_n(BabyBear::ZERO, MAX_CHALLENGE_SAMPLING_ATTEMPTS)
-                .collect(),
+            values: std::iter::repeat_n(BabyBear::ZERO, MAX_CHALLENGE_SAMPLING_ATTEMPTS).collect(),
             samples: 0,
         };
 
