@@ -394,18 +394,9 @@ async fn verify_deep_ali_full_handler(
     State(state): State<AppState>,
     Json(req): Json<deep_ali_identity_wire::WireIdentityDegreeBound>,
 ) -> impl IntoResponse {
-    let _verification_permit = match state.verification_permits.clone().try_acquire_owned() {
-        Ok(permit) => permit,
-        Err(_) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(VerifyVerdict::Wire {
-                    error: "verification capacity is currently exhausted".to_string(),
-                }),
-            )
-                .into_response();
-        }
-    };
+    // The route-level verification_admission middleware owns the permit
+    // across JSON extraction and this handler. Do not acquire a second permit
+    // here: that would halve effective capacity and reject all work at capacity 1.
     // These are protocol policy, not prover-selected metadata. Check them before
     // the decoder allocates trace rows or accepts a prover-selected column set.
     if req.trace_width == 0 || req.trace_width > state.max_trace_width {
@@ -1099,7 +1090,7 @@ mod tests {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
-            verification_permits: Arc::new(Semaphore::new(4)),
+            verification_permits: Arc::new(Semaphore::new(1)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
