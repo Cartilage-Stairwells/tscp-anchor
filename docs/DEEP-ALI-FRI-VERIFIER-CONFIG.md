@@ -13,7 +13,7 @@ There is deliberately no default. The server refuses to start if either variable
 
 The candidate profile encodes the query count as one BabyBear field element. Startup therefore also rejects values greater than or equal to the BabyBear field order. This is an encoding ceiling, **not** a distinct-query requirement: FRI query indices are independently sampled with replacement. It is not a practical per-request resource cap; operators must choose a query count appropriate to the service's resource budget.
 
-`TSCP_MAX_CONCURRENT_VERIFICATIONS` is a positive startup-required service setting. Both DEEP-ALI verification routes use a shared, non-blocking semaphore before proof decoding and cryptographic verification. When all permits are occupied, the route returns HTTP 503 rather than queueing additional verification work. The request body has already passed Axum's configured body-size limit and JSON extraction before the handler can acquire a permit; this setting bounds concurrent verification work, not concurrent body parsing or socket reads.
+`TSCP_MAX_CONCURRENT_VERIFICATIONS` is a positive startup-required service setting. Both DEEP-ALI verification routes acquire a shared, non-blocking semaphore in route middleware before the handler's JSON extractor runs. The permit remains held while Axum enforces the configured body-size limit, deserializes the request, and performs verification. When all permits are occupied, the route returns HTTP 503 rather than queueing additional admitted requests. This bounds concurrent JSON extraction and verification work; it does not bound connection acceptance, socket buffering, or buffering performed by an upstream proxy.
 
 For new profile-bound FRI paths, query indices use `p3_challenger 0.6.1` `CanSampleUniformBits::<true>` over the power-of-two domain width. This API performs rejection sampling when needed to preserve exact uniformity. Historical v1 compatibility remains separate and retains the original field-sample modulo mapping and one challenge per query.
 
@@ -29,7 +29,7 @@ Tests use 4 as a fixture value only; it is not a recommended production security
 
 ## Remaining service-boundary work
 
-The query-count setting currently has only the BabyBear field-encoding ceiling, not a practical operator-enforced maximum. The shared semaphore is acquired after JSON extraction, so it does not bound concurrent request-body parsing or socket reads. The identity DEEP-point and nonzero-alpha rejection loops also do not yet have explicit attempt ceilings. The verifier's duplicate-point checks include quadratic scans. These are open resource-admission and denial-of-service hardening items; no claim of complete service-boundary enforcement is made.
+The query-count setting currently has only the BabyBear field-encoding ceiling, not a practical operator-enforced maximum. The route semaphore bounds the number of requests concurrently undergoing JSON extraction and verification, but does not bound connection acceptance, socket buffering, or upstream proxy buffering. The identity DEEP-point and nonzero-alpha rejection loops also do not yet have explicit attempt ceilings. The two DEEP-point duplicate checks now use ordered-map lookups (O(n log n)); other membership scans and operator-configured maximum widths still require review. These remain open resource-admission and denial-of-service hardening items; no claim of complete service-boundary enforcement is made.
 
 ## Validation status
 
