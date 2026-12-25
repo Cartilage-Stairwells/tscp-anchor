@@ -13,6 +13,7 @@ use std::num::NonZeroUsize;
 use crate::deep_ali_identity::{
     IdentityBoundOutput, IdentityDegreeBoundOutput, IdentityQuery, TraceCommitment, TraceRowOpening,
 };
+use crate::deep_ali_fri::{admit_domain_size, domain_shape_ok, VerifierLimits};
 use crate::deep_ali_wire::{WireBoundProof, WireBoundedProof, WireError, WireOpening};
 use batch_merkle::BatchMerkle;
 use p3_baby_bear::BabyBear;
@@ -53,6 +54,72 @@ fn canonical(value: BabyBear, field: &'static str, index: usize) -> Result<u32, 
         });
     }
     Ok(v)
+}
+
+/// Reject malformed identity-opening shapes before the base decoder allocates
+/// the FRI domain, Merkle caps, and query openings. The base decoder repeats
+/// domain admission and remains the authority for all base-proof validation.
+fn preflight_trace_openings(
+    domain_size_wire: u64,
+    trace_width_wire: u64,
+    trace_commitment_len: usize,
+    openings: &[WireTraceOpening],
+    required_queries: NonZeroUsize,
+    limits: VerifierLimits,
+) -> Result<usize, WireError> {
+    let domain_size =
+        usize::try_from(domain_size_wire).map_err(|_| WireError::LengthOverflow {
+            field: "domain_size",
+        })?;
+    if !domain_shape_ok(domain_size) {
+        return Err(WireError::BadDomainSize(domain_size_wire));
+    }
+    if admit_domain_size(domain_size, limits).is_none() {
+        return Err(WireError::DomainExceedsLimit {
+            declared: domain_size_wire,
+            max: limits.max_domain_size,
+        });
+    }
+
+    if openings.len() != required_queries.get() {
+        return Err(WireError::QueryCountMismatch {
+            declared: required_queries.get(),
+            transported: openings.len(),
+        });
+    }
+    let trace_width =
+        usize::try_from(trace_width_wire).map_err(|_| WireError::LengthOverflow {
+            field: "trace width",
+        })?;
+    if trace_width == 0 {
+        return Err(WireError::TraceWidthZero);
+    }
+    if trace_commitment_len != 1 {
+        return Err(WireError::TraceCommitmentCapShape {
+            digests: trace_commitment_len,
+        });
+    }
+
+    let expected_path_len = domain_size.trailing_zeros() as usize;
+    for (position, opening) in openings.iter().enumerate() {
+        if opening.row.len() != trace_width {
+            return Err(WireError::TraceOpeningShape {
+                position,
+                field: "row elements",
+                expected: trace_width,
+                got: opening.row.len(),
+            });
+        }
+        if opening.proof_digests.len() != expected_path_len {
+            return Err(WireError::TraceOpeningShape {
+                position,
+                field: "Merkle path digests",
+                expected: expected_path_len,
+                got: opening.proof_digests.len(),
+            });
+        }
+    }
+    Ok(trace_width)
 }
 
 impl WireIdentityProof {
@@ -141,47 +208,19 @@ impl WireIdentityProof {
         required_queries: NonZeroUsize,
         limits: crate::deep_ali_fri::VerifierLimits,
     ) -> Result<(IdentityBoundOutput, usize), WireError> {
-        // Inherits the base decoder's admission-before-allocation gate.
+        // Preflight all identity-opening shapes before the base decoder can
+        // allocate the FRI domain, Merkle caps, or query-opening structures.
+        let trace_width = preflight_trace_openings(
+            self.base.domain_size,
+            self.trace_width,
+            self.trace_commitment.len(),
+            &self.openings,
+            required_queries,
+            limits,
+        )?;
         let (base, num_queries) = self.base.decode(required_queries, limits)?;
-        if self.openings.len() != required_queries.get() {
-            return Err(WireError::QueryCountMismatch {
-                declared: required_queries.get(),
-                transported: self.openings.len(),
-            });
-        }
 
         let order = BabyBear::ORDER_U64 as u32;
-        let trace_width =
-            usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
-                field: "trace width",
-            })?;
-        if trace_width == 0 {
-            return Err(WireError::TraceWidthZero);
-        }
-        if self.trace_commitment.len() != 1 {
-            return Err(WireError::TraceCommitmentCapShape {
-                digests: self.trace_commitment.len(),
-            });
-        }
-        let expected_path_len = base.domain_size.trailing_zeros() as usize;
-        for (position, opening) in self.openings.iter().enumerate() {
-            if opening.row.len() != trace_width {
-                return Err(WireError::TraceOpeningShape {
-                    position,
-                    field: "row elements",
-                    expected: trace_width,
-                    got: opening.row.len(),
-                });
-            }
-            if opening.proof_digests.len() != expected_path_len {
-                return Err(WireError::TraceOpeningShape {
-                    position,
-                    field: "Merkle path digests",
-                    expected: expected_path_len,
-                    got: opening.proof_digests.len(),
-                });
-            }
-        }
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
         for digest in &self.trace_commitment {
             let mut cells = [BabyBear::ZERO; 8];
@@ -402,6 +441,24 @@ mod identity_wire_tests {
     }
 
     #[test]
+    fn identity_decoder_preflights_trace_shapes_before_base_proof_decode() {
+        let out = honest();
+        let mut wire = WireIdentityProof::encode(&out).expect("encode");
+        wire.base.proof.roots.clear();
+        wire.openings[0].row.pop();
+        assert!(matches!(
+            wire.decode(
+                NonZeroUsize::new(4).unwrap(),
+                crate::deep_ali_fri::TEST_LIMITS
+            ),
+            Err(WireError::TraceOpeningShape {
+                field: "row elements",
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn trace_opening_count_must_match_verifier_owned_fri_count() {
         let out = honest();
         let mut wire = WireIdentityProof::encode(&out).expect("encode");
@@ -602,6 +659,17 @@ impl WireIdentityDegreeBound {
             .checked_shl(required_log_degree_bound)
             .ok_or(WireError::DegreeBoundShape(required_log_degree_bound))?;
         let terminal_degree_bound = degree_bound.min(trace_height.saturating_sub(1).max(1));
+        // The declared domain has already passed the same arithmetic and
+        // resource admission used by the base decoder. Use it only to derive
+        // the Merkle path shape; the base decoder revalidates it below.
+        let trace_width = preflight_trace_openings(
+            self.base.domain_size,
+            self.trace_width,
+            self.trace_commitment.len(),
+            &self.openings,
+            required_queries,
+            limits,
+        )?;
         let (base, num_queries) = self.base.decode_bounded_with_terminal_degree_bound(
             required_queries,
             limits,
@@ -609,45 +677,7 @@ impl WireIdentityDegreeBound {
             terminal_degree_bound,
         )?;
 
-        if self.openings.len() != required_queries.get() {
-            return Err(WireError::QueryCountMismatch {
-                declared: required_queries.get(),
-                transported: self.openings.len(),
-            });
-        }
-
         let order = BabyBear::ORDER_U64 as u32;
-        let trace_width =
-            usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
-                field: "trace width",
-            })?;
-        if trace_width == 0 {
-            return Err(WireError::TraceWidthZero);
-        }
-        if self.trace_commitment.len() != 1 {
-            return Err(WireError::TraceCommitmentCapShape {
-                digests: self.trace_commitment.len(),
-            });
-        }
-        let expected_path_len = base.domain_size.trailing_zeros() as usize;
-        for (position, opening) in self.openings.iter().enumerate() {
-            if opening.row.len() != trace_width {
-                return Err(WireError::TraceOpeningShape {
-                    position,
-                    field: "row elements",
-                    expected: trace_width,
-                    got: opening.row.len(),
-                });
-            }
-            if opening.proof_digests.len() != expected_path_len {
-                return Err(WireError::TraceOpeningShape {
-                    position,
-                    field: "Merkle path digests",
-                    expected: expected_path_len,
-                    got: opening.proof_digests.len(),
-                });
-            }
-        }
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
         for digest in &self.trace_commitment {
             let mut cells = [BabyBear::ZERO; 8];
@@ -811,6 +841,21 @@ mod bounded_identity_wire_tests {
         assert!(matches!(
             wire.decode(queries(), 3, limits()),
             Err(WireError::TraceCommitmentCapShape { digests: 2 })
+        ));
+    }
+
+    #[test]
+    fn bounded_decoder_preflights_trace_shapes_before_base_proof_decode() {
+        let out = honest_bounded_identity();
+        let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        wire.base.proof.roots.clear();
+        wire.openings[0].row.pop();
+        assert!(matches!(
+            wire.decode(queries(), 3, limits()),
+            Err(WireError::TraceOpeningShape {
+                field: "row elements",
+                ..
+            })
         ));
     }
 
