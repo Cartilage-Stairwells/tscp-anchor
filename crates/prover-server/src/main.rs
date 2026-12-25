@@ -67,8 +67,8 @@ fn required_positive_usize(var: &str) -> usize {
 /// requirement: query indices remain sampled independently with replacement.
 fn parse_fri_query_limit(raw: &str) -> Result<NonZeroUsize, String> {
     let limit = parse_positive_usize("TSCP_MAX_FRI_QUERIES", raw)?;
-    let encoded = u64::try_from(limit)
-        .map_err(|_| "TSCP_MAX_FRI_QUERIES does not fit u64".to_string())?;
+    let encoded =
+        u64::try_from(limit).map_err(|_| "TSCP_MAX_FRI_QUERIES does not fit u64".to_string())?;
     if encoded >= BabyBear::ORDER_U64 {
         return Err(format!(
             "TSCP_MAX_FRI_QUERIES must be below the BabyBear field order ({})",
@@ -80,10 +80,7 @@ fn parse_fri_query_limit(raw: &str) -> Result<NonZeroUsize, String> {
 
 /// Parse the verifier-owned FRI query count against the operator's practical
 /// resource ceiling and the transcript's field-encoding ceiling.
-fn parse_fri_query_count(
-    raw: &str,
-    max_queries: NonZeroUsize,
-) -> Result<NonZeroUsize, String> {
+fn parse_fri_query_count(raw: &str, max_queries: NonZeroUsize) -> Result<NonZeroUsize, String> {
     let count = parse_positive_usize("TSCP_DEEP_ALI_FRI_QUERIES", raw)?;
     let encoded = u64::try_from(count)
         .map_err(|_| "TSCP_DEEP_ALI_FRI_QUERIES does not fit u64".to_string())?;
