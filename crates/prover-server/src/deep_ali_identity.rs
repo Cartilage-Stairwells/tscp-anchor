@@ -209,6 +209,12 @@ pub enum IdentityError {
         position: usize,
         point_index: usize,
     },
+    /// The transcript repeatedly produced values rejected by the sampler.
+    /// Exhaustion fails closed instead of allowing an unbounded loop.
+    ChallengeSamplingExhausted {
+        sampler: &'static str,
+        attempts: usize,
+    },
 }
 
 impl From<BoundError> for IdentityError {
@@ -272,6 +278,10 @@ impl core::fmt::Display for IdentityError {
                 f,
                 "DEEP-ALI identity fails at opening {position} (domain index {point_index})"
             ),
+            IdentityError::ChallengeSamplingExhausted { sampler, attempts } => write!(
+                f,
+                "{sampler} challenge sampler exhausted after {attempts} rejected draws"
+            ),
         }
     }
 }
@@ -315,6 +325,28 @@ fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear
 
 /// Produce a fully bound output: trace committed, weights and FRI challenges
 /// from one stream, quotient built from the trace itself.
+/// Rejection sampling is bounded so pathological challenger behavior cannot
+/// hold a verification permit indefinitely. At the largest supported two-adic
+/// domain, a uniform field draw remains outside the excluded subgroup with
+/// probability greater than 15/16; 128 consecutive rejections are negligible.
+const MAX_CHALLENGE_SAMPLING_ATTEMPTS: usize = 128;
+
+/// Draw a nonzero transcript challenge, failing closed after a fixed budget.
+fn sample_nonzero<C: CanSample<BabyBear>>(
+    challenger: &mut C,
+) -> Result<BabyBear, IdentityError> {
+    for _ in 0..MAX_CHALLENGE_SAMPLING_ATTEMPTS {
+        let value: BabyBear = challenger.sample();
+        if value != BabyBear::ZERO {
+            return Ok(value);
+        }
+    }
+    Err(IdentityError::ChallengeSamplingExhausted {
+        sampler: "nonzero alpha",
+        attempts: MAX_CHALLENGE_SAMPLING_ATTEMPTS,
+    })
+}
+
 /// Draw a DEEP point from the challenger stream, outside the trace domain.
 ///
 /// A prover that could choose `z` after seeing the trace could place it at a
@@ -327,13 +359,17 @@ fn sample_out_of_domain<C: CanSample<BabyBear>>(
     challenger: &mut C,
     excluded_domain_size: usize,
     previously_sampled: &[BabyBear],
-) -> BabyBear {
-    loop {
+) -> Result<BabyBear, IdentityError> {
+    for _ in 0..MAX_CHALLENGE_SAMPLING_ATTEMPTS {
         let z: BabyBear = challenger.sample();
         if !trace_domain_contains(z, excluded_domain_size) && !previously_sampled.contains(&z) {
-            return z;
+            return Ok(z);
         }
     }
+    Err(IdentityError::ChallengeSamplingExhausted {
+        sampler: "out-of-domain DEEP point",
+        attempts: MAX_CHALLENGE_SAMPLING_ATTEMPTS,
+    })
 }
 
 /// The trace and codeword domains are nested two-adic subgroups. Excluding the
@@ -485,7 +521,7 @@ pub fn prove_identity_bound(
     for &column in columns {
         // The unbounded quotient domain is no larger than the trace domain.
         // Reject collisions so every DEEP denominator has a distinct root.
-        let point = sample_out_of_domain(challenger, height, &sampled_points);
+        let point = sample_out_of_domain(challenger, height, &sampled_points)?;
         challenger.observe(point);
         sampled_points.push(point);
         queries.push(IdentityQuery { point, column });
@@ -510,11 +546,7 @@ pub fn prove_identity_bound(
     // would drop a query from the sum, so zero draws are rejected.
     let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for _ in 0..queries.len() {
-        let mut a: BabyBear = challenger.sample();
-        while a == BabyBear::ZERO {
-            a = challenger.sample();
-        }
-        alphas.push(a);
+        alphas.push(sample_nonzero(challenger)?);
     }
 
     let mut quotients: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
@@ -685,7 +717,7 @@ pub fn prove_identity_degree_bounded(
     for &column in columns {
         // The expanded FRI codeword domain is the exclusion set for this path.
         // Also reject every point already selected for this statement.
-        let point = sample_out_of_domain(challenger, n, &sampled_points);
+        let point = sample_out_of_domain(challenger, n, &sampled_points)?;
         challenger.observe(point);
         sampled_points.push(point);
         queries.push(IdentityQuery { point, column });
@@ -710,11 +742,7 @@ pub fn prove_identity_degree_bounded(
     // would drop a query from the sum, so zero draws are rejected.
     let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for _ in 0..queries.len() {
-        let mut a: BabyBear = challenger.sample();
-        while a == BabyBear::ZERO {
-            a = challenger.sample();
-        }
-        alphas.push(a);
+        alphas.push(sample_nonzero(challenger)?);
     }
 
     let mut quotients: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
@@ -923,7 +951,7 @@ where
     for (i, q) in queries.iter().enumerate() {
         // The verifier repeats the same distinct, out-of-domain rejection
         // schedule as the prover; transported duplicates cannot define it.
-        let derived = sample_out_of_domain(challenger, exclusion_domain_size, &points);
+        let derived = sample_out_of_domain(challenger, exclusion_domain_size, &points)?;
         if q.point != derived {
             return Err(IdentityError::DeepPointNotDerived { index: i });
         }
@@ -957,11 +985,7 @@ where
 
     let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for _ in queries {
-        let mut a: BabyBear = challenger.sample();
-        while a == BabyBear::ZERO {
-            a = challenger.sample();
-        }
-        alphas.push(a);
+        alphas.push(sample_nonzero(challenger)?);
     }
 
     // The quotient length is determined by the sampled alphas. Bind it before
@@ -1798,13 +1822,53 @@ mod binding_repair_tests {
             samples: 0,
         };
 
-        let z0 = sample_out_of_domain(&mut challenger, 16, &[]);
-        let z1 = sample_out_of_domain(&mut challenger, 16, &[z0]);
+        let z0 = sample_out_of_domain(&mut challenger, 16, &[]).unwrap();
+        let z1 = sample_out_of_domain(&mut challenger, 16, &[z0]).unwrap();
 
         assert_eq!(z0, first);
         assert_eq!(z1, second);
         assert_ne!(z0, z1);
         assert_eq!(challenger.samples, 3, "the repeated draw must be rejected");
+    }
+
+    #[test]
+    fn deep_point_sampler_fails_closed_after_its_attempt_budget() {
+        let rejected = BabyBear::ONE;
+        assert!(trace_domain_contains(rejected, 16));
+        let mut challenger = ScriptedSampler {
+            values: std::iter::repeat(rejected)
+                .take(MAX_CHALLENGE_SAMPLING_ATTEMPTS)
+                .collect(),
+            samples: 0,
+        };
+
+        assert_eq!(
+            sample_out_of_domain(&mut challenger, 16, &[]),
+            Err(IdentityError::ChallengeSamplingExhausted {
+                sampler: "out-of-domain DEEP point",
+                attempts: MAX_CHALLENGE_SAMPLING_ATTEMPTS,
+            })
+        );
+        assert_eq!(challenger.samples, MAX_CHALLENGE_SAMPLING_ATTEMPTS);
+    }
+
+    #[test]
+    fn nonzero_sampler_fails_closed_after_its_attempt_budget() {
+        let mut challenger = ScriptedSampler {
+            values: std::iter::repeat(BabyBear::ZERO)
+                .take(MAX_CHALLENGE_SAMPLING_ATTEMPTS)
+                .collect(),
+            samples: 0,
+        };
+
+        assert_eq!(
+            sample_nonzero(&mut challenger),
+            Err(IdentityError::ChallengeSamplingExhausted {
+                sampler: "nonzero alpha",
+                attempts: MAX_CHALLENGE_SAMPLING_ATTEMPTS,
+            })
+        );
+        assert_eq!(challenger.samples, MAX_CHALLENGE_SAMPLING_ATTEMPTS);
     }
 
     /// Regression for the prior degree/length binding gap: a degree-H trace
@@ -1846,7 +1910,7 @@ mod binding_repair_tests {
             pch.observe(*digest);
         }
 
-        let z = sample_out_of_domain(&mut pch, n, &[]);
+        let z = sample_out_of_domain(&mut pch, n, &[]).unwrap();
         pch.observe(z);
         let deep_eval = horner(&trace_coeffs, z);
         pch.observe(deep_eval);
@@ -1962,7 +2026,7 @@ mod binding_repair_tests {
         for digest in trace_commitment.roots() {
             pch.observe(*digest);
         }
-        let z = sample_out_of_domain(&mut pch, n, &[]);
+        let z = sample_out_of_domain(&mut pch, n, &[]).unwrap();
         pch.observe(z);
         let deep_eval = BabyBear::ZERO;
         pch.observe(deep_eval);
