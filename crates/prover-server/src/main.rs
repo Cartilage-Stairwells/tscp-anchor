@@ -61,10 +61,49 @@ fn required_positive_usize(var: &str) -> usize {
     parse_positive_usize(var, &raw).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// Parse the operator-owned maximum FRI query count. The candidate transcript
+/// profile encodes the count as one BabyBear element, so the ceiling must be
+/// below the field order. This is a resource ceiling, not a distinct-query
+/// requirement: query indices remain sampled independently with replacement.
+fn parse_fri_query_limit(raw: &str) -> Result<NonZeroUsize, String> {
+    let limit = parse_positive_usize("TSCP_MAX_FRI_QUERIES", raw)?;
+    let encoded =
+        u64::try_from(limit).map_err(|_| "TSCP_MAX_FRI_QUERIES does not fit u64".to_string())?;
+    if encoded >= BabyBear::ORDER_U64 {
+        return Err(format!(
+            "TSCP_MAX_FRI_QUERIES must be below the BabyBear field order ({})",
+            BabyBear::ORDER_U64
+        ));
+    }
+    Ok(NonZeroUsize::new(limit).expect("parse_positive_usize rejects zero"))
+}
+
+/// Parse the verifier-owned FRI query count against the operator's practical
+/// resource ceiling and the transcript's field-encoding ceiling.
+fn parse_fri_query_count(raw: &str, max_queries: NonZeroUsize) -> Result<NonZeroUsize, String> {
+    let count = parse_positive_usize("TSCP_DEEP_ALI_FRI_QUERIES", raw)?;
+    let encoded = u64::try_from(count)
+        .map_err(|_| "TSCP_DEEP_ALI_FRI_QUERIES does not fit u64".to_string())?;
+    if encoded >= BabyBear::ORDER_U64 {
+        return Err(format!(
+            "TSCP_DEEP_ALI_FRI_QUERIES must be below the BabyBear field order ({}) because the transcript profile encodes it as one field element; this is not a distinct-query requirement",
+            BabyBear::ORDER_U64
+        ));
+    }
+    if count > max_queries.get() {
+        return Err(format!(
+            "TSCP_DEEP_ALI_FRI_QUERIES ({count}) must not exceed TSCP_MAX_FRI_QUERIES ({})",
+            max_queries.get()
+        ));
+    }
+    Ok(NonZeroUsize::new(count).expect("parse_positive_usize rejects zero"))
+}
+
 /// Parse the verifier-owned identity column list. The order is protocol-significant
 /// because columns are absorbed into the Fiat-Shamir transcript in that order.
 fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<Vec<u32>, String> {
     let mut columns = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for (position, part) in raw.split(',').enumerate() {
         let token = part.trim();
         if token.is_empty() {
@@ -82,7 +121,7 @@ fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<
                 "identity column {column} is outside TSCP_MAX_TRACE_WIDTH={max_trace_width}"
             ));
         }
-        if columns.contains(&column) {
+        if !seen.insert(column) {
             return Err(format!(
                 "TSCP_REQUIRED_IDENTITY_COLUMNS contains duplicate column {column}"
             ));
@@ -95,6 +134,32 @@ fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<
     Ok(columns)
 }
 
+/// Acquire verification capacity before the route's `Json` extractor runs.
+///
+/// The permit remains held while the request is deserialized and verified.
+/// Keeping this at the route boundary prevents saturated services from
+/// allocating parsed proof vectors before rejecting excess work.
+async fn verification_admission(
+    State(state): State<AppState>,
+    request: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let _verification_permit = match state.verification_permits.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(VerifyVerdict::Wire {
+                    error: "verification capacity is currently exhausted".to_string(),
+                }),
+            )
+                .into_response();
+        }
+    };
+
+    next.run(request).await
+}
+
 /// Build the HTTP surface.
 ///
 /// `max_request_bytes` is a verifier-owned resource policy applied at the
@@ -105,8 +170,20 @@ fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<
 fn build_router(state: AppState, max_request_bytes: usize) -> Router {
     Router::new()
         .route("/prove/sumcheck", post(prove_handler))
-        .route("/verify/deep-ali", post(verify_deep_ali_handler))
-        .route("/verify/deep-ali/full", post(verify_deep_ali_full_handler))
+        .route(
+            "/verify/deep-ali",
+            post(verify_deep_ali_handler).route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                verification_admission,
+            )),
+        )
+        .route(
+            "/verify/deep-ali/full",
+            post(verify_deep_ali_full_handler).route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                verification_admission,
+            )),
+        )
         .layer(DefaultBodyLimit::max(max_request_bytes))
         .with_state(state)
 }
@@ -114,6 +191,8 @@ fn build_router(state: AppState, max_request_bytes: usize) -> Router {
 #[derive(Clone)]
 struct AppState {
     proving_permits: Arc<Semaphore>,
+    /// Non-blocking admission ceiling for concurrent DEEP-ALI verification requests.
+    verification_permits: Arc<Semaphore>,
     pub edia_agent: std::sync::Arc<tokio::sync::Mutex<edia::EdiaAgent>>,
     /// Issue #47 injection point: when Some, prove_handler gates OWSL on
     /// this status file instead of the process-global default path.
@@ -180,15 +259,17 @@ async fn main() {
     );
     let _ = &pcs; // PCS constructed for future opening/commitment phase; not yet used by prove_handler.
 
-    // No implicit or proof-selected query count: deployment must supply the
-    // verifier-owned protocol parameter explicitly. Startup fails closed if
-    // it is absent, zero, or not a usize.
-    let deep_ali_fri_queries = std::env::var("TSCP_DEEP_ALI_FRI_QUERIES")
-        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be set by the verifier operator")
-        .parse::<usize>()
-        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be a positive usize");
-    let deep_ali_fri_queries = NonZeroUsize::new(deep_ali_fri_queries)
-        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be greater than zero");
+    // No implicit or proof-selected query count or resource ceiling:
+    // deployment supplies both values, and startup fails closed if the count
+    // exceeds the operator-owned ceiling or the transcript encoding limit.
+    let raw_max_fri_queries = std::env::var("TSCP_MAX_FRI_QUERIES")
+        .expect("TSCP_MAX_FRI_QUERIES must be set by the verifier operator");
+    let max_fri_queries =
+        parse_fri_query_limit(&raw_max_fri_queries).unwrap_or_else(|e| panic!("{e}"));
+    let raw_deep_ali_fri_queries = std::env::var("TSCP_DEEP_ALI_FRI_QUERIES")
+        .expect("TSCP_DEEP_ALI_FRI_QUERIES must be set by the verifier operator");
+    let deep_ali_fri_queries = parse_fri_query_count(&raw_deep_ali_fri_queries, max_fri_queries)
+        .unwrap_or_else(|e| panic!("{e}"));
 
     // Resource admission policy. Same discipline as the query count: the
     // mechanism is implemented, the values are the operator's, and startup
@@ -238,9 +319,11 @@ async fn main() {
             .unwrap_or_else(|e| panic!("{e}"));
     let max_trace_width =
         u64::try_from(max_trace_width).expect("TSCP_MAX_TRACE_WIDTH must fit u64");
+    let max_concurrent_verifications = required_positive_usize("TSCP_MAX_CONCURRENT_VERIFICATIONS");
 
     let state = AppState {
         proving_permits: Arc::new(Semaphore::new(4)), // max 4 concurrent proofs; tune as needed
+        verification_permits: Arc::new(Semaphore::new(max_concurrent_verifications)),
         edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(16))),
         owsl_status_path: None,
         deep_ali_fri_queries,
@@ -336,6 +419,9 @@ async fn verify_deep_ali_full_handler(
     State(state): State<AppState>,
     Json(req): Json<deep_ali_identity_wire::WireIdentityDegreeBound>,
 ) -> impl IntoResponse {
+    // The route-level verification_admission middleware owns the permit
+    // across JSON extraction and this handler. Do not acquire a second permit
+    // here: that would halve effective capacity and reject all work at capacity 1.
     // These are protocol policy, not prover-selected metadata. Check them before
     // the decoder allocates trace rows or accepts a prover-selected column set.
     if req.trace_width == 0 || req.trace_width > state.max_trace_width {
@@ -780,6 +866,7 @@ mod tests {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(4)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(16))),
             owsl_status_path: Some(owsl_path),
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -948,6 +1035,7 @@ mod tests {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -956,6 +1044,16 @@ mod tests {
             required_identity_columns: vec![0, 1],
             max_trace_width: 16,
         };
+
+        let mut saturated = state.clone();
+        saturated.verification_permits = Arc::new(Semaphore::new(0));
+        let overloaded = crate::golden_check::post_raw_with_state(
+            saturated,
+            "/verify/deep-ali",
+            &serde_json::to_string(&valid_wire).expect("serialise"),
+        )
+        .await;
+        assert_eq!(overloaded, StatusCode::SERVICE_UNAVAILABLE);
 
         let mut zero = valid_wire.clone();
         zero.num_queries = 0;
@@ -1017,6 +1115,7 @@ mod tests {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(1)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -1033,6 +1132,13 @@ mod tests {
             .verification_context
             .admit()
             .expect("trusted profile is admissible");
+
+        let mut saturated = state.clone();
+        saturated.verification_permits = Arc::new(Semaphore::new(0));
+        assert_eq!(
+            post_full_identity(saturated, &valid_wire).await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
 
         let mut zero = valid_wire.clone();
         zero.base.num_queries = 0;
@@ -1200,6 +1306,7 @@ mod tests {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -1224,6 +1331,41 @@ mod tests {
 #[cfg(test)]
 mod golden_check {
     use super::*;
+
+    #[test]
+    fn fri_query_count_enforces_operator_and_profile_ceilings() {
+        let field_order = usize::try_from(BabyBear::ORDER_U64).expect("field order fits usize");
+        let practical_limit = NonZeroUsize::new(32).unwrap();
+        assert_eq!(
+            parse_fri_query_count("1", practical_limit),
+            Ok(NonZeroUsize::new(1).unwrap())
+        );
+        assert_eq!(
+            parse_fri_query_count("32", practical_limit),
+            Ok(practical_limit)
+        );
+        assert!(parse_fri_query_count("33", practical_limit)
+            .unwrap_err()
+            .contains("TSCP_MAX_FRI_QUERIES"));
+        assert_eq!(
+            parse_fri_query_count(
+                &(field_order - 1).to_string(),
+                NonZeroUsize::new(field_order - 1).unwrap()
+            ),
+            Ok(NonZeroUsize::new(field_order - 1).unwrap())
+        );
+        assert!(parse_fri_query_count(
+            &field_order.to_string(),
+            NonZeroUsize::new(field_order - 1).unwrap()
+        )
+        .unwrap_err()
+        .contains("not a distinct-query requirement"));
+        assert!(parse_fri_query_count("0", practical_limit).is_err());
+        assert!(parse_fri_query_count("not-a-number", practical_limit).is_err());
+        assert!(parse_fri_query_limit("0").is_err());
+        assert!(parse_fri_query_limit("not-a-number").is_err());
+        assert!(parse_fri_query_limit(&field_order.to_string()).is_err());
+    }
 
     #[test]
     fn smoke_test_input_claim_is_88() {
@@ -1289,6 +1431,7 @@ mod golden_check {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -1311,6 +1454,7 @@ mod golden_check {
 
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -1357,6 +1501,7 @@ mod golden_check {
     fn bounded_app() -> Router {
         let state = AppState {
             proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(4)),
             edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
             owsl_status_path: None,
             deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
@@ -1366,6 +1511,66 @@ mod golden_check {
             max_trace_width: 16,
         };
         build_router(state, 1 << 20)
+    }
+
+    pub(super) async fn post_raw_with_state(state: AppState, uri: &str, body: &str) -> StatusCode {
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("request");
+        build_router(state, 1 << 20)
+            .oneshot(request)
+            .await
+            .expect("response")
+            .status()
+    }
+
+    fn admission_test_state(verification_permits: usize) -> AppState {
+        AppState {
+            proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(verification_permits)),
+            edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
+            owsl_status_path: None,
+            deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+            verifier_limits: deep_ali_fri::TEST_LIMITS,
+            verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
+        }
+    }
+
+    #[tokio::test]
+    async fn verification_admission_precedes_json_extraction_on_both_routes() {
+        let state = admission_test_state(0);
+        for uri in ["/verify/deep-ali", "/verify/deep-ali/full"] {
+            // Even malformed JSON is rejected as overload before the Json
+            // extractor can parse it.
+            assert_eq!(
+                post_raw_with_state(state.clone(), uri, "not-json").await,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "{uri} must admit before JSON extraction"
+            );
+        }
+
+        let available = admission_test_state(1);
+        for uri in ["/verify/deep-ali", "/verify/deep-ali/full"] {
+            assert_eq!(
+                post_raw_with_state(available.clone(), uri, "not-json").await,
+                StatusCode::BAD_REQUEST,
+                "{uri} must reach JSON extraction when admitted"
+            );
+        }
+
+        // Verification admission is route-scoped; it must not gate the prover.
+        assert_eq!(
+            post_raw_with_state(state, "/prove/sumcheck", "not-json").await,
+            StatusCode::BAD_REQUEST
+        );
     }
 
     async fn post_deep_ali(wire: &crate::deep_ali_wire::WireBoundedProof) -> StatusCode {
@@ -1484,8 +1689,10 @@ mod golden_check {
     fn resource_limits_reject_zero_and_malformed_values() {
         for var in [
             "TSCP_MAX_REQUEST_BYTES",
+            "TSCP_MAX_FRI_QUERIES",
             "TSCP_MAX_DOMAIN_SIZE",
             "TSCP_MAX_TERMINAL_LAYER",
+            "TSCP_MAX_CONCURRENT_VERIFICATIONS",
         ] {
             assert!(
                 parse_positive_usize(var, "0").is_err(),

@@ -121,6 +121,57 @@ pub(crate) fn two_adic_domain(n: usize) -> Vec<BabyBear> {
     (0..n as u64).map(|i| omega.exp_u64(i)).collect()
 }
 
+/// Return the first non-canonical element index without allocating a second
+/// domain-sized vector. Invalid domain shapes are rejected at index zero.
+pub(crate) fn canonical_domain_mismatch(domain: &[BabyBear]) -> Option<usize> {
+    if !domain_shape_ok(domain.len()) {
+        return Some(0);
+    }
+    let omega = primitive_root(domain.len());
+    domain
+        .iter()
+        .enumerate()
+        .find_map(|(index, &claimed)| (claimed != omega.exp_u64(index as u64)).then_some(index))
+}
+
+fn codeword_domain_contains(point: BabyBear, domain_size: usize) -> bool {
+    point.exp_u64(domain_size as u64) == BabyBear::ONE
+}
+
+fn check_points_outside_codeword_domain(
+    points: &[BabyBear],
+    codeword_domain_size: usize,
+) -> Result<(), BoundError> {
+    if !domain_shape_ok(codeword_domain_size) {
+        return Err(BoundError::DomainMismatch {
+            claimed_size: codeword_domain_size,
+            expected_size: 0,
+            domain_len: 0,
+        });
+    }
+    for (index, &point) in points.iter().enumerate() {
+        if codeword_domain_contains(point, codeword_domain_size) {
+            return Err(BoundError::PointInCodewordDomain { index });
+        }
+    }
+    Ok(())
+}
+
+fn check_points_distinct(points: &[BabyBear]) -> Result<(), BoundError> {
+    let mut first_by_value = std::collections::BTreeMap::new();
+    for (second, point) in points.iter().enumerate() {
+        let value = point.as_canonical_u64();
+        if let Some(first) = first_by_value.get(&value) {
+            return Err(BoundError::DuplicateDeepPoint {
+                first: *first,
+                second,
+            });
+        }
+        first_by_value.insert(value, second);
+    }
+    Ok(())
+}
+
 /// Wire a DEEP-ALI combined quotient (coefficient form) into the FRI
 /// prover.
 ///
@@ -235,16 +286,14 @@ pub fn deep_ali_fri_prove_degree_bounded(
     num_queries: usize,
 ) -> Result<DeepAliFriDegreeBoundOutput, BoundError> {
     check_trace_height(trace_height)?;
+    if num_queries == 0 {
+        return Err(BoundError::ZeroQueries);
+    }
     if quotient_coeffs.is_empty() {
         return Err(BoundError::QuotientAbsent);
     }
-    check_points_out_of_domain(deep_points, trace_height)?;
     if !(1..=MAX_TWO_ADICITY).contains(&log_degree_bound) {
         return Err(BoundError::DegreeBound(log_degree_bound));
-    }
-
-    for &z in deep_points {
-        fri_challenger.observe(z);
     }
 
     let degree_bound = 1usize << log_degree_bound;
@@ -252,6 +301,24 @@ pub fn deep_ali_fri_prove_degree_bounded(
     // the claim being checked cannot be refuted.
     let n = codeword_domain_for(quotient_coeffs.len(), log_degree_bound)
         .ok_or(BoundError::DegreeBound(log_degree_bound))?;
+    check_points_out_of_domain(deep_points, trace_height)?;
+    check_points_outside_codeword_domain(deep_points, n)?;
+    check_points_distinct(deep_points)?;
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        DeepAliFriTranscriptProfile {
+            bounded: true,
+            trace_height,
+            quotient_len: quotient_coeffs.len(),
+            domain_size: n,
+            log_degree_bound,
+            num_queries,
+            deep_point_count: deep_points.len(),
+        },
+    );
+    for &z in deep_points {
+        fri_challenger.observe(z);
+    }
     // Terminal layer length is derived, not assumed equal to the bound. It must
     // cover a `deg < degree_bound` claim and keep the terminal degree bound
     // exact; when the blowup `n / 2^k` exceeds `2^k`, `1 << k` is too small and
@@ -344,14 +411,25 @@ pub fn deep_ali_fri_verify_degree_bounded(
             domain_len: out.domain.len(),
         });
     }
-    let canonical = two_adic_domain(out.domain_size);
-    for (index, (claimed, expected)) in out.domain.iter().zip(canonical.iter()).enumerate() {
-        if claimed != expected {
-            return Err(BoundError::DomainNotCanonical { index });
-        }
+    if let Some(index) = canonical_domain_mismatch(&out.domain) {
+        return Err(BoundError::DomainNotCanonical { index });
     }
 
     check_points_out_of_domain(&out.deep_points, out.trace_height)?;
+    check_points_outside_codeword_domain(&out.deep_points, out.domain_size)?;
+    check_points_distinct(&out.deep_points)?;
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        DeepAliFriTranscriptProfile {
+            bounded: true,
+            trace_height: out.trace_height,
+            quotient_len: out.quotient_len,
+            domain_size: out.domain_size,
+            log_degree_bound,
+            num_queries,
+            deep_point_count: out.deep_points.len(),
+        },
+    );
     for &z in &out.deep_points {
         fri_challenger.observe(z);
     }
@@ -713,6 +791,10 @@ pub enum BoundError {
     /// A DEEP point lies in the trace evaluation domain. The quotient at such
     /// a point divides by a vanishing difference and proves nothing.
     PointInTraceDomain { index: usize },
+    /// A DEEP point lies in the FRI codeword subgroup.
+    PointInCodewordDomain { index: usize },
+    /// Two DEEP statement points are equal.
+    DuplicateDeepPoint { first: usize, second: usize },
     /// The claimed domain size is not the next power of two above the claimed
     /// quotient length (minimum 2), or the domain vector length disagrees.
     DomainMismatch {
@@ -758,6 +840,13 @@ impl core::fmt::Display for BoundError {
             BoundError::PointInTraceDomain { index } => {
                 write!(f, "DEEP point {index} lies in the trace evaluation domain")
             }
+            BoundError::PointInCodewordDomain { index } => {
+                write!(f, "DEEP point {index} lies in the FRI codeword domain")
+            }
+            BoundError::DuplicateDeepPoint { first, second } => write!(
+                f,
+                "DEEP points {first} and {second} are duplicates"
+            ),
             BoundError::DomainMismatch { claimed_size, expected_size, domain_len } => write!(
                 f,
                 "domain size {claimed_size} (vector length {domain_len}) is not the next power of two above the quotient length ({expected_size})"
@@ -824,6 +913,9 @@ impl VerifierLimits {
     pub fn admit(&self) -> Result<(), &'static str> {
         if self.max_domain_size == 0 {
             return Err("max_domain_size must be greater than zero");
+        }
+        if self.max_domain_size > (1usize << MAX_TWO_ADICITY) {
+            return Err("max_domain_size exceeds the field two-adicity limit");
         }
         if self.max_terminal_layer == 0 {
             return Err("max_terminal_layer must be greater than zero");
@@ -1272,6 +1364,57 @@ pub(crate) fn check_trace_height(height: usize) -> Result<(), BoundError> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+struct DeepAliFriTranscriptProfile {
+    bounded: bool,
+    trace_height: usize,
+    quotient_len: usize,
+    domain_size: usize,
+    log_degree_bound: u32,
+    num_queries: usize,
+    deep_point_count: usize,
+}
+
+/// Bind quotient-only DEEP-ALI statement parameters before caller-supplied
+/// points and before the FRI commitment. Sampler id 2 denotes the candidate's
+/// p3_challenger 0.6.1 CanSampleUniformBits::<true> query sampler.
+fn observe_deep_ali_fri_profile<C: CanObserve<BabyBear>>(
+    challenger: &mut C,
+    profile: DeepAliFriTranscriptProfile,
+) {
+    let values = [
+        0x5453_4350u64, // TSCP
+        0x4445_414c,    // DEEP
+        0x4652_4931,    // FRI1
+        0x5241_5731,    // RAW1: caller-supplied DEEP statement points
+        1,              // candidate transcript profile version
+        if profile.bounded { 2 } else { 1 },
+        1, // BabyBear field identifier
+        1, // DuplexChallenger<BabyBear, Poseidon2BabyBear<16>, 16, 8>
+        1, // Merkle commitment identifier
+        0, // unshifted two-adic subgroup/coset identifier
+        1, // caller-supplied point statement encoding
+        2, // CanSampleUniformBits::<true> query-index sampler
+        1, // FRI queries sampled with replacement
+        u64::try_from(profile.trace_height).expect("trace height fits u64"),
+        u64::try_from(profile.quotient_len).expect("quotient length fits u64"),
+        u64::try_from(profile.domain_size).expect("domain size fits u64"),
+        u64::from(profile.log_degree_bound),
+        u64::try_from(profile.num_queries).expect("query count fits u64"),
+        u64::try_from(profile.deep_point_count).expect("DEEP point count fits u64"),
+        0, // no grinding in this candidate profile
+    ];
+    for value in values {
+        assert!(
+            value < BabyBear::ORDER_U64,
+            "DEEP-ALI transcript profile values must be canonical BabyBear elements"
+        );
+        challenger.observe(BabyBear::from_u64(value));
+    }
+    challenger.observe(primitive_root(profile.trace_height));
+    challenger.observe(primitive_root(profile.domain_size));
+}
+
 pub(crate) fn check_points_out_of_domain(
     points: &[BabyBear],
     trace_height: usize,
@@ -1298,19 +1441,33 @@ pub fn deep_ali_fri_prove_bound(
     num_queries: usize,
 ) -> Result<DeepAliFriBoundOutput, BoundError> {
     check_trace_height(trace_height)?;
+    if num_queries == 0 {
+        return Err(BoundError::ZeroQueries);
+    }
     if quotient_coeffs.is_empty() {
         return Err(BoundError::QuotientAbsent);
     }
+    let n = quotient_coeffs.len().next_power_of_two().max(2);
     check_points_out_of_domain(deep_points, trace_height)?;
+    check_points_outside_codeword_domain(deep_points, n)?;
+    check_points_distinct(deep_points)?;
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        DeepAliFriTranscriptProfile {
+            bounded: false,
+            trace_height,
+            quotient_len: quotient_coeffs.len(),
+            domain_size: n,
+            log_degree_bound: 0,
+            num_queries,
+            deep_point_count: deep_points.len(),
+        },
+    );
 
-    // Binding step: the points enter the transcript BEFORE the commitment, so
-    // the betas and query indices depend on them and a substituted point set
-    // cannot verify against a proof produced for another set.
+    // Bind caller-supplied points before the FRI commitment.
     for &z in deep_points {
         fri_challenger.observe(z);
     }
-
-    let n = quotient_coeffs.len().next_power_of_two().max(2);
     let mut padded = quotient_coeffs.to_vec();
     padded.resize(n, BabyBear::ZERO);
 
@@ -1373,6 +1530,20 @@ pub fn deep_ali_fri_verify_bound(
     }
 
     check_points_out_of_domain(&out.deep_points, out.trace_height)?;
+    check_points_outside_codeword_domain(&out.deep_points, out.domain_size)?;
+    check_points_distinct(&out.deep_points)?;
+    observe_deep_ali_fri_profile(
+        fri_challenger,
+        DeepAliFriTranscriptProfile {
+            bounded: false,
+            trace_height: out.trace_height,
+            quotient_len: out.quotient_len,
+            domain_size: out.domain_size,
+            log_degree_bound: 0,
+            num_queries,
+            deep_point_count: out.deep_points.len(),
+        },
+    );
 
     for &z in &out.deep_points {
         fri_challenger.observe(z);
@@ -1406,6 +1577,34 @@ mod bound_tests {
 
     fn point(v: u64) -> BabyBear {
         BabyBear::from_u64(v)
+    }
+
+    #[test]
+    fn deep_points_inside_codeword_domain_are_rejected() {
+        assert_eq!(
+            check_points_outside_codeword_domain(&[BabyBear::ONE], 16),
+            Err(BoundError::PointInCodewordDomain { index: 0 })
+        );
+        assert_eq!(
+            check_points_outside_codeword_domain(&[point(OUT_OF_DOMAIN)], 16),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn duplicate_deep_points_are_rejected_by_profile_validation() {
+        let z = point(OUT_OF_DOMAIN);
+        assert_eq!(
+            check_points_distinct(&[z, z]),
+            Err(BoundError::DuplicateDeepPoint {
+                first: 0,
+                second: 1
+            })
+        );
+        assert_eq!(
+            check_points_distinct(&[z, point(OUT_OF_DOMAIN + 1)]),
+            Ok(())
+        );
     }
 
     // ── The predicate itself ────────────────────────────────────────────
@@ -1554,6 +1753,17 @@ mod bound_tests {
             deep_ali_fri_verify_bound(&out, &mut verifier_ch, 4),
             Err(BoundError::PointInTraceDomain { index: 0 })
         );
+    }
+
+    #[test]
+    fn canonical_domain_check_is_allocation_free_and_reports_first_mismatch() {
+        let domain = two_adic_domain(16);
+        assert_eq!(canonical_domain_mismatch(&domain), None);
+
+        let mut tampered = domain;
+        tampered[7] += BabyBear::ONE;
+        assert_eq!(canonical_domain_mismatch(&tampered), Some(7));
+        assert_eq!(canonical_domain_mismatch(&[]), Some(0));
     }
 
     #[test]
@@ -1919,6 +2129,11 @@ mod degree_bound_audit {
             max_terminal_layer: 0,
         };
         assert!(zero_terminal.admit().is_err());
+        let beyond_field = VerifierLimits {
+            max_domain_size: 1usize << 28,
+            max_terminal_layer: 1usize << 27,
+        };
+        assert!(beyond_field.admit().is_err());
         // A terminal ceiling above the domain ceiling is unreachable policy.
         let inverted = VerifierLimits {
             max_domain_size: 1024,

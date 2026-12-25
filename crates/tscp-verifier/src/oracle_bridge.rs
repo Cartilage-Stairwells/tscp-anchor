@@ -17,7 +17,10 @@
 use crate::timing::{phases, PhaseTimer};
 
 use oracle_layer::fri_protocol::{Challenger, FriCommitment};
-use oracle_layer::fri_query::{fri_prove, fri_verify, FriProof, FriQueryRound};
+use oracle_layer::fri_query::{
+    fri_prove_legacy_v1_unchecked_domain, fri_verify_legacy_v1_unchecked_domain, FriProof,
+    FriQueryRound,
+};
 use oracle_layer::merkle::Commitment;
 use oracle_layer::oracle::MleOracle;
 use oracle_layer::sumcheck::sumcheck_round;
@@ -471,7 +474,8 @@ pub fn prove_instrumented_internal(
     // File: oracle-layer/src/fri_query.rs, fn fri_prove (fold loop + query phase)
     timer.start(phases::FRI);
 
-    let proof = fri_prove(evals, domain.clone(), &mut challenger, num_queries);
+    let proof =
+        fri_prove_legacy_v1_unchecked_domain(evals, domain.clone(), &mut challenger, num_queries);
 
     timer.stop(); // fri
     timer.stop(); // proving_total
@@ -513,7 +517,8 @@ pub fn verify_instrumented_with_proof(
     let perm = p3_baby_bear::default_babybear_poseidon2_16();
     let mut challenger = Challenger::new(perm);
 
-    let verification_ok = fri_verify(domain, proof, &mut challenger, num_queries);
+    let verification_ok =
+        fri_verify_legacy_v1_unchecked_domain(domain, proof, &mut challenger, num_queries);
 
     timer.stop(); // verification
 
@@ -854,7 +859,7 @@ mod tests {
             let proof = decode_fri_proof_v1(&b).expect("decode");
             let mut challenger = fresh_challenger();
             assert!(
-                fri_verify(&domain, &proof, &mut challenger, q),
+                fri_verify_legacy_v1_unchecked_domain(&domain, &proof, &mut challenger, q),
                 "decoded proof must verify from bytes alone"
             );
         }
@@ -874,7 +879,7 @@ mod tests {
             if let Ok(proof) = decode_fri_proof_v1(&m) {
                 let mut challenger = fresh_challenger();
                 assert!(
-                    !fri_verify(&domain, &proof, &mut challenger, q),
+                    !fri_verify_legacy_v1_unchecked_domain(&domain, &proof, &mut challenger, q),
                     "mutated byte {} decoded but still verified —                      verification-relevant byte not bound",
                     i
                 );

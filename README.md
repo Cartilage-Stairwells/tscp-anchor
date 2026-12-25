@@ -162,6 +162,7 @@ launching it; there are no implicit protocol or resource defaults.
 | Variable | Meaning |
 |---|---|
 | `TSCP_DEEP_ALI_FRI_QUERIES` | Required positive FRI query count. |
+| `TSCP_MAX_FRI_QUERIES` | Required positive operator-owned ceiling; the configured FRI query count must not exceed it or the BabyBear transcript-encoding ceiling. Set from a measured workload/resource profile; no production value is supplied here. |
 | `TSCP_MAX_DOMAIN_SIZE` | Positive upper bound on admitted FRI domain size. |
 | `TSCP_MAX_TERMINAL_LAYER` | Positive terminal-layer resource ceiling; must be admissible relative to the domain ceiling. |
 | `TSCP_TRACE_HEIGHT` | Trusted trace-subgroup height. |

@@ -7,6 +7,86 @@ use p3_challenger::{CanObserve, CanSample, CanSampleUniformBits, FieldChallenger
 #[allow(unused_imports)]
 use p3_field::{Field, PrimeCharacteristicRing, PrimeField32, PrimeField64};
 
+/// Canonical natural-order, unshifted two-adic subgroup check used by the
+/// profile-bound v2 FRI entry points.
+fn is_canonical_domain(domain: &[BabyBear]) -> bool {
+    let n = domain.len();
+    if n < 2 || !n.is_power_of_two() || domain[0] != BabyBear::ONE {
+        return false;
+    }
+    let omega = domain[1];
+    if omega.exp_u64(n as u64) != BabyBear::ONE || omega.exp_u64((n / 2) as u64) != -BabyBear::ONE {
+        return false;
+    }
+    let mut expected = BabyBear::ONE;
+    for &actual in domain {
+        if actual != expected {
+            return false;
+        }
+        expected *= omega;
+    }
+    true
+}
+
+/// Bind the FRI statement/profile before its first commitment root.
+/// Sampler id 2 denotes p3_challenger 0.6.1 CanSampleUniformBits::<true>.
+/// Query indices are independent and sampled with replacement.
+fn observe_fri_profile<C: CanObserve<BabyBear>>(
+    challenger: &mut C,
+    bounded: bool,
+    domain: &[BabyBear],
+    terminal_len: usize,
+    degree_bound: usize,
+    num_queries: usize,
+) {
+    assert!(domain.len() >= 2 && domain.len().is_power_of_two());
+    let values = [
+        0x5453_4350u64, // TSCP
+        0x4652_4931,    // FRI1
+        1,              // candidate profile version
+        if bounded { 1 } else { 0 },
+        1, // BabyBear field identifier
+        1, // DuplexChallenger<BabyBear, Poseidon2BabyBear<16>, 16, 8>
+        1, // Merkle commitment identifier
+        0, // unshifted two-adic subgroup/coset identifier
+        1, // maximum-exact-fold terminal schedule
+        2, // CanSampleUniformBits::<true> query-index sampler
+        1, // independent queries, with replacement
+        u64::try_from(domain.len()).expect("domain length fits u64"),
+        u64::try_from(terminal_len).expect("terminal length fits u64"),
+        u64::try_from(degree_bound).expect("degree bound fits u64"),
+        u64::try_from(num_queries).expect("query count fits u64"),
+        0, // no grinding is applied in this candidate profile
+    ];
+    for value in values {
+        assert!(
+            value < u64::from(BabyBear::ORDER_U32),
+            "FRI transcript profile values must be canonical BabyBear elements"
+        );
+        challenger.observe(BabyBear::from_u64(value));
+    }
+    challenger.observe(domain[0]);
+    challenger.observe(domain[1]);
+}
+
+fn sample_uniform_query_index<C: CanSampleUniformBits<BabyBear>>(
+    challenger: &mut C,
+    domain_size: usize,
+) -> usize {
+    let bits = domain_size.trailing_zeros() as usize;
+    challenger
+        .sample_uniform_bits::<true>(bits)
+        .expect("uniform bit sampling with resampling must succeed")
+}
+
+fn sample_legacy_query_index<C: FieldChallenger<BabyBear>>(
+    challenger: &mut C,
+    domain_size: usize,
+) -> usize {
+    let raw: BabyBear = challenger.sample();
+    (raw.as_canonical_u32() as usize) % domain_size
+}
+
 /// Everything needed to check one round's fold consistency at a single
 /// query index, without the verifier ever seeing the full evaluation
 /// vectors: the two openings from round i (at idx and idx+half) and
@@ -114,11 +194,41 @@ pub fn fri_prove(
     challenger: &mut Challenger,
     num_queries: usize,
 ) -> FriProof {
+    fri_prove_inner(evals, domain, challenger, num_queries, true, true)
+}
+
+/// Compatibility-only reproduction of the pre-profile v1 transcript.
+/// Retains arbitrary historical domains and one field challenge per query.
+pub fn fri_prove_legacy_v1_unchecked_domain(
+    evals: Vec<BabyBear>,
+    domain: Vec<BabyBear>,
+    challenger: &mut Challenger,
+    num_queries: usize,
+) -> FriProof {
+    fri_prove_inner(evals, domain, challenger, num_queries, false, false)
+}
+
+fn fri_prove_inner(
+    evals: Vec<BabyBear>,
+    domain: Vec<BabyBear>,
+    challenger: &mut Challenger,
+    num_queries: usize,
+    bind_profile: bool,
+    require_canonical_domain: bool,
+) -> FriProof {
+    assert!(num_queries > 0, "FRI requires at least one query");
     let n = evals.len();
     assert!(
-        n.is_power_of_two(),
-        "initial evaluation count must be a power of two"
+        n >= 2 && n.is_power_of_two(),
+        "initial evaluation count must be a power of two of size at least two"
     );
+    assert_eq!(domain.len(), n, "domain length must equal evaluation count");
+    if require_canonical_domain {
+        assert!(
+            is_canonical_domain(&domain),
+            "profile-bound FRI requires the canonical natural-order two-adic domain"
+        );
+    }
     let expected_rounds = n.trailing_zeros() as usize;
 
     let mut current_evals = evals;
@@ -126,6 +236,9 @@ pub fn fri_prove(
     let mut roots = Vec::with_capacity(expected_rounds + 1);
     let mut trees = Vec::with_capacity(expected_rounds + 1);
 
+    if bind_profile {
+        observe_fri_profile(challenger, false, &current_domain, 1, 0, num_queries);
+    }
     let initial_tree = MerkleTree::build(current_evals.clone());
     let initial_root = initial_tree.root();
     challenger.observe(initial_root.clone());
@@ -160,9 +273,15 @@ pub fn fri_prove(
     let mut query_indices = Vec::with_capacity(num_queries);
     let mut query_proofs = Vec::with_capacity(num_queries);
 
+    if bind_profile {
+        challenger.observe(BabyBear::from_u64(0x4652_4955)); // "FRIU"
+    }
     for _ in 0..num_queries {
-        let raw: BabyBear = challenger.sample();
-        let index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
+        let index = if bind_profile {
+            sample_uniform_query_index(challenger, initial_leaf_count)
+        } else {
+            sample_legacy_query_index(challenger, initial_leaf_count)
+        };
         query_indices.push(index);
 
         let mut rounds_for_this_query = Vec::with_capacity(expected_rounds);
@@ -194,10 +313,50 @@ pub fn fri_verify<C>(
     num_queries: usize,
 ) -> bool
 where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
+{
+    fri_verify_inner(domain, proof, challenger, num_queries, true, true)
+}
+
+/// Compatibility-only verifier for the pre-profile v1 transcript.
+pub fn fri_verify_legacy_v1_unchecked_domain<C>(
+    domain: &[BabyBear],
+    proof: &FriProof,
+    challenger: &mut C,
+    num_queries: usize,
+) -> bool
+where
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
+{
+    fri_verify_inner(domain, proof, challenger, num_queries, false, false)
+}
+
+fn fri_verify_inner<C>(
+    domain: &[BabyBear],
+    proof: &FriProof,
+    challenger: &mut C,
+    num_queries: usize,
+    bind_profile: bool,
+    require_canonical_domain: bool,
+) -> bool
+where
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
 {
     let initial_leaf_count = domain.len();
-    if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
+    if num_queries == 0
+        || initial_leaf_count < 2
+        || !initial_leaf_count.is_power_of_two()
+        || (require_canonical_domain && !is_canonical_domain(domain))
+    {
         return false;
     }
 
@@ -209,6 +368,10 @@ where
         return false;
     }
 
+    // Re-derive the profile before observing the first commitment root.
+    if bind_profile {
+        observe_fri_profile(challenger, false, domain, 1, 0, num_queries);
+    }
     // Re-derive betas the same way the prover did, observing the same
     // roots in the same order.
     challenger.observe(proof.commitment.roots[0].clone());
@@ -228,10 +391,15 @@ where
         domains.push(current_domain.clone());
     }
 
-    // Legacy FRI v1: retain field-modulo query mapping to match fri_prove.
+    if bind_profile {
+        challenger.observe(BabyBear::from_u64(0x4652_4955)); // "FRIU"
+    }
     for q in 0..num_queries {
-        let raw: BabyBear = challenger.sample();
-        let expected_index = (raw.as_canonical_u32() as usize) % initial_leaf_count;
+        let expected_index = if bind_profile {
+            sample_uniform_query_index(challenger, initial_leaf_count)
+        } else {
+            sample_legacy_query_index(challenger, initial_leaf_count)
+        };
         if proof.query_indices[q] != expected_index {
             return false;
         }
@@ -359,13 +527,12 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "FRI requires at least one query")]
     fn zero_query_count_is_rejected() {
         let domain = negation_closed_domain(omega8(), 8);
         let evals = vec![F::ZERO; 8];
         let mut prover_challenger = fresh_challenger();
-        let proof = fri_prove(evals, domain.clone(), &mut prover_challenger, 0);
-        let mut verifier_challenger = fresh_challenger();
-        assert!(!fri_verify(&domain, &proof, &mut verifier_challenger, 0));
+        let _ = fri_prove(evals, domain, &mut prover_challenger, 0);
     }
 
     #[test]
@@ -871,11 +1038,11 @@ mod transcript_binding_tests {
 
         let mut rec = RecordingChallenger::new();
         let _ = fri_verify(&domain, &proof, &mut rec, 2);
-        let baseline = rec.samples.clone();
+        let baseline = rec.uniform_samples.clone();
         assert_eq!(
             baseline.len(),
-            rounds + 2,
-            "expected one sample per fold round plus per query"
+            2,
+            "expected one exact-uniform bit sample per query"
         );
 
         let (_, domain_b, mut mutated) = honest_proof(8, 2);
@@ -887,11 +1054,24 @@ mod transcript_binding_tests {
         let mut rec2 = RecordingChallenger::new();
         let _ = fri_verify(&domain_b, &mutated, &mut rec2, 2);
 
-        let tail_start = rounds;
         assert_ne!(
-            &rec2.samples[tail_start..],
-            &baseline[tail_start..],
+            rec2.uniform_samples, baseline,
             "query-index draws must depend on the final root"
+        );
+    }
+
+    #[test]
+    fn unbounded_query_indices_use_rejection_backed_uniform_bits() {
+        let (_, domain, proof) = honest_proof(16, 8);
+        let mut verifier = RecordingChallenger::new();
+        assert!(fri_verify(&domain, &proof, &mut verifier, 8));
+        assert_eq!(
+            verifier.uniform_samples, proof.query_indices,
+            "profile-bound unbounded FRI must derive indices through sample_uniform_bits"
+        );
+        assert!(
+            verifier.uniform_samples.iter().all(|&i| i < domain.len()),
+            "uniform bit sampling must stay inside the power-of-two query domain"
         );
     }
 
@@ -937,8 +1117,13 @@ mod transcript_binding_tests {
             assert!(ok, "honest proof of height {height} must verify");
             assert_eq!(
                 rec.samples.len(),
-                rounds + 1,
-                "height {height}: expected {rounds} betas plus 1 query draw"
+                rounds,
+                "height {height}: expected {rounds} beta field samples"
+            );
+            assert_eq!(
+                rec.uniform_samples.len(),
+                1,
+                "height {height}: expected one exact-uniform query-index draw"
             );
         }
     }
@@ -1153,6 +1338,11 @@ pub fn fri_prove_bounded(
     );
     assert_eq!(domain.len(), n, "domain length must equal evaluation count");
     assert!(
+        is_canonical_domain(&domain),
+        "bounded FRI requires the canonical natural-order two-adic domain"
+    );
+    assert!(num_queries > 0, "bounded FRI requires at least one query");
+    assert!(
         terminal_len.is_power_of_two() && terminal_len >= 2 && terminal_len <= n,
         "terminal layer must be a power of two, at least 2, and no larger than the domain"
     );
@@ -1177,6 +1367,14 @@ pub fn fri_prove_bounded(
     let mut roots = Vec::with_capacity(rounds + 1);
     let mut trees = Vec::with_capacity(rounds + 1);
 
+    observe_fri_profile(
+        challenger,
+        true,
+        &current_domain,
+        terminal_len,
+        degree_bound,
+        num_queries,
+    );
     let initial_tree = MerkleTree::build(current_evals.clone());
     let initial_root = initial_tree.root();
     challenger.observe(initial_root.clone());
@@ -1264,7 +1462,11 @@ where
         + CanSampleUniformBits<BabyBear>,
 {
     let initial_leaf_count = domain.len();
-    if num_queries == 0 || initial_leaf_count < 2 || !initial_leaf_count.is_power_of_two() {
+    if num_queries == 0
+        || initial_leaf_count < 2
+        || !initial_leaf_count.is_power_of_two()
+        || !is_canonical_domain(domain)
+    {
         return None;
     }
     if !terminal_len.is_power_of_two()
@@ -1298,6 +1500,14 @@ where
         return None;
     }
 
+    observe_fri_profile(
+        challenger,
+        true,
+        domain,
+        terminal_len,
+        degree_bound,
+        num_queries,
+    );
     challenger.observe(proof.roots[0].clone());
     let mut betas = Vec::with_capacity(rounds);
     for r in 0..rounds {

@@ -48,7 +48,7 @@ use oracle_layer::merkle::Commitment;
 use p3_baby_bear::BabyBear;
 use p3_challenger::{CanObserve, CanSample, CanSampleUniformBits, FieldChallenger};
 use p3_commit::{BatchOpeningRef, Mmcs};
-use p3_field::PrimeCharacteristicRing;
+use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::{Dimensions, Matrix};
 
@@ -209,6 +209,12 @@ pub enum IdentityError {
         position: usize,
         point_index: usize,
     },
+    /// The transcript repeatedly produced values rejected by the sampler.
+    /// Exhaustion fails closed instead of allowing an unbounded loop.
+    ChallengeSamplingExhausted {
+        sampler: &'static str,
+        attempts: usize,
+    },
 }
 
 impl From<BoundError> for IdentityError {
@@ -272,6 +278,10 @@ impl core::fmt::Display for IdentityError {
                 f,
                 "DEEP-ALI identity fails at opening {position} (domain index {point_index})"
             ),
+            IdentityError::ChallengeSamplingExhausted { sampler, attempts } => write!(
+                f,
+                "{sampler} challenge sampler exhausted after {attempts} rejected draws"
+            ),
         }
     }
 }
@@ -313,8 +323,25 @@ fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear
         .collect()
 }
 
-/// Produce a fully bound output: trace committed, weights and FRI challenges
-/// from one stream, quotient built from the trace itself.
+/// Maximum number of challenger draws for any rejection sampler.
+/// Exhaustion returns a typed error instead of retaining a verification permit
+/// in an unbounded loop.
+const MAX_CHALLENGE_SAMPLING_ATTEMPTS: usize = 128;
+
+/// Draw a nonzero transcript challenge, failing closed after a fixed budget.
+fn sample_nonzero<C: CanSample<BabyBear>>(challenger: &mut C) -> Result<BabyBear, IdentityError> {
+    for _ in 0..MAX_CHALLENGE_SAMPLING_ATTEMPTS {
+        let value: BabyBear = challenger.sample();
+        if value != BabyBear::ZERO {
+            return Ok(value);
+        }
+    }
+    Err(IdentityError::ChallengeSamplingExhausted {
+        sampler: "nonzero alpha",
+        attempts: MAX_CHALLENGE_SAMPLING_ATTEMPTS,
+    })
+}
+
 /// Draw a DEEP point from the challenger stream, outside the trace domain.
 ///
 /// A prover that could choose `z` after seeing the trace could place it at a
@@ -326,14 +353,20 @@ fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear
 fn sample_out_of_domain<C: CanSample<BabyBear>>(
     challenger: &mut C,
     excluded_domain_size: usize,
-    previously_sampled: &[BabyBear],
-) -> BabyBear {
-    loop {
+    previously_sampled: &std::collections::BTreeSet<u32>,
+) -> Result<BabyBear, IdentityError> {
+    for _ in 0..MAX_CHALLENGE_SAMPLING_ATTEMPTS {
         let z: BabyBear = challenger.sample();
-        if !trace_domain_contains(z, excluded_domain_size) && !previously_sampled.contains(&z) {
-            return z;
+        if !trace_domain_contains(z, excluded_domain_size)
+            && !previously_sampled.contains(&z.as_canonical_u32())
+        {
+            return Ok(z);
         }
     }
+    Err(IdentityError::ChallengeSamplingExhausted {
+        sampler: "out-of-domain DEEP point",
+        attempts: MAX_CHALLENGE_SAMPLING_ATTEMPTS,
+    })
 }
 
 /// The trace and codeword domains are nested two-adic subgroups. Excluding the
@@ -386,8 +419,22 @@ fn observe_identity_statement_prefix<C, I>(
     C: FieldChallenger<BabyBear>,
     I: IntoIterator<Item = usize>,
 {
-    // ASCII domain separators "TSCP", "DEEP", "IDEN", followed by schedule v3.
-    for tag in [0x5453_4350u64, 0x4445_4550, 0x4944_454e, 3] {
+    // Schedule v4 binds the implementation identifiers and sampling model.
+    // Sampler id 2 is p3_challenger 0.6.1 CanSampleUniformBits::<true>.
+    for tag in [
+        0x5453_4350u64, // TSCP
+        0x4445_4550,    // DEEP
+        0x4944_454e,    // IDEN
+        4,              // identity transcript schedule version
+        1,              // BabyBear field identifier
+        1,              // BatchMerkle commitment identifier
+        1,              // DuplexChallenger Poseidon2BabyBear<16>, rate 8
+        1,              // distinct out-of-domain DEEP-point sampler
+        1,              // nonzero alpha sampler
+        2,              // exact-uniform FRI query sampler
+        1,              // FRI queries sampled with replacement
+        0,              // no grinding in this candidate profile
+    ] {
         challenger.observe(BabyBear::from_u64(tag));
     }
     observe_identity_usize(challenger, trace_height);
@@ -408,6 +455,8 @@ fn observe_identity_statement_prefix<C, I>(
             observe_identity_u64(challenger, 0);
         }
     }
+    challenger.observe(crate::deep_ali_fri::primitive_root(trace_height));
+    challenger.observe(crate::deep_ali_fri::primitive_root(domain_size));
 }
 
 /// Bind quotient length after alpha sampling and before any FRI challenge.
@@ -422,6 +471,8 @@ fn observe_identity_statement_suffix<C: FieldChallenger<BabyBear>>(
     observe_identity_usize(challenger, quotient_len);
 }
 
+/// Produce a fully bound output: trace committed, weights and FRI challenges
+/// from one stream, quotient built from the trace itself.
 pub fn prove_identity_bound(
     trace: &RowMajorMatrix<BabyBear>,
     columns: &[usize],
@@ -465,13 +516,13 @@ pub fn prove_identity_bound(
     }
 
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
-    let mut sampled_points = Vec::with_capacity(columns.len());
+    let mut sampled_points = std::collections::BTreeSet::new();
     for &column in columns {
         // The unbounded quotient domain is no larger than the trace domain.
         // Reject collisions so every DEEP denominator has a distinct root.
-        let point = sample_out_of_domain(challenger, height, &sampled_points);
+        let point = sample_out_of_domain(challenger, height, &sampled_points)?;
         challenger.observe(point);
-        sampled_points.push(point);
+        sampled_points.insert(point.as_canonical_u32());
         queries.push(IdentityQuery { point, column });
     }
 
@@ -494,11 +545,7 @@ pub fn prove_identity_bound(
     // would drop a query from the sum, so zero draws are rejected.
     let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for _ in 0..queries.len() {
-        let mut a: BabyBear = challenger.sample();
-        while a == BabyBear::ZERO {
-            a = challenger.sample();
-        }
-        alphas.push(a);
+        alphas.push(sample_nonzero(challenger)?);
     }
 
     let mut quotients: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
@@ -665,13 +712,13 @@ pub fn prove_identity_degree_bounded(
     }
 
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
-    let mut sampled_points = Vec::with_capacity(columns.len());
+    let mut sampled_points = std::collections::BTreeSet::new();
     for &column in columns {
         // The expanded FRI codeword domain is the exclusion set for this path.
         // Also reject every point already selected for this statement.
-        let point = sample_out_of_domain(challenger, n, &sampled_points);
+        let point = sample_out_of_domain(challenger, n, &sampled_points)?;
         challenger.observe(point);
-        sampled_points.push(point);
+        sampled_points.insert(point.as_canonical_u32());
         queries.push(IdentityQuery { point, column });
     }
 
@@ -694,11 +741,7 @@ pub fn prove_identity_degree_bounded(
     // would drop a query from the sum, so zero draws are rejected.
     let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for _ in 0..queries.len() {
-        let mut a: BabyBear = challenger.sample();
-        while a == BabyBear::ZERO {
-            a = challenger.sample();
-        }
-        alphas.push(a);
+        alphas.push(sample_nonzero(challenger)?);
     }
 
     let mut quotients: Vec<Vec<BabyBear>> = Vec::with_capacity(queries.len());
@@ -814,7 +857,10 @@ fn verify_identity_core<C, F>(
     fri_check: F,
 ) -> Result<(), IdentityError>
 where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
     F: FnOnce(&mut C) -> Result<Option<Vec<BabyBear>>, ()>,
 {
     if num_queries == 0
@@ -863,13 +909,10 @@ where
             domain_len: domain.len(),
         }));
     }
-    let canonical = two_adic_domain(domain_size);
-    for (index, (claimed, expected)) in domain.iter().zip(canonical.iter()).enumerate() {
-        if claimed != expected {
-            return Err(IdentityError::Bound(BoundError::DomainNotCanonical {
-                index,
-            }));
-        }
+    if let Some(index) = crate::deep_ali_fri::canonical_domain_mismatch(domain) {
+        return Err(IdentityError::Bound(BoundError::DomainNotCanonical {
+            index,
+        }));
     }
     // The trace is committed over the codeword domain, so `domain_size` is no
     // longer the trace height. What the identity check needs is that the trace
@@ -900,11 +943,12 @@ where
         challenger.observe(*digest);
     }
     let exclusion_domain_size = identity_point_exclusion_domain(trace_height, domain_size);
+    let mut sampled_points = std::collections::BTreeSet::new();
     let mut points: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for (i, q) in queries.iter().enumerate() {
         // The verifier repeats the same distinct, out-of-domain rejection
         // schedule as the prover; transported duplicates cannot define it.
-        let derived = sample_out_of_domain(challenger, exclusion_domain_size, &points);
+        let derived = sample_out_of_domain(challenger, exclusion_domain_size, &sampled_points)?;
         if q.point != derived {
             return Err(IdentityError::DeepPointNotDerived { index: i });
         }
@@ -915,6 +959,7 @@ where
             });
         }
         challenger.observe(derived);
+        sampled_points.insert(derived.as_canonical_u32());
         points.push(derived);
     }
 
@@ -926,21 +971,19 @@ where
 
     // A repeated point collapses the identity sum: prod_others vanishes for
     // every copy, so distinctness is a soundness condition, not hygiene.
-    for i in 0..queries.len() {
-        for j in (i + 1)..queries.len() {
-            if queries[i].point == queries[j].point {
-                return Err(IdentityError::DuplicateDeepPoint { i, j });
-            }
+    // Keep the first occurrence and detect duplicates in O(n log n) time.
+    let mut first_by_value = std::collections::BTreeMap::new();
+    for (j, query) in queries.iter().enumerate() {
+        let value = query.point.as_canonical_u32();
+        if let Some(i) = first_by_value.get(&value) {
+            return Err(IdentityError::DuplicateDeepPoint { i: *i, j });
         }
+        first_by_value.insert(value, j);
     }
 
     let mut alphas: Vec<BabyBear> = Vec::with_capacity(queries.len());
     for _ in queries {
-        let mut a: BabyBear = challenger.sample();
-        while a == BabyBear::ZERO {
-            a = challenger.sample();
-        }
-        alphas.push(a);
+        alphas.push(sample_nonzero(challenger)?);
     }
 
     // The quotient length is determined by the sampled alphas. Bind it before
@@ -1063,7 +1106,10 @@ pub fn verify_identity_bound<C>(
     num_queries: usize,
 ) -> Result<(), IdentityError>
 where
-    C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
+    C: FieldChallenger<BabyBear>
+        + CanObserve<[BabyBear; 8]>
+        + CanObserve<Commitment>
+        + CanSampleUniformBits<BabyBear>,
 {
     verify_identity_core(
         out.trace_height,
@@ -1774,13 +1820,55 @@ mod binding_repair_tests {
             samples: 0,
         };
 
-        let z0 = sample_out_of_domain(&mut challenger, 16, &[]);
-        let z1 = sample_out_of_domain(&mut challenger, 16, &[z0]);
+        let z0 =
+            sample_out_of_domain(&mut challenger, 16, &std::collections::BTreeSet::new()).unwrap();
+        let z1 = sample_out_of_domain(
+            &mut challenger,
+            16,
+            &std::collections::BTreeSet::from([z0.as_canonical_u32()]),
+        )
+        .unwrap();
 
         assert_eq!(z0, first);
         assert_eq!(z1, second);
         assert_ne!(z0, z1);
         assert_eq!(challenger.samples, 3, "the repeated draw must be rejected");
+    }
+
+    #[test]
+    fn deep_point_sampler_fails_closed_after_its_attempt_budget() {
+        let rejected = BabyBear::ONE;
+        assert!(trace_domain_contains(rejected, 16));
+        let mut challenger = ScriptedSampler {
+            values: std::iter::repeat_n(rejected, MAX_CHALLENGE_SAMPLING_ATTEMPTS).collect(),
+            samples: 0,
+        };
+
+        assert_eq!(
+            sample_out_of_domain(&mut challenger, 16, &std::collections::BTreeSet::new()),
+            Err(IdentityError::ChallengeSamplingExhausted {
+                sampler: "out-of-domain DEEP point",
+                attempts: MAX_CHALLENGE_SAMPLING_ATTEMPTS,
+            })
+        );
+        assert_eq!(challenger.samples, MAX_CHALLENGE_SAMPLING_ATTEMPTS);
+    }
+
+    #[test]
+    fn nonzero_sampler_fails_closed_after_its_attempt_budget() {
+        let mut challenger = ScriptedSampler {
+            values: std::iter::repeat_n(BabyBear::ZERO, MAX_CHALLENGE_SAMPLING_ATTEMPTS).collect(),
+            samples: 0,
+        };
+
+        assert_eq!(
+            sample_nonzero(&mut challenger),
+            Err(IdentityError::ChallengeSamplingExhausted {
+                sampler: "nonzero alpha",
+                attempts: MAX_CHALLENGE_SAMPLING_ATTEMPTS,
+            })
+        );
+        assert_eq!(challenger.samples, MAX_CHALLENGE_SAMPLING_ATTEMPTS);
     }
 
     /// Regression for the prior degree/length binding gap: a degree-H trace
@@ -1822,7 +1910,7 @@ mod binding_repair_tests {
             pch.observe(*digest);
         }
 
-        let z = sample_out_of_domain(&mut pch, n, &[]);
+        let z = sample_out_of_domain(&mut pch, n, &std::collections::BTreeSet::new()).unwrap();
         pch.observe(z);
         let deep_eval = horner(&trace_coeffs, z);
         pch.observe(deep_eval);
@@ -1938,7 +2026,7 @@ mod binding_repair_tests {
         for digest in trace_commitment.roots() {
             pch.observe(*digest);
         }
-        let z = sample_out_of_domain(&mut pch, n, &[]);
+        let z = sample_out_of_domain(&mut pch, n, &std::collections::BTreeSet::new()).unwrap();
         pch.observe(z);
         let deep_eval = BabyBear::ZERO;
         pch.observe(deep_eval);
@@ -2181,6 +2269,15 @@ mod zero_alpha_tests {
     impl CanSampleBits<usize> for ZeroInjectingChallenger {
         fn sample_bits(&mut self, bits: usize) -> usize {
             self.inner.sample_bits(bits)
+        }
+    }
+
+    impl CanSampleUniformBits<BabyBear> for ZeroInjectingChallenger {
+        fn sample_uniform_bits<const RESAMPLE: bool>(
+            &mut self,
+            bits: usize,
+        ) -> Result<usize, p3_challenger::ResamplingError> {
+            self.inner.sample_uniform_bits::<RESAMPLE>(bits)
         }
     }
 
