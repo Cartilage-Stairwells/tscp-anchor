@@ -1692,6 +1692,7 @@ mod golden_check {
     fn resource_limits_reject_zero_and_malformed_values() {
         for var in [
             "TSCP_MAX_REQUEST_BYTES",
+            "TSCP_MAX_FRI_QUERIES",
             "TSCP_MAX_DOMAIN_SIZE",
             "TSCP_MAX_TERMINAL_LAYER",
             "TSCP_MAX_CONCURRENT_VERIFICATIONS",
