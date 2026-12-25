@@ -10,10 +10,10 @@
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
 
+use crate::deep_ali_fri::{admit_domain_size, domain_shape_ok, VerifierLimits};
 use crate::deep_ali_identity::{
     IdentityBoundOutput, IdentityDegreeBoundOutput, IdentityQuery, TraceCommitment, TraceRowOpening,
 };
-use crate::deep_ali_fri::{admit_domain_size, domain_shape_ok, VerifierLimits};
 use crate::deep_ali_wire::{WireBoundProof, WireBoundedProof, WireError, WireOpening};
 use batch_merkle::BatchMerkle;
 use p3_baby_bear::BabyBear;
@@ -67,10 +67,9 @@ fn preflight_trace_openings(
     required_queries: NonZeroUsize,
     limits: VerifierLimits,
 ) -> Result<usize, WireError> {
-    let domain_size =
-        usize::try_from(domain_size_wire).map_err(|_| WireError::LengthOverflow {
-            field: "domain_size",
-        })?;
+    let domain_size = usize::try_from(domain_size_wire).map_err(|_| WireError::LengthOverflow {
+        field: "domain_size",
+    })?;
     if !domain_shape_ok(domain_size) {
         return Err(WireError::BadDomainSize(domain_size_wire));
     }
@@ -87,10 +86,9 @@ fn preflight_trace_openings(
             transported: openings.len(),
         });
     }
-    let trace_width =
-        usize::try_from(trace_width_wire).map_err(|_| WireError::LengthOverflow {
-            field: "trace width",
-        })?;
+    let trace_width = usize::try_from(trace_width_wire).map_err(|_| WireError::LengthOverflow {
+        field: "trace width",
+    })?;
     if trace_width == 0 {
         return Err(WireError::TraceWidthZero);
     }
