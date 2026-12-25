@@ -329,9 +329,7 @@ fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear
 const MAX_CHALLENGE_SAMPLING_ATTEMPTS: usize = 128;
 
 /// Draw a nonzero transcript challenge, failing closed after a fixed budget.
-fn sample_nonzero<C: CanSample<BabyBear>>(
-    challenger: &mut C,
-) -> Result<BabyBear, IdentityError> {
+fn sample_nonzero<C: CanSample<BabyBear>>(challenger: &mut C) -> Result<BabyBear, IdentityError> {
     for _ in 0..MAX_CHALLENGE_SAMPLING_ATTEMPTS {
         let value: BabyBear = challenger.sample();
         if value != BabyBear::ZERO {
