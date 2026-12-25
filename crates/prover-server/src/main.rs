@@ -113,6 +113,32 @@ fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<
     Ok(columns)
 }
 
+/// Acquire verification capacity before the route's `Json` extractor runs.
+///
+/// The permit remains held while the request is deserialized and verified.
+/// Keeping this at the route boundary prevents saturated services from
+/// allocating parsed proof vectors before rejecting excess work.
+async fn verification_admission(
+    State(state): State<AppState>,
+    request: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let _verification_permit = match state.verification_permits.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(VerifyVerdict::Wire {
+                    error: "verification capacity is currently exhausted".to_string(),
+                }),
+            )
+                .into_response();
+        }
+    };
+
+    next.run(request).await
+}
+
 /// Build the HTTP surface.
 ///
 /// `max_request_bytes` is a verifier-owned resource policy applied at the
@@ -123,8 +149,18 @@ fn parse_required_identity_columns(raw: &str, max_trace_width: usize) -> Result<
 fn build_router(state: AppState, max_request_bytes: usize) -> Router {
     Router::new()
         .route("/prove/sumcheck", post(prove_handler))
-        .route("/verify/deep-ali", post(verify_deep_ali_handler))
-        .route("/verify/deep-ali/full", post(verify_deep_ali_full_handler))
+        .route(
+            "/verify/deep-ali",
+            post(verify_deep_ali_handler).route_layer(
+                axum::middleware::from_fn_with_state(state.clone(), verification_admission),
+            ),
+        )
+        .route(
+            "/verify/deep-ali/full",
+            post(verify_deep_ali_full_handler).route_layer(
+                axum::middleware::from_fn_with_state(state.clone(), verification_admission),
+            ),
+        )
         .layer(DefaultBodyLimit::max(max_request_bytes))
         .with_state(state)
 }
@@ -299,18 +335,6 @@ async fn verify_deep_ali_handler(
     State(state): State<AppState>,
     Json(req): Json<WireBoundedProof>,
 ) -> impl IntoResponse {
-    let _verification_permit = match state.verification_permits.clone().try_acquire_owned() {
-        Ok(permit) => permit,
-        Err(_) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(VerifyVerdict::Wire {
-                    error: "verification capacity is currently exhausted".to_string(),
-                }),
-            )
-                .into_response();
-        }
-    };
     // The degree bound is read from verifier-owned context, never from the
     // request. `decode_bounded` uses it to derive the terminal shape the proof
     // must match, and the verifier uses it again to judge the degree claim, so a
@@ -1005,10 +1029,13 @@ mod tests {
 
         let mut saturated = state.clone();
         saturated.verification_permits = Arc::new(Semaphore::new(0));
-        let overloaded = verify_deep_ali_handler(State(saturated), Json(valid_wire.clone()))
-            .await
-            .into_response();
-        assert_eq!(overloaded.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let overloaded = post_raw_with_state(
+            saturated,
+            "/verify/deep-ali",
+            &serde_json::to_string(&valid_wire).expect("serialise"),
+        )
+        .await;
+        assert_eq!(overloaded, StatusCode::SERVICE_UNAVAILABLE);
 
         let mut zero = valid_wire.clone();
         zero.num_queries = 0;
@@ -1449,6 +1476,66 @@ mod golden_check {
             max_trace_width: 16,
         };
         build_router(state, 1 << 20)
+    }
+
+    async fn post_raw_with_state(state: AppState, uri: &str, body: &str) -> StatusCode {
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("request");
+        build_router(state, 1 << 20)
+            .oneshot(request)
+            .await
+            .expect("response")
+            .status()
+    }
+
+    fn admission_test_state(verification_permits: usize) -> AppState {
+        AppState {
+            proving_permits: Arc::new(Semaphore::new(1)),
+            verification_permits: Arc::new(Semaphore::new(verification_permits)),
+            edia_agent: std::sync::Arc::new(tokio::sync::Mutex::new(edia::EdiaAgent::new(4))),
+            owsl_status_path: None,
+            deep_ali_fri_queries: NonZeroUsize::new(4).unwrap(),
+            verifier_limits: deep_ali_fri::TEST_LIMITS,
+            verification_context: deep_ali_fri::test_context(),
+            required_identity_columns: vec![0, 1],
+            max_trace_width: 16,
+        }
+    }
+
+    #[tokio::test]
+    async fn verification_admission_precedes_json_extraction_on_both_routes() {
+        let state = admission_test_state(0);
+        for uri in ["/verify/deep-ali", "/verify/deep-ali/full"] {
+            // Even malformed JSON is rejected as overload before the Json
+            // extractor can parse it.
+            assert_eq!(
+                post_raw_with_state(state.clone(), uri, "not-json").await,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "{uri} must admit before JSON extraction"
+            );
+        }
+
+        let available = admission_test_state(1);
+        for uri in ["/verify/deep-ali", "/verify/deep-ali/full"] {
+            assert_eq!(
+                post_raw_with_state(available.clone(), uri, "not-json").await,
+                StatusCode::BAD_REQUEST,
+                "{uri} must reach JSON extraction when admitted"
+            );
+        }
+
+        // Verification admission is route-scoped; it must not gate the prover.
+        assert_eq!(
+            post_raw_with_state(state, "/prove/sumcheck", "not-json").await,
+            StatusCode::BAD_REQUEST
+        );
     }
 
     async fn post_deep_ali(wire: &crate::deep_ali_wire::WireBoundedProof) -> StatusCode {
