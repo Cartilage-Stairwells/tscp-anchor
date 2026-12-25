@@ -128,9 +128,10 @@ pub(crate) fn canonical_domain_mismatch(domain: &[BabyBear]) -> Option<usize> {
         return Some(0);
     }
     let omega = primitive_root(domain.len());
-    domain.iter().enumerate().find_map(|(index, &claimed)| {
-        (claimed != omega.exp_u64(index as u64)).then_some(index)
-    })
+    domain
+        .iter()
+        .enumerate()
+        .find_map(|(index, &claimed)| (claimed != omega.exp_u64(index as u64)).then_some(index))
 }
 
 fn codeword_domain_contains(point: BabyBear, domain_size: usize) -> bool {
