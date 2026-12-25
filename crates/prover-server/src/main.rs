@@ -1031,7 +1031,7 @@ mod tests {
 
         let mut saturated = state.clone();
         saturated.verification_permits = Arc::new(Semaphore::new(0));
-        let overloaded = post_raw_with_state(
+        let overloaded = crate::golden_check::post_raw_with_state(
             saturated,
             "/verify/deep-ali",
             &serde_json::to_string(&valid_wire).expect("serialise"),
@@ -1480,7 +1480,7 @@ mod golden_check {
         build_router(state, 1 << 20)
     }
 
-    async fn post_raw_with_state(state: AppState, uri: &str, body: &str) -> StatusCode {
+    pub(super) async fn post_raw_with_state(state: AppState, uri: &str, body: &str) -> StatusCode {
         use axum::body::Body;
         use tower::ServiceExt;
 
