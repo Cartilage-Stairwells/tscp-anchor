@@ -31,6 +31,7 @@ INVARIANTS = {
 }
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
+CANONICAL_ALGORITHM_ID = re.compile(r"^algo/[a-z0-9-]+@[0-9]+$")
 RECEIPT_REQUIRED = {
     "schema_version", "receipt_id", "receipt_class", "subject", "execution",
     "claim", "build", "evidence_refs", "gate_refs", "lifecycle_ref",
@@ -48,7 +49,7 @@ BUILD_REQUIRED = {
 EVIDENCE_TYPES = {
     "BUILD_IDENTITY", "EXECUTION_RECORD", "TARGET_BINDING", "HARDWARE_PROBE",
     "DISASSEMBLY", "HARNESS_ISOLATION", "SCOPE_RESULT", "GATE_RECORD",
-    "LIFECYCLE_HISTORY",
+    "LIFECYCLE_HISTORY", "ALGORITHM_TELEMETRY_BUNDLE",
 }
 ORIGINS = {
     "SYNTHETIC_TEST_ONLY", "PRODUCER_REPORTED", "PLATFORM_REPORTED",
@@ -295,6 +296,226 @@ def _legacy_verify(receipt: dict[str, Any], result: VerificationResult) -> Verif
     return result
 
 
+
+def _verify_algorithm_telemetry_bundle(
+    payload: Any,
+    fixture_root: Path,
+    evidence_origin: Any,
+    result: VerificationResult,
+    evidence_id: str,
+) -> None:
+    """Independently validate a canonical-algo-spec custody bridge reference.
+
+    This evidence establishes only byte integrity and declared consistency.
+    It never satisfies hardware probe, disassembly, isolation, authenticity,
+    or promotion requirements.
+    """
+    required = {
+        "receipt_path", "receipt_sha256", "manifest_path",
+        "manifest_sha256", "evidence_root",
+    }
+    if not _obj(payload) or set(payload) != required:
+        result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
+                   f"Telemetry bundle payload fields are invalid: {evidence_id}")
+        return
+    if not _valid_sha(payload.get("receipt_sha256")) or not _valid_sha(payload.get("manifest_sha256")):
+        result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
+                   f"Telemetry receipt/manifest digest is invalid: {evidence_id}")
+        return
+    try:
+        receipt_path = _safe_evidence_path(fixture_root, payload["receipt_path"])
+        manifest_path = _safe_evidence_path(fixture_root, payload["manifest_path"])
+        rel_root = Path(payload["evidence_root"])
+        if rel_root.is_absolute() or ".." in rel_root.parts:
+            raise ValueError("E_EVIDENCE_PATH_ESCAPE")
+        resolved_root = fixture_root.resolve(strict=True)
+        evidence_root = (resolved_root / rel_root).resolve(strict=True)
+        if (evidence_root != resolved_root and resolved_root not in evidence_root.parents) or not evidence_root.is_dir():
+            raise ValueError("E_EVIDENCE_PATH_ESCAPE")
+    except FileNotFoundError:
+        result.add("E_EVIDENCE_NOT_FOUND",
+                   f"Telemetry receipt, manifest, or evidence root is missing: {evidence_id}", "HOLD")
+        return
+    except ValueError as exc:
+        result.add("E_ALGORITHM_TELEMETRY_PATH_ESCAPE",
+                   f"Telemetry path rejected for {evidence_id}: {exc}")
+        return
+
+    try:
+        receipt_raw = receipt_path.read_bytes()
+        manifest_raw = manifest_path.read_bytes()
+        if hashlib.sha256(receipt_raw).hexdigest() != payload["receipt_sha256"]:
+            result.add("E_ALGORITHM_TELEMETRY_DIGEST_MISMATCH",
+                       f"Canonical custody receipt digest mismatch: {evidence_id}")
+            return
+        manifest_digest = hashlib.sha256(manifest_raw).hexdigest()
+        if manifest_digest != payload["manifest_sha256"]:
+            result.add("E_ALGORITHM_TELEMETRY_DIGEST_MISMATCH",
+                       f"Canonical bundle manifest digest mismatch: {evidence_id}")
+            return
+
+        def parse(raw: bytes) -> Any:
+            _enforce_json_nesting_limit(raw)
+            return json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=_reject_duplicate_json_keys,
+                parse_constant=_reject_nonfinite_json_constant,
+            )
+
+        bridge = parse(receipt_raw)
+        manifest = parse(manifest_raw)
+    except (OSError, ValueError, RecursionError) as exc:
+        result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
+                   f"Canonical receipt or manifest is unreadable: {evidence_id}: {exc}")
+        return
+
+    receipt_fields = {
+        "schema_version", "receipt_id", "receipt_class", "subject",
+        "bundle_manifest_sha256", "verifier", "records", "disposition",
+        "reason_codes", "origin", "emitted_at", "limitations",
+    }
+    if not _obj(bridge) or set(bridge) != receipt_fields:
+        result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
+                   f"Canonical receipt has an unsupported shape: {evidence_id}")
+        return
+    verifier = bridge.get("verifier")
+    implementation = verifier.get("implementation") if _obj(verifier) else None
+    if (bridge.get("schema_version") != "1.0"
+            or bridge.get("receipt_class") != "EVIDENCE_BUNDLE_CUSTODY"
+            or bridge.get("disposition") != "VERIFIED"
+            or not _obj(verifier)
+            or verifier.get("tool") != "canonical-algo-spec/tools/evidence_bundle.py"
+            or verifier.get("result") != "VERIFIED"
+            or not _obj(implementation)
+            or not _valid_sha(implementation.get("bridge_sha256"))
+            or not _valid_sha(implementation.get("bundle_verifier_sha256"))
+            or bridge.get("reason_codes") != []
+            or bridge.get("bundle_manifest_sha256") != manifest_digest):
+        result.add("E_ALGORITHM_TELEMETRY_RECEIPT_INVALID",
+                   f"Canonical receipt is not a consistent VERIFIED receipt: {evidence_id}")
+        return
+    if not _nonempty(bridge.get("receipt_id")) or not _nonempty(bridge.get("emitted_at")):
+        result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
+                   f"Canonical receipt identity/timestamp is missing: {evidence_id}")
+        return
+
+    if (not _obj(manifest)
+            or manifest.get("schemaVersion") != "1.0"
+            or not _nonempty(manifest.get("bundleId"))
+            or not isinstance(manifest.get("evidenceClass"), str)
+            or manifest.get("evidenceClass") not in {"REAL_OBSERVED", "SYNTHETIC_FIXTURE", "DECLARED"}
+            or not _obj(manifest.get("identity"))
+            or not isinstance(manifest.get("records"), list)):
+        result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
+                   f"Canonical bundle manifest shape is invalid: {evidence_id}")
+        return
+
+    subject = bridge.get("subject")
+    identity = manifest["identity"]
+    required_identity_fields = ("hostId", "canonical", "adapterId", "poolEndpointId")
+    if (not all(_nonempty(identity.get(key)) for key in required_identity_fields)
+            or not CANONICAL_ALGORITHM_ID.fullmatch(identity.get("canonical", ""))):
+        result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
+                   f"Canonical bundle identity fields are missing, malformed, or non-string: {evidence_id}")
+        return
+    expected_origin = (
+        "SYNTHETIC_TEST_ONLY"
+        if manifest["evidenceClass"] == "SYNTHETIC_FIXTURE"
+        else "PRODUCER_REPORTED"
+    )
+    if (not _obj(subject)
+            or subject.get("bundle_id") != manifest["bundleId"]
+            or subject.get("evidence_class") != manifest["evidenceClass"]
+            or subject.get("host_id") != identity.get("hostId")
+            or subject.get("canonical") != identity.get("canonical")
+            or subject.get("adapter_id") != identity.get("adapterId")
+            or subject.get("pool_endpoint_id") != identity.get("poolEndpointId")
+            or bridge.get("origin") != expected_origin
+            or evidence_origin != expected_origin):
+        result.add("E_ALGORITHM_TELEMETRY_ORIGIN_ESCALATION",
+                   f"Canonical bundle identity/origin mapping is inconsistent: {evidence_id}")
+        return
+
+    expected_roles = {"HARDWARE_SNAPSHOT", "MINER_BINARY", "POOL_SESSION", "SHARE_WINDOW"}
+    manifest_records = manifest["records"]
+    bridge_records = bridge.get("records")
+    if not isinstance(bridge_records, list) or len(manifest_records) != 4 or len(bridge_records) != 4:
+        result.add("E_ALGORITHM_TELEMETRY_ROLES_INVALID",
+                   f"Canonical bundle must contain exactly four records: {evidence_id}")
+        return
+    manifest_by_role: dict[str, dict[str, Any]] = {}
+    bridge_by_role: dict[str, dict[str, Any]] = {}
+    for item in manifest_records:
+        if (not _obj(item) or not isinstance(item.get("role"), str)
+                or item.get("role") not in expected_roles or item["role"] in manifest_by_role):
+            result.add("E_ALGORITHM_TELEMETRY_ROLES_INVALID",
+                       f"Manifest has missing, duplicate, or invalid record roles: {evidence_id}")
+            return
+        manifest_by_role[item["role"]] = item
+    for item in bridge_records:
+        if (not _obj(item) or not isinstance(item.get("record_type"), str)
+                or item.get("record_type") not in expected_roles or item["record_type"] in bridge_by_role):
+            result.add("E_ALGORITHM_TELEMETRY_ROLES_INVALID",
+                       f"Receipt has missing, duplicate, or invalid record roles: {evidence_id}")
+            return
+        bridge_by_role[item["record_type"]] = item
+    if set(manifest_by_role) != expected_roles or set(bridge_by_role) != expected_roles:
+        result.add("E_ALGORITHM_TELEMETRY_ROLES_INVALID",
+                   f"Canonical bundle role set is incomplete: {evidence_id}")
+        return
+
+    seen_ids: set[str] = set()
+    seen_paths: set[str] = set()
+    for role in sorted(expected_roles):
+        manifest_ref = manifest_by_role[role]
+        receipt_ref = bridge_by_role[role]
+        record_id = manifest_ref.get("recordId")
+        record_path = manifest_ref.get("path")
+        digest = manifest_ref.get("sha256")
+        if (not _nonempty(record_id) or not _nonempty(record_path) or not _valid_sha(digest)
+                or record_id in seen_ids or record_path in seen_paths
+                or receipt_ref.get("evidence_id") != record_id
+                or receipt_ref.get("path") != record_path
+                or receipt_ref.get("sha256") != digest
+                or receipt_ref.get("evidence_class") != manifest["evidenceClass"]):
+            result.add("E_ALGORITHM_TELEMETRY_RECORD_MISMATCH",
+                       f"Manifest/receipt record binding mismatch for {role}: {evidence_id}")
+            return
+        seen_ids.add(record_id)
+        seen_paths.add(record_path)
+        try:
+            record_path_resolved = _safe_evidence_path(evidence_root, record_path)
+        except (FileNotFoundError, ValueError) as exc:
+            result.add("E_ALGORITHM_TELEMETRY_PATH_ESCAPE",
+                       f"Telemetry record path rejected for {role}: {exc}")
+            return
+        raw_record = record_path_resolved.read_bytes()
+        if hashlib.sha256(raw_record).hexdigest() != digest:
+            result.add("E_ALGORITHM_TELEMETRY_DIGEST_MISMATCH",
+                       f"Telemetry record bytes mismatch for {role}: {evidence_id}")
+            return
+        try:
+            record = parse(raw_record)
+        except (ValueError, RecursionError):
+            result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
+                       f"Telemetry record JSON is invalid for {role}: {evidence_id}")
+            return
+        record_subject = record.get("subject") if _obj(record) else None
+        if (not _obj(record)
+                or record.get("recordId") != record_id
+                or record.get("recordType") != role
+                or record.get("evidenceClass") != manifest["evidenceClass"]
+                or not _obj(record_subject)
+                or record_subject.get("hostId") != identity.get("hostId")
+                or record_subject.get("canonical") != identity.get("canonical")
+                or (role != "HARDWARE_SNAPSHOT" and record_subject.get("adapterId") != identity.get("adapterId"))
+                or (role in {"POOL_SESSION", "SHARE_WINDOW"}
+                    and record_subject.get("poolEndpointId") != identity.get("poolEndpointId"))):
+            result.add("E_ALGORITHM_TELEMETRY_RECORD_MISMATCH",
+                       f"Telemetry record identity mismatch for {role}: {evidence_id}")
+            return
+
+
 def verify_receipt(
     receipt_path: Path,
     fixture_root: Path,
@@ -483,6 +704,21 @@ def verify_receipt(
     by_type: dict[str, list[dict[str, Any]]] = {}
     for evidence in resolved.values():
         by_type.setdefault(evidence.get("evidence_type", ""), []).append(evidence)
+
+    # Canonical algorithm telemetry is validated as a bounded bundle reference.
+    # It is not a hardware probe, disassembly, independent observation, or authority.
+    for telemetry_evidence in by_type.get("ALGORITHM_TELEMETRY_BUNDLE", []):
+        try:
+            _verify_algorithm_telemetry_bundle(
+                telemetry_evidence.get("payload"),
+                fixture_root,
+                telemetry_evidence.get("origin"),
+                result,
+                telemetry_evidence.get("evidence_id", "unknown"),
+            )
+        except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+            result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
+                       f"Malformed telemetry bundle reference: {type(exc).__name__}: {exc}")
 
     def one(kind: str) -> dict[str, Any] | None:
         found = by_type.get(kind, [])
