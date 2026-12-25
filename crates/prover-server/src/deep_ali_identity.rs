@@ -909,13 +909,10 @@ where
             domain_len: domain.len(),
         }));
     }
-    let canonical = two_adic_domain(domain_size);
-    for (index, (claimed, expected)) in domain.iter().zip(canonical.iter()).enumerate() {
-        if claimed != expected {
-            return Err(IdentityError::Bound(BoundError::DomainNotCanonical {
-                index,
-            }));
-        }
+    if let Some(index) = crate::deep_ali_fri::canonical_domain_mismatch(domain) {
+        return Err(IdentityError::Bound(BoundError::DomainNotCanonical {
+            index,
+        }));
     }
     // The trace is committed over the codeword domain, so `domain_size` is no
     // longer the trace height. What the identity check needs is that the trace
