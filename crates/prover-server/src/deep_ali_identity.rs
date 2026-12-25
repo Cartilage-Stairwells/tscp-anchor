@@ -353,11 +353,11 @@ fn sample_nonzero<C: CanSample<BabyBear>>(challenger: &mut C) -> Result<BabyBear
 fn sample_out_of_domain<C: CanSample<BabyBear>>(
     challenger: &mut C,
     excluded_domain_size: usize,
-    previously_sampled: &[BabyBear],
+    previously_sampled: &std::collections::BTreeSet<u32>,
 ) -> Result<BabyBear, IdentityError> {
     for _ in 0..MAX_CHALLENGE_SAMPLING_ATTEMPTS {
         let z: BabyBear = challenger.sample();
-        if !trace_domain_contains(z, excluded_domain_size) && !previously_sampled.contains(&z) {
+        if !trace_domain_contains(z, excluded_domain_size) && !previously_sampled.contains(&z.as_canonical_u32()) {
             return Ok(z);
         }
     }
@@ -514,13 +514,13 @@ pub fn prove_identity_bound(
     }
 
     let mut queries: Vec<IdentityQuery> = Vec::with_capacity(columns.len());
-    let mut sampled_points = Vec::with_capacity(columns.len());
+    let mut sampled_points = std::collections::BTreeSet::new();
     for &column in columns {
         // The unbounded quotient domain is no larger than the trace domain.
         // Reject collisions so every DEEP denominator has a distinct root.
         let point = sample_out_of_domain(challenger, height, &sampled_points)?;
         challenger.observe(point);
-        sampled_points.push(point);
+        sampled_points.insert(point.as_canonical_u32());
         queries.push(IdentityQuery { point, column });
     }
 
@@ -944,7 +944,7 @@ where
         challenger.observe(*digest);
     }
     let exclusion_domain_size = identity_point_exclusion_domain(trace_height, domain_size);
-    let mut points: Vec<BabyBear> = Vec::with_capacity(queries.len());
+    let mut points = std::collections::BTreeSet::new();
     for (i, q) in queries.iter().enumerate() {
         // The verifier repeats the same distinct, out-of-domain rejection
         // schedule as the prover; transported duplicates cannot define it.
@@ -959,7 +959,7 @@ where
             });
         }
         challenger.observe(derived);
-        points.push(derived);
+        points.insert(derived.as_canonical_u32());
     }
 
     // Bind the claimed evaluations before any weight is drawn; the prover
@@ -1819,8 +1819,8 @@ mod binding_repair_tests {
             samples: 0,
         };
 
-        let z0 = sample_out_of_domain(&mut challenger, 16, &[]).unwrap();
-        let z1 = sample_out_of_domain(&mut challenger, 16, &[z0]).unwrap();
+        let z0 = sample_out_of_domain(&mut challenger, 16, &std::collections::BTreeSet::new()).unwrap();
+        let z1 = sample_out_of_domain(&mut challenger, 16, &std::collections::BTreeSet::from([z0.as_canonical_u32()])).unwrap();
 
         assert_eq!(z0, first);
         assert_eq!(z1, second);
@@ -1903,7 +1903,7 @@ mod binding_repair_tests {
             pch.observe(*digest);
         }
 
-        let z = sample_out_of_domain(&mut pch, n, &[]).unwrap();
+        let z = sample_out_of_domain(&mut pch, n, &std::collections::BTreeSet::new()).unwrap();
         pch.observe(z);
         let deep_eval = horner(&trace_coeffs, z);
         pch.observe(deep_eval);
