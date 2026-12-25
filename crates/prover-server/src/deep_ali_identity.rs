@@ -357,7 +357,9 @@ fn sample_out_of_domain<C: CanSample<BabyBear>>(
 ) -> Result<BabyBear, IdentityError> {
     for _ in 0..MAX_CHALLENGE_SAMPLING_ATTEMPTS {
         let z: BabyBear = challenger.sample();
-        if !trace_domain_contains(z, excluded_domain_size) && !previously_sampled.contains(&z.as_canonical_u32()) {
+        if !trace_domain_contains(z, excluded_domain_size)
+            && !previously_sampled.contains(&z.as_canonical_u32())
+        {
             return Ok(z);
         }
     }
@@ -1819,8 +1821,18 @@ mod binding_repair_tests {
             samples: 0,
         };
 
-        let z0 = sample_out_of_domain(&mut challenger, 16, &std::collections::BTreeSet::new()).unwrap();
-        let z1 = sample_out_of_domain(&mut challenger, 16, &std::collections::BTreeSet::from([z0.as_canonical_u32()])).unwrap();
+        let z0 = sample_out_of_domain(
+            &mut challenger,
+            16,
+            &std::collections::BTreeSet::new(),
+        )
+        .unwrap();
+        let z1 = sample_out_of_domain(
+            &mut challenger,
+            16,
+            &std::collections::BTreeSet::from([z0.as_canonical_u32()]),
+        )
+        .unwrap();
 
         assert_eq!(z0, first);
         assert_eq!(z1, second);
