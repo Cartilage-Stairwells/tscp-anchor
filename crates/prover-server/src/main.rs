@@ -151,15 +151,17 @@ fn build_router(state: AppState, max_request_bytes: usize) -> Router {
         .route("/prove/sumcheck", post(prove_handler))
         .route(
             "/verify/deep-ali",
-            post(verify_deep_ali_handler).route_layer(
-                axum::middleware::from_fn_with_state(state.clone(), verification_admission),
-            ),
+            post(verify_deep_ali_handler).route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                verification_admission,
+            )),
         )
         .route(
             "/verify/deep-ali/full",
-            post(verify_deep_ali_full_handler).route_layer(
-                axum::middleware::from_fn_with_state(state.clone(), verification_admission),
-            ),
+            post(verify_deep_ali_full_handler).route_layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                verification_admission,
+            )),
         )
         .layer(DefaultBodyLimit::max(max_request_bytes))
         .with_state(state)
