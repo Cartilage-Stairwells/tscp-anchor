@@ -323,12 +323,9 @@ fn column_evals(trace: &RowMajorMatrix<BabyBear>, column: usize) -> Vec<BabyBear
         .collect()
 }
 
-/// Produce a fully bound output: trace committed, weights and FRI challenges
-/// from one stream, quotient built from the trace itself.
-/// Rejection sampling is bounded so pathological challenger behavior cannot
-/// hold a verification permit indefinitely. At the largest supported two-adic
-/// domain, a uniform field draw remains outside the excluded subgroup with
-/// probability greater than 15/16; 128 consecutive rejections are negligible.
+/// Maximum number of challenger draws for any rejection sampler.
+/// Exhaustion returns a typed error instead of retaining a verification permit
+/// in an unbounded loop.
 const MAX_CHALLENGE_SAMPLING_ATTEMPTS: usize = 128;
 
 /// Draw a nonzero transcript challenge, failing closed after a fixed budget.
@@ -474,6 +471,8 @@ fn observe_identity_statement_suffix<C: FieldChallenger<BabyBear>>(
     observe_identity_usize(challenger, quotient_len);
 }
 
+/// Produce a fully bound output: trace committed, weights and FRI challenges
+/// from one stream, quotient built from the trace itself.
 pub fn prove_identity_bound(
     trace: &RowMajorMatrix<BabyBear>,
     columns: &[usize],
