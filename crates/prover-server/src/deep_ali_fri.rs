@@ -914,6 +914,9 @@ impl VerifierLimits {
         if self.max_domain_size == 0 {
             return Err("max_domain_size must be greater than zero");
         }
+        if self.max_domain_size > (1usize << MAX_TWO_ADICITY) {
+            return Err("max_domain_size exceeds the field two-adicity limit");
+        }
         if self.max_terminal_layer == 0 {
             return Err("max_terminal_layer must be greater than zero");
         }
@@ -2126,6 +2129,11 @@ mod degree_bound_audit {
             max_terminal_layer: 0,
         };
         assert!(zero_terminal.admit().is_err());
+        let beyond_field = VerifierLimits {
+            max_domain_size: 1usize << 28,
+            max_terminal_layer: 1usize << 27,
+        };
+        assert!(beyond_field.admit().is_err());
         // A terminal ceiling above the domain ceiling is unreachable policy.
         let inverted = VerifierLimits {
             max_domain_size: 1024,
