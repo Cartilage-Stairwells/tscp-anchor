@@ -1818,12 +1818,8 @@ mod binding_repair_tests {
             samples: 0,
         };
 
-        let z0 = sample_out_of_domain(
-            &mut challenger,
-            16,
-            &std::collections::BTreeSet::new(),
-        )
-        .unwrap();
+        let z0 =
+            sample_out_of_domain(&mut challenger, 16, &std::collections::BTreeSet::new()).unwrap();
         let z1 = sample_out_of_domain(
             &mut challenger,
             16,
