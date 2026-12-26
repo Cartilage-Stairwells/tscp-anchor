@@ -14,7 +14,7 @@ The candidate server fails closed at startup when any required setting is absent
 | `TSCP_MAX_TERMINAL_LAYER` | Maximum accepted FRI terminal-layer size | Positive; no greater than `TSCP_MAX_DOMAIN_SIZE` |
 | `TSCP_TRACE_HEIGHT` | Trusted trace evaluation-domain height | Must be a supported power-of-two two-adic domain, at least 2 |
 | `TSCP_QUOTIENT_LEN` | Trusted quotient coefficient count | Positive and compatible with the configured degree bound |
-| `TSCP_LOG_DEGREE_BOUND` | Trusted exponent (k) for the strict degree bound (degree < 2^k) | (1 \le k \le 27); bound cannot exceed trace height; quotient length cannot exceed the bound; exact terminal-bound and domain-nesting conditions must hold |
+| `TSCP_LOG_DEGREE_BOUND` | Trusted exponent (k) for the strict degree bound (degree < 2^k) | (1 <= k <= 27); bound cannot exceed trace height; quotient length cannot exceed the bound; exact terminal-bound and domain-nesting conditions must hold |
 | `TSCP_MAX_TRACE_WIDTH` | Maximum accepted trace width | Positive |
 | `TSCP_REQUIRED_IDENTITY_COLUMNS` | Ordered, verifier-owned identity columns | Nonempty comma-separated u32 values; each index below max trace width; duplicates and empty entries rejected; order is retained and transcript-significant |
 | `TSCP_MAX_CONCURRENT_VERIFICATIONS` | Maximum simultaneous admitted verification requests | Positive; used to initialize a shared semaphore |
