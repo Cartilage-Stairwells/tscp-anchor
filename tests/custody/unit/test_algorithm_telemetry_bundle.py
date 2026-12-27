@@ -45,6 +45,8 @@ def make_telemetry_case(root: Path, evidence_class: str = "SYNTHETIC_FIXTURE"):
             "bundle_id": "bundle-fixture", "evidence_class": evidence_class,
             "host_id": identity["hostId"], "canonical": identity["canonical"],
             "adapter_id": identity["adapterId"], "pool_endpoint_id": identity["poolEndpointId"],
+            "parent_binding": {"subject_id": "subject-1", "repository": "Cartilage-Stairwells/example",
+                               "commit_sha": "1" * 40, "execution_id": "exec-1"},
         },
         "bundle_manifest_sha256": manifest_digest,
         "verifier": {
@@ -130,6 +132,83 @@ def mutate_identity_bundle(parent_path: Path, root: Path, field: str, value, *, 
         wrapper["payload"]["receipt_sha256"] = receipt_digest
 
     rebind_wrapper(parent_path, root, update_wrapper)
+
+
+
+
+def telemetry_ref(parent, evidence_id="ev-algorithm_telemetry_bundle"):
+    return next(x for x in parent["evidence_refs"] if x["evidence_id"] == evidence_id)
+
+
+def mutate_bridge_receipt(parent_path: Path, root: Path, mutate):
+    parent = json.loads(parent_path.read_text())
+    ref = telemetry_ref(parent)
+    wrapper_path = root / ref["path"]
+    wrapper = json.loads(wrapper_path.read_text())
+    receipt_path = root / wrapper["payload"]["receipt_path"]
+    bridge = json.loads(receipt_path.read_text())
+    mutate(bridge)
+    receipt_digest = write_json(receipt_path, bridge)
+    wrapper["payload"]["receipt_sha256"] = receipt_digest
+    ref["sha256"] = write_json(wrapper_path, wrapper)
+    write_json(parent_path, parent)
+
+
+def rebind_parent_envelope(parent_path: Path, root: Path, *, subject_id, repository, commit_sha, execution_id):
+    parent = json.loads(parent_path.read_text())
+    parent["subject"].update(subject_id=subject_id, repository=repository, commit_sha=commit_sha)
+    parent["execution"]["execution_id"] = execution_id
+    for ref in parent["evidence_refs"]:
+        evidence_path = root / ref["path"]
+        evidence = json.loads(evidence_path.read_text())
+        evidence.update(subject_id=subject_id, commit_sha=commit_sha, execution_id=execution_id)
+        ref["sha256"] = write_json(evidence_path, evidence)
+    write_json(parent_path, parent)
+
+
+def update_manifest_path(parent_path: Path, root: Path, role: str, new_path: str):
+    parent = json.loads(parent_path.read_text())
+    wrapper_ref = telemetry_ref(parent)
+    wrapper_path = root / wrapper_ref["path"]
+    wrapper = json.loads(wrapper_path.read_text())
+    receipt_path = root / wrapper["payload"]["receipt_path"]
+    bridge = json.loads(receipt_path.read_text())
+    manifest_path = root / wrapper["payload"]["manifest_path"]
+    manifest = json.loads(manifest_path.read_text())
+    item = next(x for x in manifest["records"] if x["role"] == role)
+    item["path"] = new_path
+    bridge_item = next(x for x in bridge["records"] if x["record_type"] == role)
+    bridge_item["path"] = new_path
+    manifest_digest = write_json(manifest_path, manifest)
+    bridge["bundle_manifest_sha256"] = manifest_digest
+    receipt_digest = write_json(receipt_path, bridge)
+    wrapper["payload"]["manifest_sha256"] = manifest_digest
+    wrapper["payload"]["receipt_sha256"] = receipt_digest
+    wrapper_ref["sha256"] = write_json(wrapper_path, wrapper)
+    write_json(parent_path, parent)
+
+
+def add_second_wrapper(parent_path: Path, root: Path):
+    parent = json.loads(parent_path.read_text())
+    first_ref = telemetry_ref(parent)
+    first_wrapper = json.loads((root / first_ref["path"]).read_text())
+    first_bridge = json.loads((root / first_wrapper["payload"]["receipt_path"]).read_text())
+    second_bridge = json.loads(json.dumps(first_bridge))
+    second_bridge["receipt_id"] = "bridge-receipt-2"
+    second_bridge["subject"]["parent_binding"]["subject_id"] = "other-subject"
+    second_receipt_path = root / "telemetry/receipt-2.json"
+    second_receipt_digest = write_json(second_receipt_path, second_bridge)
+    second_wrapper = json.loads(json.dumps(first_wrapper))
+    second_wrapper["payload"]["receipt_path"] = "telemetry/receipt-2.json"
+    second_wrapper["payload"]["receipt_sha256"] = second_receipt_digest
+    second_wrapper_path = root / "evidence/extra-telemetry.json"
+    second_wrapper["evidence_id"] = "ev-algorithm_telemetry_bundle-2"
+    second_wrapper_digest = write_json(second_wrapper_path, second_wrapper)
+    parent["evidence_refs"].append({"evidence_id": second_wrapper["evidence_id"],
+                                    "path": "evidence/extra-telemetry.json",
+                                    "sha256": second_wrapper_digest})
+    write_json(parent_path, parent)
+    return first_ref["evidence_id"], second_wrapper["evidence_id"]
 
 
 class AlgorithmTelemetryAdmissionTests(unittest.TestCase):
@@ -228,6 +307,264 @@ class AlgorithmTelemetryAdmissionTests(unittest.TestCase):
         result = verify_receipt(path, case_root)
         self.assertEqual(result.disposition, "FAILED")
         self.assertIn("E_ALGORITHM_TELEMETRY_SCHEMA", result.reason_codes)
+
+    def test_p2_same_parent_envelope_reauthoring_remains_limited(self):
+        path, parent = make_telemetry_case(self.root)
+        parent["receipt_id"] = "receipt-reauthored-same-parent"
+        write_json(path, parent)
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "LIMITED")
+        self.assertNotIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+    def test_n1_fresh_parent_rewrap_rejects_untouched_bridge_binding(self):
+        path, _ = make_telemetry_case(self.root)
+        rebind_parent_envelope(path, self.root, subject_id="subject-2", repository="Cartilage-Stairwells/example-2",
+                               commit_sha="2" * 40, execution_id="exec-2")
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+    def test_n2_subject_only_mismatch(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"]["parent_binding"].update(subject_id="other-subject"))
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+        self.assertNotIn("E_ALGORITHM_TELEMETRY_ORIGIN_ESCALATION", result.reason_codes)
+
+    def test_n3_commit_only_mismatch(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"]["parent_binding"].update(commit_sha="2" * 40))
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+    def test_n4_execution_only_mismatch(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"]["parent_binding"].update(execution_id="exec-2"))
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+    def test_n5_repository_only_mismatch(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"]["parent_binding"].update(repository="Other/repo"))
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+    def test_n6_swapped_bundle_binding_rejected(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"]["parent_binding"].update(
+            subject_id="bundle-two-subject", repository="Cartilage-Stairwells/other",
+            commit_sha="2" * 40, execution_id="bundle-two-exec"))
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+    def test_n7_absent_binding(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"].pop("parent_binding"))
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISSING", result.reason_codes)
+
+    def test_n8_null_binding(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"].update(parent_binding=None))
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISSING", result.reason_codes)
+
+    def test_n9_partial_nonobject_and_empty_binding_schema(self):
+        variants = (
+            {"subject_id": "subject-1"},
+            [],
+            {"subject_id": "", "repository": "Cartilage-Stairwells/example", "commit_sha": "1" * 40, "execution_id": "exec-1"},
+        )
+        for index, value in enumerate(variants):
+            with self.subTest(index=index):
+                case_root = self.root / ("n9-" + str(index))
+                case_root.mkdir()
+                path, _ = make_telemetry_case(case_root)
+                mutate_bridge_receipt(path, case_root, lambda b, v=value: b["subject"].update(parent_binding=v))
+                result = verify_receipt(path, case_root)
+                self.assertEqual(result.disposition, "FAILED")
+                self.assertIn("E_ALGORITHM_TELEMETRY_SCHEMA", result.reason_codes)
+
+    def test_n10_extra_binding_field_schema(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"]["parent_binding"].update(extra="x"))
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_SCHEMA", result.reason_codes)
+
+    def test_n11a_whitespace_binding_is_exact_mismatch(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"]["parent_binding"].update(subject_id=" subject-1"))
+        result = verify_receipt(path, self.root)
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+    def test_n11b_case_difference_is_exact_mismatch(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"]["parent_binding"].update(repository="cartilage-stairwells/example"))
+        result = verify_receipt(path, self.root)
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+    def test_n11c_type_confusion_is_schema_failure(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"]["parent_binding"].update(subject_id=7))
+        result = verify_receipt(path, self.root)
+        self.assertIn("E_ALGORITHM_TELEMETRY_SCHEMA", result.reason_codes)
+
+    def test_n11d_uppercase_commit_is_schema_failure(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"]["parent_binding"].update(commit_sha="A" * 40))
+        result = verify_receipt(path, self.root)
+        self.assertIn("E_ALGORITHM_TELEMETRY_SCHEMA", result.reason_codes)
+
+    def test_n12a_parent_mismatch_only(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"]["parent_binding"].update(subject_id="other"))
+        result = verify_receipt(path, self.root)
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+        self.assertNotIn("E_ALGORITHM_TELEMETRY_ORIGIN_ESCALATION", result.reason_codes)
+
+    def test_n12b_class_relabel_only(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_bridge_receipt(path, self.root, lambda b: b["subject"].update(evidence_class="DECLARED"))
+        result = verify_receipt(path, self.root)
+        self.assertIn("E_ALGORITHM_TELEMETRY_ORIGIN_ESCALATION", result.reason_codes)
+        self.assertNotIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+    def test_n12c_compound_attack_accumulates_both_codes(self):
+        path, _ = make_telemetry_case(self.root)
+        def mutate(b):
+            b["subject"]["evidence_class"] = "DECLARED"
+            b["subject"]["parent_binding"]["subject_id"] = "other"
+        mutate_bridge_receipt(path, self.root, mutate)
+        result = verify_receipt(path, self.root)
+        self.assertIn("E_ALGORITHM_TELEMETRY_ORIGIN_ESCALATION", result.reason_codes)
+        self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+    def test_n13_receipt_edit_and_digest_rebind_remains_limited_residual(self):
+        path, _ = make_telemetry_case(self.root)
+        rebind_parent_envelope(path, self.root, subject_id="subject-2", repository="Cartilage-Stairwells/example-2",
+                               commit_sha="2" * 40, execution_id="exec-2")
+        def bind_new_parent(b):
+            b["subject"]["parent_binding"] = {"subject_id": "subject-2", "repository": "Cartilage-Stairwells/example-2",
+                                               "commit_sha": "2" * 40, "execution_id": "exec-2"}
+        mutate_bridge_receipt(path, self.root, bind_new_parent)
+        result = verify_receipt(path, self.root)
+        self.assertEqual(result.disposition, "LIMITED")
+        self.assertNotIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+    def test_n14_second_wrapper_is_checked_independently_in_both_orders(self):
+        for reverse in (False, True):
+            case_root = self.root / ("n14-reverse" if reverse else "n14-forward")
+            case_root.mkdir()
+            path, parent = make_telemetry_case(case_root)
+            first_id, second_id = add_second_wrapper(path, case_root)
+            parent = json.loads(path.read_text())
+            if reverse:
+                parent["evidence_refs"].reverse()
+                write_json(path, parent)
+            result = verify_receipt(path, case_root)
+            self.assertEqual(result.disposition, "FAILED")
+            self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+            details = "\n".join(result.details)
+            self.assertIn(second_id, details)
+            self.assertNotIn(first_id, details)
+
+    def test_n14_path_aliases_same_bytes_are_accepted(self):
+        for index, alias in enumerate(("./records/hardware_snapshot.json", "records//hardware_snapshot.json")):
+            case_root = self.root / ("alias-" + str(index))
+            case_root.mkdir()
+            path, _ = make_telemetry_case(case_root)
+            update_manifest_path(path, case_root, "HARDWARE_SNAPSHOT", alias)
+            result = verify_receipt(path, case_root)
+            self.assertEqual(result.disposition, "LIMITED")
+            self.assertNotIn("E_ALGORITHM_TELEMETRY_PATH_ESCAPE", result.reason_codes)
+
+    def test_n14_inroot_symlink_to_correct_bytes_is_accepted(self):
+        case_root = self.root / "symlink-good"
+        case_root.mkdir()
+        path, _ = make_telemetry_case(case_root)
+        evidence_root = case_root / "telemetry/evidence"
+        target = evidence_root / "records/hardware_snapshot.json"
+        alias = evidence_root / "records/hardware-alias.json"
+        try:
+            alias.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation unavailable on this runner")
+        update_manifest_path(path, case_root, "HARDWARE_SNAPSHOT", "records/hardware-alias.json")
+        result = verify_receipt(path, case_root)
+        self.assertEqual(result.disposition, "LIMITED")
+
+    def test_n14_inroot_symlink_to_differently_bound_bytes_fails_digest(self):
+        case_root = self.root / "symlink-wrong"
+        case_root.mkdir()
+        path, _ = make_telemetry_case(case_root)
+        evidence_root = case_root / "telemetry/evidence"
+        target = evidence_root / "records/other.json"
+        target.write_text('{"different":true}')
+        alias = evidence_root / "records/hardware-alias.json"
+        try:
+            alias.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation unavailable on this runner")
+        update_manifest_path(path, case_root, "HARDWARE_SNAPSHOT", "records/hardware-alias.json")
+        result = verify_receipt(path, case_root)
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_DIGEST_MISMATCH", result.reason_codes)
+
+    def test_n14_hardlink_to_same_bytes_is_accepted(self):
+        case_root = self.root / "hardlink"
+        case_root.mkdir()
+        path, _ = make_telemetry_case(case_root)
+        evidence_root = case_root / "telemetry/evidence"
+        target = evidence_root / "records/hardware_snapshot.json"
+        alias = evidence_root / "records/hardware-hardlink.json"
+        try:
+            alias.hardlink_to(target)
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("hard links unavailable on this runner")
+        update_manifest_path(path, case_root, "HARDWARE_SNAPSHOT", "records/hardware-hardlink.json")
+        result = verify_receipt(path, case_root)
+        self.assertEqual(result.disposition, "LIMITED")
+
+    def test_n14_dotdot_absolute_and_outside_symlink_rejected(self):
+        for index, mode in enumerate(("dotdot", "absolute", "outside-symlink")):
+            case_root = self.root / ("escape-" + str(index))
+            case_root.mkdir()
+            path, _ = make_telemetry_case(case_root)
+            evidence_root = case_root / "telemetry/evidence"
+            if mode == "dotdot":
+                alias = "../outside.json"
+            elif mode == "absolute":
+                alias = str((case_root / "outside.json").resolve())
+            else:
+                outside = case_root / "outside.json"
+                outside.write_text('{"outside":true}')
+                link = evidence_root / "records/outside-link.json"
+                try:
+                    link.symlink_to(outside)
+                except (OSError, NotImplementedError):
+                    self.skipTest("symlink creation unavailable on this runner")
+                alias = "records/outside-link.json"
+            update_manifest_path(path, case_root, "HARDWARE_SNAPSHOT", alias)
+            result = verify_receipt(path, case_root)
+            self.assertEqual(result.disposition, "FAILED")
+            self.assertIn("E_ALGORITHM_TELEMETRY_PATH_ESCAPE", result.reason_codes)
+
+    def test_v1_empty_parent_subject_is_not_binding_evidence(self):
+        path, _ = make_telemetry_case(self.root)
+        parent = json.loads(path.read_text())
+        parent["subject"]["subject_id"] = ""
+        write_json(path, parent)
+        result = verify_receipt(path, self.root)
+        self.assertIn("E_SCHEMA_INVALID_TYPE", result.reason_codes)
+        self.assertNotIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
 
 
 if __name__ == "__main__":

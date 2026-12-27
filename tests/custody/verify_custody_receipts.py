@@ -303,6 +303,7 @@ def _verify_algorithm_telemetry_bundle(
     evidence_origin: Any,
     result: VerificationResult,
     evidence_id: str,
+    parent_binding: dict[str, Any],
 ) -> None:
     """Independently validate a canonical-algo-spec custody bridge reference.
 
@@ -423,17 +424,41 @@ def _verify_algorithm_telemetry_bundle(
         if manifest["evidenceClass"] == "SYNTHETIC_FIXTURE"
         else "PRODUCER_REPORTED"
     )
-    if (not _obj(subject)
-            or subject.get("bundle_id") != manifest["bundleId"]
-            or subject.get("evidence_class") != manifest["evidenceClass"]
-            or subject.get("host_id") != identity.get("hostId")
-            or subject.get("canonical") != identity.get("canonical")
-            or subject.get("adapter_id") != identity.get("adapterId")
-            or subject.get("pool_endpoint_id") != identity.get("poolEndpointId")
-            or bridge.get("origin") != expected_origin
-            or evidence_origin != expected_origin):
+    origin_mismatch = (
+        not _obj(subject)
+        or subject.get("bundle_id") != manifest["bundleId"]
+        or subject.get("evidence_class") != manifest["evidenceClass"]
+        or subject.get("host_id") != identity.get("hostId")
+        or subject.get("canonical") != identity.get("canonical")
+        or subject.get("adapter_id") != identity.get("adapterId")
+        or subject.get("pool_endpoint_id") != identity.get("poolEndpointId")
+        or bridge.get("origin") != expected_origin
+        or evidence_origin != expected_origin
+    )
+    if origin_mismatch:
         result.add("E_ALGORITHM_TELEMETRY_ORIGIN_ESCALATION",
                    f"Canonical bundle identity/origin mapping is inconsistent: {evidence_id}")
+
+    # Parent binding is an admission invariant, separate from bundle-origin joins.
+    # Evaluate both checks before returning so compound attacks expose both codes.
+    binding_code = None
+    binding = subject.get("parent_binding") if _obj(subject) else None
+    if not _obj(subject):
+        binding_code = None  # A non-object subject has no location in which binding can be absent.
+    elif "parent_binding" not in subject or binding is None:
+        binding_code = "E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISSING"
+    elif (not _obj(binding)
+          or set(binding) != {"subject_id", "repository", "commit_sha", "execution_id"}
+          or any(not isinstance(binding.get(key), str) or binding.get(key) == ""
+                 for key in ("subject_id", "repository", "commit_sha", "execution_id"))
+          or HEX40.fullmatch(binding.get("commit_sha", "")) is None):
+        binding_code = "E_ALGORITHM_TELEMETRY_SCHEMA"
+    elif any(binding[key] != parent_binding.get(key)
+             for key in ("subject_id", "repository", "commit_sha", "execution_id")):
+        binding_code = "E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH"
+    if binding_code:
+        result.add(binding_code, f"Canonical receipt parent binding rejected for {evidence_id}")
+    if origin_mismatch or binding_code:
         return
 
     expected_roles = {"HARDWARE_SNAPSHOT", "MINER_BINARY", "POOL_SESSION", "SHARE_WINDOW"}
@@ -715,6 +740,12 @@ def verify_receipt(
                 telemetry_evidence.get("origin"),
                 result,
                 telemetry_evidence.get("evidence_id", "unknown"),
+                {
+                    "subject_id": subject.get("subject_id"),
+                    "repository": subject.get("repository"),
+                    "commit_sha": subject.get("commit_sha"),
+                    "execution_id": execution.get("execution_id"),
+                },
             )
         except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
             result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
