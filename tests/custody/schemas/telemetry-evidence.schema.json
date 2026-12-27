@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cartilage-stairwells.github.io/canonical-algo-spec/schemas/telemetry-evidence.schema.json",
+  "title": "Telemetry Evidence Record (v1.6; provenance-classified facts)",
+  "description": "A single typed observation. REAL_OBSERVED requires a collector and raw-artifact digest; SYNTHETIC_FIXTURE and DECLARED records are never interchangeable with observed evidence.",
+  "type": "object",
+  "required": ["schemaVersion", "recordId", "recordType", "evidenceClass", "capturedAt", "subject", "source", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "recordId": { "type": "string", "minLength": 1 },
+    "recordType": { "enum": ["HARDWARE_SNAPSHOT", "MINER_BINARY", "POOL_SESSION", "SHARE_WINDOW"] },
+    "evidenceClass": { "enum": ["REAL_OBSERVED", "SYNTHETIC_FIXTURE", "DECLARED"] },
+    "capturedAt": { "type": "string", "format": "date-time" },
+    "subject": {
+      "type": "object",
+      "required": ["hostId", "canonical"],
+      "additionalProperties": false,
+      "properties": {
+        "hostId": { "type": "string", "minLength": 1 },
+        "adapterId": { "type": "string", "minLength": 1 },
+        "canonical": { "type": "string", "pattern": "^algo/[a-z0-9-]+@[0-9]+$" },
+        "poolEndpointId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["sourceType"],
+      "additionalProperties": false,
+      "properties": {
+        "sourceType": { "enum": ["LOCAL_AGENT", "MINER_API", "POOL_API", "OPERATOR_DECLARATION", "FIXTURE_GENERATOR"] },
+        "collectorId": { "type": "string", "minLength": 1 },
+        "collectorVersion": { "type": "string", "minLength": 1 },
+        "rawArtifactSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "declarationRef": { "type": "string", "minLength": 1 },
+        "fixtureId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "vendor": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "driver": { "type": "string", "minLength": 1 },
+        "clocksMHz": { "type": "object", "additionalProperties": { "type": "number", "minimum": 0 } },
+        "powerW": { "type": "number", "minimum": 0 },
+        "temperatureC": { "type": "number", "minimum": -50, "maximum": 200 },
+        "version": { "type": "string", "minLength": 1 },
+        "binarySha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "distributionSource": { "type": "string", "minLength": 1 },
+        "signatureStatus": { "enum": ["VERIFIED", "UNVERIFIED", "NOT_APPLICABLE"] },
+        "endpointId": { "type": "string", "minLength": 1 },
+        "protocol": { "enum": ["stratum+tcp", "stratum+ssl"] },
+        "tls": { "type": "boolean" },
+        "feePercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "payoutScheme": { "enum": ["PPS", "FPPS", "PPLNS", "SOLO", "OTHER"] },
+        "windowStart": { "type": "string", "format": "date-time" },
+        "windowEnd": { "type": "string", "format": "date-time" },
+        "acceptedShares": { "type": "integer", "minimum": 0 },
+        "rejectedShares": { "type": "integer", "minimum": 0 },
+        "staleShares": { "type": "integer", "minimum": 0 },
+        "reportedHashrateHps": { "type": "number", "minimum": 0 }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "evidenceClass": { "const": "REAL_OBSERVED" } }, "required": ["evidenceClass"] },
+      "then": { "properties": { "source": { "required": ["collectorId", "collectorVersion", "rawArtifactSha256"] } } }
+    },
+    {
+      "if": { "properties": { "evidenceClass": { "const": "SYNTHETIC_FIXTURE" } }, "required": ["evidenceClass"] },
+      "then": { "properties": { "source": { "required": ["fixtureId"] } } }
+    },
+    {
+      "if": { "properties": { "evidenceClass": { "const": "DECLARED" } }, "required": ["evidenceClass"] },
+      "then": { "properties": { "source": { "required": ["declarationRef"] } } }
+    },
+    {
+      "if": { "properties": { "recordType": { "const": "HARDWARE_SNAPSHOT" } }, "required": ["recordType"] },
+      "then": { "properties": { "payload": { "required": ["deviceId", "vendor", "model", "driver"] } } }
+    },
+    {
+      "if": { "properties": { "recordType": { "const": "MINER_BINARY" } }, "required": ["recordType"] },
+      "then": { "properties": { "payload": { "required": ["version", "binarySha256", "distributionSource", "signatureStatus"] }, "subject": { "required": ["adapterId"] } } }
+    },
+    {
+      "if": { "properties": { "recordType": { "const": "POOL_SESSION" } }, "required": ["recordType"] },
+      "then": { "properties": { "payload": { "required": ["endpointId", "protocol", "tls", "feePercent", "payoutScheme"] }, "subject": { "required": ["adapterId", "poolEndpointId"] } } }
+    },
+    {
+      "if": { "properties": { "recordType": { "const": "SHARE_WINDOW" } }, "required": ["recordType"] },
+      "then": { "properties": { "payload": { "required": ["windowStart", "windowEnd", "acceptedShares", "rejectedShares", "staleShares"] }, "subject": { "required": ["adapterId", "poolEndpointId"] } } }
+    }
+  ]
+}

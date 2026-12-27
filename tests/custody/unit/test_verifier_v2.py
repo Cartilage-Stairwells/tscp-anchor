@@ -65,6 +65,7 @@ def make_case(root, receipt_patch=None, evidence_patch=None, kinds=None):
                            "probe_passed": True},
         "DISASSEMBLY": {"symbol": "scalar_kernel", "instruction_evidence": "synthetic"},
         "HARNESS_ISOLATION": {"isolated": True, "harness_id": "test-harness"},
+        "ALGORITHM_TELEMETRY_BUNDLE": {},
     }
     refs = []
     for index, kind in enumerate(kinds):
