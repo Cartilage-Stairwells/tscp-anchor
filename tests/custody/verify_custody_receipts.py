@@ -550,7 +550,12 @@ def _verify_content_ref(ref: Any, root: Path, expected_digest: str, label: str, 
     except ValueError as exc:
         result.add(str(exc), f"{label} path rejected: {ref['path']}")
         return
-    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    try:
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as exc:
+        result.add("E_EVIDENCE_NOT_FOUND",
+                   f"{label} file unreadable: {type(exc).__name__}", "HOLD")
+        return
     if actual != expected_digest:
         result.add("E_EVIDENCE_DIGEST_MISMATCH", f"{label} bytes do not match declared SHA-256")
 
@@ -904,7 +909,13 @@ def _verify_algorithm_telemetry_bundle(
             result.add("E_ALGORITHM_TELEMETRY_PATH_ESCAPE",
                        f"Telemetry record path rejected for {role}: {exc}")
             continue
-        raw_record = record_path_resolved.read_bytes()
+        try:
+            raw_record = record_path_resolved.read_bytes()
+        except OSError as exc:
+            result.add("E_ALGORITHM_TELEMETRY_SCHEMA",
+                       f"Telemetry record unreadable for {role} in bundle "
+                       f"{evidence_id}: {type(exc).__name__}")
+            continue
         if hashlib.sha256(raw_record).hexdigest() != digest:
             result.add("E_ALGORITHM_TELEMETRY_DIGEST_MISMATCH",
                        f"Telemetry record bytes mismatch for {role}: {evidence_id}")
@@ -1095,7 +1106,12 @@ def verify_receipt(
             result.add("E_IDENTITY_MISMATCH", f"Evidence path is reused by multiple references: {evidence_id}")
             continue
         resolved_paths.add(evidence_path)
-        raw = evidence_path.read_bytes()
+        try:
+            raw = evidence_path.read_bytes()
+        except OSError as exc:
+            result.add("E_EVIDENCE_NOT_FOUND",
+                       f"Evidence file unreadable: {evidence_id}: {type(exc).__name__}", "HOLD")
+            continue
         actual_digest = hashlib.sha256(raw).hexdigest()
         if not _valid_sha(ref.get("sha256")):
             result.add("E_SCHEMA_INVALID_TYPE", f"Evidence ref {evidence_id} has invalid SHA-256")
@@ -1362,7 +1378,12 @@ def main() -> int:
             print(f"[ERROR] {rel}: manifest file missing")
             failed += 1
             continue
-        actual_file_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        try:
+            actual_file_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError as exc:
+            print(f"[ERROR] {rel}: manifest file unreadable: {type(exc).__name__}")
+            failed += 1
+            continue
         if actual_file_sha != entry.get("sha256"):
             print(f"[ERR] {rel}: manifest SHA-256 mismatch")
             failed += 1

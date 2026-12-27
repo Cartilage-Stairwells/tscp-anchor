@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1022,6 +1023,62 @@ class A11RecordSchemaTests(unittest.TestCase):
         record["payload"]["clocksMHz"] = {"core": -1}
         self.assertIn(("payload.clocksMHz.core", "range"),
                       _telemetry_record_schema_violations(record, schema))
+
+
+class A11UnreadableRecordTests(unittest.TestCase):
+    """Stage-6 I/O edge: an unreadable record fails closed at the record
+    boundary (reused E_ALGORITHM_TELEMETRY_SCHEMA, no new code) and does
+    not abort accumulation for other eligible records."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _verify_with_read_failure(self, path, filename, exc):
+        real_read_bytes = Path.read_bytes
+        def flaky(self_path):
+            if self_path.name == filename:
+                raise exc
+            return real_read_bytes(self_path)
+        with mock.patch.object(Path, "read_bytes", flaky):
+            return verify_receipt(path, self.root)
+
+    def test_unreadable_record_accumulates_and_continues(self):
+        path, _ = make_telemetry_case(self.root)
+        mutate_records(path, self.root,
+                       {"SHARE_WINDOW": lambda r: r.pop("source")})
+        result = self._verify_with_read_failure(
+            path, "miner_binary.json", PermissionError("denied"))
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_SCHEMA", result.reason_codes)
+        self.assertIn("E_ALGORITHM_TELEMETRY_RECORD_SCHEMA", result.reason_codes)
+        details = "\n".join(result.details)
+        self.assertIn("MINER_BINARY", details)
+        self.assertNotIn(str(self.root), details)
+
+    def test_unreadable_record_alone_fails_closed_no_path(self):
+        path, _ = make_telemetry_case(self.root)
+        result = self._verify_with_read_failure(
+            path, "miner_binary.json", PermissionError("denied"))
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_SCHEMA", result.reason_codes)
+        details = "\n".join(result.details)
+        self.assertIn("MINER_BINARY", details)
+        self.assertIn("ev-algorithm_telemetry_bundle", details)
+        self.assertNotIn(str(self.root), details)
+
+    def test_record_disappearing_after_resolution_fails_closed(self):
+        path, _ = make_telemetry_case(self.root)
+        result = self._verify_with_read_failure(
+            path, "pool_session.json", FileNotFoundError("gone"))
+        self.assertEqual(result.disposition, "FAILED")
+        self.assertIn("E_ALGORITHM_TELEMETRY_SCHEMA", result.reason_codes)
+        details = "\n".join(result.details)
+        self.assertIn("POOL_SESSION", details)
+        self.assertNotIn(str(self.root), details)
 
 
 if __name__ == "__main__":
