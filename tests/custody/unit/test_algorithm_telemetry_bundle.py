@@ -476,8 +476,7 @@ class AlgorithmTelemetryAdmissionTests(unittest.TestCase):
             self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
             details = "\n".join(result.details)
             self.assertEqual(len(result.details), 1)
-            self.assertIn("for " + second_id, result.details[0])
-            self.assertNotIn("for " + first_id, result.details[0])
+            self.assertEqual(result.details[0].rsplit("for ", 1)[-1], second_id)
 
     def test_n14_path_aliases_same_bytes_are_accepted(self):
         for index, alias in enumerate(("./records/hardware_snapshot.json", "records//hardware_snapshot.json")):
