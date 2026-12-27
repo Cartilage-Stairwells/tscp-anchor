@@ -7,12 +7,50 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from verify_custody_receipts import verify_receipt  # noqa: E402
+from verify_custody_receipts import (  # noqa: E402
+    TELEMETRY_RECORD_SCHEMA_PATH,
+    TELEMETRY_RECORD_SCHEMA_SHA256,
+    _UnsupportedSchemaError,
+    _load_telemetry_record_schema,
+    _parse_telemetry_record_schema,
+    _telemetry_record_schema_violations,
+    verify_receipt,
+)
 from unit.test_verifier_v2 import make_case, write_json  # noqa: E402
 
 ROLES = ("HARDWARE_SNAPSHOT", "MINER_BINARY", "POOL_SESSION", "SHARE_WINDOW")
 KINDS = ["BUILD_IDENTITY", "EXECUTION_RECORD", "TARGET_BINDING", "SCOPE_RESULT",
          "GATE_RECORD", "LIFECYCLE_HISTORY", "ALGORITHM_TELEMETRY_BUNDLE"]
+
+
+def make_telemetry_record(role: str, evidence_class: str, identity: dict):
+    """Schema-valid record per role and evidence class (A11 fixture
+    migration): class-correct source, capturedAt, and role payload."""
+    if evidence_class == "REAL_OBSERVED":
+        source = {"sourceType": "LOCAL_AGENT", "collectorId": "collector-fixture",
+                  "collectorVersion": "1.0", "rawArtifactSha256": "c" * 64}
+    elif evidence_class == "DECLARED":
+        source = {"sourceType": "OPERATOR_DECLARATION",
+                  "declarationRef": "declaration-fixture"}
+    else:
+        source = {"sourceType": "FIXTURE_GENERATOR", "fixtureId": "fixture-1"}
+    payloads = {
+        "HARDWARE_SNAPSHOT": {"deviceId": "device-fixture", "vendor": "vendor-fixture",
+                              "model": "model-fixture", "driver": "driver-fixture"},
+        "MINER_BINARY": {"version": "1.0", "binarySha256": "d" * 64,
+                         "distributionSource": "distribution-fixture",
+                         "signatureStatus": "UNVERIFIED"},
+        "POOL_SESSION": {"endpointId": "pool-fixture", "protocol": "stratum+ssl",
+                         "tls": True, "feePercent": 1, "payoutScheme": "PPS"},
+        "SHARE_WINDOW": {"windowStart": "2026-12-23T17:00:00Z",
+                         "windowEnd": "2026-12-23T18:00:00Z",
+                         "acceptedShares": 10, "rejectedShares": 1, "staleShares": 0},
+    }
+    return {
+        "schemaVersion": "1.0", "recordId": "id-" + role, "recordType": role,
+        "evidenceClass": evidence_class, "capturedAt": "2026-12-23T18:00:00Z",
+        "subject": dict(identity), "source": source, "payload": payloads[role],
+    }
 
 
 def make_telemetry_case(root: Path, evidence_class: str = "SYNTHETIC_FIXTURE"):
@@ -23,11 +61,7 @@ def make_telemetry_case(root: Path, evidence_class: str = "SYNTHETIC_FIXTURE"):
     refs = []
     for role in ROLES:
         record_id = "id-" + role
-        record = {
-            "schemaVersion": "1.0", "recordId": record_id, "recordType": role,
-            "evidenceClass": evidence_class, "subject": identity,
-            "payload": {"fixture": True},
-        }
+        record = make_telemetry_record(role, evidence_class, identity)
         rel = "records/" + role.lower() + ".json"
         digest = write_json(evidence_root / rel, record)
         refs.append({"role": role, "recordId": record_id, "path": rel, "sha256": digest})
@@ -567,6 +601,427 @@ class AlgorithmTelemetryAdmissionTests(unittest.TestCase):
         result = verify_receipt(path, self.root)
         self.assertIn("E_SCHEMA_INVALID_TYPE", result.reason_codes)
         self.assertNotIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
+
+
+
+
+def _drop(record, *path):
+    target = record
+    for key in path[:-1]:
+        target = target[key]
+    target.pop(path[-1], None)
+
+
+def _set(record, value, *path):
+    target = record
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+
+
+def mutate_records(parent_path: Path, root: Path, mutations: dict, raw_literals=None):
+    """Mutate records by role and rebind every dependent digest
+    (record -> manifest -> bridge receipt -> wrapper -> parent), so the
+    schema stage, not a stale digest, decides. raw_literals maps a
+    sentinel string value to the exact JSON literal written in its place
+    (for Decimal boundary values json.dumps cannot represent)."""
+    raw_literals = raw_literals or {}
+    parent = json.loads(parent_path.read_text())
+    wrapper_ref = telemetry_ref(parent)
+    wrapper_path = root / wrapper_ref["path"]
+    wrapper = json.loads(wrapper_path.read_text())
+    manifest_path = root / wrapper["payload"]["manifest_path"]
+    receipt_path = root / wrapper["payload"]["receipt_path"]
+    manifest = json.loads(manifest_path.read_text())
+    receipt = json.loads(receipt_path.read_text())
+    receipt_by_role = {item["record_type"]: item for item in receipt["records"]}
+    for ref in manifest["records"]:
+        if ref["role"] not in mutations:
+            continue
+        record_path = root / wrapper["payload"]["evidence_root"] / ref["path"]
+        record = json.loads(record_path.read_text())
+        mutations[ref["role"]](record)
+        if raw_literals:
+            raw = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+            for sentinel, literal in raw_literals.items():
+                raw = raw.replace(f'"{sentinel}"'.encode(), literal.encode())
+            record_path.write_bytes(raw)
+            digest = hashlib.sha256(raw).hexdigest()
+        else:
+            digest = write_json(record_path, record)
+        ref["sha256"] = digest
+        receipt_by_role[ref["role"]]["sha256"] = digest
+    manifest_digest = write_json(manifest_path, manifest)
+    receipt["bundle_manifest_sha256"] = manifest_digest
+    receipt_digest = write_json(receipt_path, receipt)
+    wrapper["payload"]["manifest_sha256"] = manifest_digest
+    wrapper["payload"]["receipt_sha256"] = receipt_digest
+    wrapper_ref["sha256"] = write_json(wrapper_path, wrapper)
+    write_json(parent_path, parent)
+
+
+class A11RecordSchemaTests(unittest.TestCase):
+    """A11 control inventory (spec section 8): 70 vectors --
+    P1-P12 positive, SN-* 50 schema-negative, C1/C2 compound,
+    DP1 digest-precedence, R1-R5 residuals (admitted, not controls).
+    Pin/interpreter unit tests below are additional and not counted
+    in the 70."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.counter = 0
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_case(self, evidence_class, mutations=None, raw_literals=None):
+        self.counter += 1
+        case_root = self.root / f"case-{self.counter}"
+        case_root.mkdir()
+        path, _ = make_telemetry_case(case_root, evidence_class)
+        if mutations:
+            mutate_records(path, case_root, mutations, raw_literals)
+        return verify_receipt(path, case_root), case_root
+
+    def assert_schema_rejected(self, result, vector_id, expected_path):
+        self.assertEqual(result.disposition, "FAILED", vector_id)
+        self.assertIn("E_ALGORITHM_TELEMETRY_RECORD_SCHEMA", result.reason_codes, vector_id)
+        details = "\n".join(result.details)
+        self.assertIn(expected_path, details, f"{vector_id}: {details}")
+
+    def assert_admitted_limited(self, result, vector_id):
+        self.assertEqual(result.disposition, "LIMITED", vector_id)
+        self.assertFalse(
+            any(code.startswith("E_ALGORITHM_TELEMETRY_") for code in result.reason_codes),
+            f"{vector_id}: {result.reason_codes}")
+
+    def run_negative_table(self, table):
+        for vector_id, evidence_class, role, mutate, expected_path, *rest in table:
+            with self.subTest(vector=vector_id):
+                raw_literals = rest[0] if rest else None
+                result, _ = self.run_case(
+                    evidence_class, {role: mutate}, raw_literals)
+                self.assert_schema_rejected(result, vector_id, expected_path)
+
+    def test_a11_positive_matrix_p1_p12(self):
+        # 4 roles x 3 classes; boundary-valid values folded in:
+        # SYNTHETIC feePercent 0, shares 0, temperatureC -50,
+        # fractional-second capturedAt with offset; REAL_OBSERVED
+        # feePercent 100, temperatureC 200, lowercase t/z capturedAt,
+        # integer-valued 5.0 shares (raw literal); DECLARED plain valid.
+        bundles = [
+            ("SYNTHETIC_FIXTURE", {
+                "HARDWARE_SNAPSHOT": lambda r: (
+                    _set(r, -50, "payload", "temperatureC"),
+                    _set(r, "2026-12-23T18:00:00.123+02:00", "capturedAt")),
+                "POOL_SESSION": lambda r: _set(r, 0, "payload", "feePercent"),
+                "SHARE_WINDOW": lambda r: _set(r, 0, "payload", "acceptedShares"),
+            }, None),
+            ("REAL_OBSERVED", {
+                "HARDWARE_SNAPSHOT": lambda r: _set(r, 200, "payload", "temperatureC"),
+                "MINER_BINARY": lambda r: _set(r, "2026-12-23t18:00:00z", "capturedAt"),
+                "POOL_SESSION": lambda r: _set(r, 100, "payload", "feePercent"),
+                "SHARE_WINDOW": lambda r: _set(r, "__A11_RAW__", "payload", "acceptedShares"),
+            }, {"__A11_RAW__": "5.0"}),
+            ("DECLARED", {}, None),
+        ]
+        vector = 0
+        for evidence_class, mutations, raw_literals in bundles:
+            result, case_root = self.run_case(evidence_class, mutations, raw_literals)
+            expected_origin = ("SYNTHETIC_TEST_ONLY" if evidence_class == "SYNTHETIC_FIXTURE"
+                               else "PRODUCER_REPORTED")
+            for role in ROLES:
+                vector += 1
+                with self.subTest(vector=f"P{vector}", role=role, evidence_class=evidence_class):
+                    record = json.loads(
+                        (case_root / "telemetry/evidence/records"
+                         / (role.lower() + ".json")).read_text())
+                    self.assertEqual(record["recordType"], role)
+                    self.assertEqual(record["evidenceClass"], evidence_class)
+                    self.assert_admitted_limited(result, f"P{vector}")
+                    wrapper = json.loads(next(
+                        (case_root / "evidence").glob("*algorithm_telemetry_bundle*")
+                    ).read_text())
+                    self.assertEqual(wrapper["origin"], expected_origin)
+        self.assertEqual(vector, 12)
+
+    def test_a11_schema_negative_headline_sn_h01_h06(self):
+        table = [
+            ("SN-H01", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _drop(r, "source"), "source (required)"),
+            ("SN-H02", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _drop(r, "capturedAt"), "capturedAt (required)"),
+        ]
+        first_payload_field = {
+            "HARDWARE_SNAPSHOT": "deviceId", "MINER_BINARY": "version",
+            "POOL_SESSION": "endpointId", "SHARE_WINDOW": "windowStart",
+        }
+        for index, role in enumerate(ROLES):
+            table.append((
+                f"SN-H{3 + index:02d}", "REAL_OBSERVED", role,
+                lambda r: _set(r, {}, "payload"),
+                f"payload.{first_payload_field[role]} (required)"))
+        self.run_negative_table(table)
+
+    def test_a11_schema_negative_source_sn_s01_s08(self):
+        self.run_negative_table([
+            ("SN-S01", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _drop(r, "source", "collectorId"), "source.collectorId (required)"),
+            ("SN-S02", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _drop(r, "source", "collectorVersion"),
+             "source.collectorVersion (required)"),
+            ("SN-S03", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _drop(r, "source", "rawArtifactSha256"),
+             "source.rawArtifactSha256 (required)"),
+            ("SN-S04", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _drop(r, "source", "fixtureId"), "source.fixtureId (required)"),
+            ("SN-S05", "DECLARED", "HARDWARE_SNAPSHOT",
+             lambda r: _drop(r, "source", "declarationRef"),
+             "source.declarationRef (required)"),
+            ("SN-S06", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "A" * 64, "source", "rawArtifactSha256"),
+             "source.rawArtifactSha256 (pattern)"),
+            ("SN-S07", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "abc123", "source", "rawArtifactSha256"),
+             "source.rawArtifactSha256 (pattern)"),
+            ("SN-S08", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "", "source", "collectorId"),
+             "source.collectorId (minLength)"),
+        ])
+
+    def test_a11_schema_negative_top_level_sn_t01_t06(self):
+        self.run_negative_table([
+            ("SN-T01", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _drop(r, "schemaVersion"), "schemaVersion (required)"),
+            ("SN-T02", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "2.0", "schemaVersion"), "schemaVersion (const)"),
+            ("SN-T03", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _drop(r, "recordId"), "recordId (required)"),
+            ("SN-T04", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "BOGUS_ROLE", "recordType"), "recordType (enum)"),
+            ("SN-T05", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "OBSERVED", "evidenceClass"), "evidenceClass (enum)"),
+            ("SN-T06", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "self", "trustRoot"), "trustRoot (additional)"),
+        ])
+
+    def test_a11_schema_negative_additional_sn_a01_a03(self):
+        self.run_negative_table([
+            ("SN-A01", "SYNTHETIC_FIXTURE", "MINER_BINARY",
+             lambda r: _set(r, "self", "subject", "trust_root"),
+             "subject.trust_root (additional)"),
+            ("SN-A02", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "self", "source", "trustRoot"),
+             "source.trustRoot (additional)"),
+            ("SN-A03", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, True, "payload", "fixture"),
+             "payload.fixture (additional)"),
+        ])
+
+    def test_a11_schema_negative_types_sn_y01_y12(self):
+        self.run_negative_table([
+            ("SN-Y01", "SYNTHETIC_FIXTURE", "POOL_SESSION",
+             lambda r: _set(r, -1, "payload", "feePercent"), "payload.feePercent (range)"),
+            ("SN-Y02", "SYNTHETIC_FIXTURE", "POOL_SESSION",
+             lambda r: _set(r, 101, "payload", "feePercent"), "payload.feePercent (range)"),
+            ("SN-Y03", "SYNTHETIC_FIXTURE", "POOL_SESSION",
+             lambda r: _set(r, True, "payload", "feePercent"), "payload.feePercent (type)"),
+            ("SN-Y04", "SYNTHETIC_FIXTURE", "POOL_SESSION",
+             lambda r: _set(r, "1", "payload", "feePercent"), "payload.feePercent (type)"),
+            ("SN-Y05", "SYNTHETIC_FIXTURE", "SHARE_WINDOW",
+             lambda r: _set(r, -1, "payload", "acceptedShares"),
+             "payload.acceptedShares (range)"),
+            ("SN-Y06", "SYNTHETIC_FIXTURE", "SHARE_WINDOW",
+             lambda r: _set(r, "__A11_RAW__", "payload", "acceptedShares"),
+             "payload.acceptedShares (type)", {"__A11_RAW__": "1.5"}),
+            ("SN-Y07", "SYNTHETIC_FIXTURE", "SHARE_WINDOW",
+             lambda r: _set(r, True, "payload", "acceptedShares"),
+             "payload.acceptedShares (type)"),
+            ("SN-Y08", "SYNTHETIC_FIXTURE", "POOL_SESSION",
+             lambda r: _set(r, "yes", "payload", "tls"), "payload.tls (type)"),
+            ("SN-Y09", "SYNTHETIC_FIXTURE", "POOL_SESSION",
+             lambda r: _set(r, "stratum+udp", "payload", "protocol"),
+             "payload.protocol (enum)"),
+            ("SN-Y10", "SYNTHETIC_FIXTURE", "POOL_SESSION",
+             lambda r: _set(r, "PROP", "payload", "payoutScheme"),
+             "payload.payoutScheme (enum)"),
+            ("SN-Y11", "SYNTHETIC_FIXTURE", "MINER_BINARY",
+             lambda r: _set(r, "SIGNED", "payload", "signatureStatus"),
+             "payload.signatureStatus (enum)"),
+            ("SN-Y12", "SYNTHETIC_FIXTURE", "MINER_BINARY",
+             lambda r: _set(r, "not-a-digest", "payload", "binarySha256"),
+             "payload.binarySha256 (pattern)"),
+        ])
+
+    def test_a11_schema_negative_format_sn_f01_f05(self):
+        self.run_negative_table([
+            ("SN-F01", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "whenever", "capturedAt"), "capturedAt (format)"),
+            ("SN-F02", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "2026-12-23T18:00:00", "capturedAt"),
+             "capturedAt (format)"),
+            ("SN-F03", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "2026-13-23T18:00:00Z", "capturedAt"),
+             "capturedAt (format)"),
+            ("SN-F04", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "2026-12-23 18:00:00Z", "capturedAt"),
+             "capturedAt (format)"),
+            ("SN-F05", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "2026-12-23T23:59:60Z", "capturedAt"),
+             "capturedAt (format)"),
+        ])
+
+    def test_a11_schema_negative_boundary_sn_b01_b10(self):
+        digest = "c" * 64
+        self.run_negative_table([
+            ("SN-B01", "SYNTHETIC_FIXTURE", "SHARE_WINDOW",
+             lambda r: _set(r, "2026-02-30T17:00:00Z", "payload", "windowStart"),
+             "payload.windowStart (format)"),
+            ("SN-B02", "SYNTHETIC_FIXTURE", "POOL_SESSION",
+             lambda r: _set(r, "__A11_RAW__", "payload", "feePercent"),
+             "payload.feePercent (range)",
+             {"__A11_RAW__": "100.00000000000000000000000001"}),
+            ("SN-B03", "SYNTHETIC_FIXTURE", "POOL_SESSION",
+             lambda r: _set(r, "__A11_RAW__", "payload", "feePercent"),
+             "payload.feePercent (range)",
+             {"__A11_RAW__": "-0.00000000000000000000000001"}),
+            ("SN-B04", "SYNTHETIC_FIXTURE", "POOL_SESSION",
+             lambda r: _set(r, "__A11_RAW__", "payload", "feePercent"),
+             "payload.feePercent (range)", {"__A11_RAW__": "1e400"}),
+            ("SN-B05", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, digest + "\n", "source", "rawArtifactSha256"),
+             "source.rawArtifactSha256 (pattern)"),
+            ("SN-B06", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, digest + "\r", "source", "rawArtifactSha256"),
+             "source.rawArtifactSha256 (pattern)"),
+            ("SN-B07", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, digest + "\r\n", "source", "rawArtifactSha256"),
+             "source.rawArtifactSha256 (pattern)"),
+            ("SN-B08", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, digest + "\u2028", "source", "rawArtifactSha256"),
+             "source.rawArtifactSha256 (pattern)"),
+            ("SN-B09", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, digest + "\u2029", "source", "rawArtifactSha256"),
+             "source.rawArtifactSha256 (pattern)"),
+            ("SN-B10", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "algo/etchash@1\n", "subject", "canonical"),
+             "subject.canonical (pattern)"),
+        ])
+
+    def test_a11_compound_c1_c2_and_digest_precedence_dp1(self):
+        # C1: schema-invalid + identity-mismatched -> RECORD_SCHEMA only.
+        with self.subTest(vector="C1"):
+            def mutate(record):
+                _drop(record, "source")
+                _set(record, "other-host", "subject", "hostId")
+            result, _ = self.run_case("REAL_OBSERVED", {"HARDWARE_SNAPSHOT": mutate})
+            self.assert_schema_rejected(result, "C1", "source (required)")
+            self.assertNotIn("E_ALGORITHM_TELEMETRY_RECORD_MISMATCH", result.reason_codes)
+        # C2: two schema-invalid records -> both reported, one code.
+        with self.subTest(vector="C2"):
+            result, _ = self.run_case("REAL_OBSERVED", {
+                "HARDWARE_SNAPSHOT": lambda r: _drop(r, "source"),
+                "MINER_BINARY": lambda r: _drop(r, "capturedAt"),
+            })
+            self.assertEqual(result.disposition, "FAILED")
+            self.assertEqual(
+                result.reason_codes.count("E_ALGORITHM_TELEMETRY_RECORD_SCHEMA"), 1)
+            details = "\n".join(result.details)
+            self.assertIn("HARDWARE_SNAPSHOT", details)
+            self.assertIn("source (required)", details)
+            self.assertIn("MINER_BINARY", details)
+            self.assertIn("capturedAt (required)", details)
+        # DP1: headline record with stale digest -> DIGEST_MISMATCH,
+        # proving digest-before-schema (outside the 50 SN count).
+        with self.subTest(vector="DP1"):
+            self.counter += 1
+            case_root = self.root / f"case-{self.counter}"
+            case_root.mkdir()
+            path, _ = make_telemetry_case(case_root, "REAL_OBSERVED")
+            record_path = (case_root / "telemetry/evidence/records"
+                           / "hardware_snapshot.json")
+            record = json.loads(record_path.read_text())
+            record.pop("source")
+            write_json(record_path, record)  # deliberately not rebound
+            result = verify_receipt(path, case_root)
+            self.assertEqual(result.disposition, "FAILED")
+            self.assertIn("E_ALGORITHM_TELEMETRY_DIGEST_MISMATCH", result.reason_codes)
+            self.assertNotIn("E_ALGORITHM_TELEMETRY_RECORD_SCHEMA", result.reason_codes)
+
+    def test_a11_residuals_r1_r5_admitted_labelled(self):
+        # Schema-as-written gaps; admitted LIMITED, none counts to closure.
+        residuals = [
+            ("R1", "SYNTHETIC_FIXTURE", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, 1, "payload", "feePercent")),
+            ("R2", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: (r["source"].update(fixtureId="fixture-1",
+                                            declarationRef="declaration-fixture"))),
+            ("R3", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, "FIXTURE_GENERATOR", "source", "sourceType")),
+            ("R4", "REAL_OBSERVED", "HARDWARE_SNAPSHOT",
+             lambda r: _set(r, " ", "source", "collectorId")),
+            ("R5", "SYNTHETIC_FIXTURE", "SHARE_WINDOW",
+             lambda r: _set(r, "2026-12-23T16:00:00Z", "payload", "windowEnd")),
+        ]
+        for vector_id, evidence_class, role, mutate in residuals:
+            with self.subTest(vector=vector_id):
+                result, _ = self.run_case(evidence_class, {role: mutate})
+                self.assert_admitted_limited(result, vector_id)
+
+    def test_a11_vendored_schema_pin(self):
+        raw = TELEMETRY_RECORD_SCHEMA_PATH.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         TELEMETRY_RECORD_SCHEMA_SHA256)
+        self.assertEqual(
+            TELEMETRY_RECORD_SCHEMA_SHA256,
+            "96ad75824a013deb4bfc48b6794fa640d0258b42ab8c1682b592f8956844c3cd")
+        _load_telemetry_record_schema()  # pin + subset check pass as vendored
+
+    def test_a11_interpreter_fails_closed_outside_subset(self):
+        for schema in (
+            {"type": "object", "bogusKeyword": True},
+            {"type": "string", "format": "email"},
+            {"type": "string", "pattern": "^a(?=b)$"},
+            {"type": "string", "pattern": r"^\d+$"},
+            {"type": "string", "pattern": "^(a|b)$"},
+            {"type": "object", "additionalProperties": "no"},
+            {"type": "object", "properties": {"x": {"not": {"type": "string"}}}},
+        ):
+            with self.subTest(schema=json.dumps(schema)):
+                with self.assertRaises(_UnsupportedSchemaError):
+                    _parse_telemetry_record_schema(json.dumps(schema).encode())
+        # Annotation keywords are recognized and ignored.
+        _parse_telemetry_record_schema(json.dumps({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "https://example.invalid/schema.json",
+            "title": "t", "description": "d", "type": "object",
+        }).encode())
+
+    def test_a11_interpreter_all_violations_and_search_semantics(self):
+        schema = _load_telemetry_record_schema()
+        record = make_telemetry_record(
+            "HARDWARE_SNAPSHOT", "REAL_OBSERVED",
+            {"hostId": "host-fixture", "canonical": "algo/etchash@1",
+             "adapterId": "miner-fixture", "poolEndpointId": "pool-fixture"})
+        record.pop("source")
+        record.pop("capturedAt")
+        violations = _telemetry_record_schema_violations(record, schema)
+        # Both violations collected, deterministic (path, kind) order.
+        self.assertEqual(violations, [("capturedAt", "required"),
+                                      ("source", "required")])
+        # pattern is unanchored ECMA-262 search, not fullmatch.
+        search_schema = _parse_telemetry_record_schema(
+            b'{"type": "string", "pattern": "b"}')
+        self.assertEqual(_telemetry_record_schema_violations("abc", search_schema), [])
+        # clocksMHz schema-valued additionalProperties is enforced.
+        record = make_telemetry_record(
+            "HARDWARE_SNAPSHOT", "SYNTHETIC_FIXTURE",
+            {"hostId": "host-fixture", "canonical": "algo/etchash@1",
+             "adapterId": "miner-fixture", "poolEndpointId": "pool-fixture"})
+        record["payload"]["clocksMHz"] = {"core": -1}
+        self.assertIn(("payload.clocksMHz.core", "range"),
+                      _telemetry_record_schema_violations(record, schema))
 
 
 if __name__ == "__main__":
