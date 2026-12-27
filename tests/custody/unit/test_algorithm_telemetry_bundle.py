@@ -162,6 +162,8 @@ def rebind_parent_envelope(parent_path: Path, root: Path, *, subject_id, reposit
         evidence_path = root / ref["path"]
         evidence = json.loads(evidence_path.read_text())
         evidence.update(subject_id=subject_id, commit_sha=commit_sha, execution_id=execution_id)
+        if evidence.get("evidence_type") == "EXECUTION_RECORD" and isinstance(evidence.get("payload"), dict):
+            evidence["payload"]["execution_id"] = execution_id
         ref["sha256"] = write_json(evidence_path, evidence)
     write_json(parent_path, parent)
 
@@ -473,8 +475,9 @@ class AlgorithmTelemetryAdmissionTests(unittest.TestCase):
             self.assertEqual(result.disposition, "FAILED")
             self.assertIn("E_ALGORITHM_TELEMETRY_PARENT_BINDING_MISMATCH", result.reason_codes)
             details = "\n".join(result.details)
-            self.assertIn(second_id, details)
-            self.assertNotIn(first_id, details)
+            self.assertEqual(len(result.details), 1)
+            self.assertIn("for " + second_id, result.details[0])
+            self.assertNotIn("for " + first_id, result.details[0])
 
     def test_n14_path_aliases_same_bytes_are_accepted(self):
         for index, alias in enumerate(("./records/hardware_snapshot.json", "records//hardware_snapshot.json")):
