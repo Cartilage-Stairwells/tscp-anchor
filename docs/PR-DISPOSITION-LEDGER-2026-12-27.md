@@ -18,7 +18,7 @@ Both pull requests remain **OPEN / DRAFT / UNMERGED**. Neither is authorized for
 **Repository:** `Cartilage-Stairwells/tscp-anchor`  
 **Branch:** `admission/algorithm-telemetry-bundle` → `master`  
 **Current head:** `3af6d82780eb510884f97473f3a2ba7df9811307`  
-**Live GitHub readback:** PR open; draft; unmerged; mergeable reported true.  
+**Live GitHub readback:** PR open; draft; unmerged. A subsequent metadata read returned `mergeable=false`; this flag is recorded as a live API value, not interpreted as a soundness or merge decision.  
 **PR URL:** https://github.com/Cartilage-Stairwells/tscp-anchor/pull/134
 
 ### Exact-head CI evidence
