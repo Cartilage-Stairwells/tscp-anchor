@@ -307,9 +307,17 @@ def _verify_algorithm_telemetry_bundle(
 ) -> None:
     """Independently validate a canonical-algo-spec custody bridge reference.
 
-    This evidence establishes only byte integrity and declared consistency.
-    It never satisfies hardware probe, disassembly, isolation, authenticity,
-    or promotion requirements.
+    A14 parent binding: the bridge receipt must declare, in
+    subject.parent_binding, the admitting parent receipt's subject_id,
+    repository, commit_sha, and execution_id, exactly matching the parent
+    identity supplied by the caller. This establishes declared, digest-bound
+    consistency between the bundle and its admitting parent receipt only.
+    It is NOT producer authenticity and NOT proof that collection actually
+    occurred during the claimed execution: an actor who edits the bridge
+    receipt and recomputes the digest chain can still create a newly
+    matching declaration (residual N13). This evidence never satisfies
+    hardware probe, disassembly, isolation, authenticity, measurement-truth,
+    trust-root, or promotion requirements. HOLD — SOUNDNESS OPEN.
     """
     required = {
         "receipt_path", "receipt_sha256", "manifest_path",
