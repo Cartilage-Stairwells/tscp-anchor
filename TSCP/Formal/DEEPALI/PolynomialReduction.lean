@@ -163,4 +163,24 @@ theorem query_domain_root_count_le_natDegree
   rw [Polynomial.mem_roots hp]
   simpa [Polynomial.IsRoot] using hroots x (by simpa using hx)
 
+
+/-- The coefficient recurrence for division by a linear factor. This is
+exactly the recurrence used by Rust's descending synthetic-division loop:
+q[n] = p[n+1] + a*q[n+1]. It establishes the polynomial-level recurrence;
+the finite Vec/interpolation representation correspondence remains a
+separate obligation. -/
+theorem syntheticDivision_coeff_recurrence
+    (p : Polynomial F) (a : F) (n : ℕ) :
+    coeff (p /ₘ (X - C a)) n =
+      coeff p (n + 1) + a * coeff (p /ₘ (X - C a)) (n + 1) := by
+  exact Polynomial.coeff_divByMonic_X_sub_C_rec p a n
+
+/-- Exact polynomial identity underlying synthetic division:
+p(X) = p(a) + (X-a) * quotient(X). -/
+theorem syntheticDivision_identity
+    (p : Polynomial F) (a : F) :
+    C (eval a p) + (X - C a) * (p /ₘ (X - C a)) = p := by
+  rw [← Polynomial.modByMonic_X_sub_C_eq_C_eval p a]
+  exact Polynomial.modByMonic_add_div p (X - C a)
+
 end TSCP.Formal.DEEPALI
