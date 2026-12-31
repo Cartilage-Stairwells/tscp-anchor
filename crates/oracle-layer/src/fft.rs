@@ -208,4 +208,67 @@ mod tests {
         assert_eq!(recovered[0], col_a, "column 0 must recover independently");
         assert_eq!(recovered[1], col_b, "column 1 must recover independently");
     }
+    #[test]
+    fn reverse_bits_matches_usize_intrinsic_at_boundary_widths() {
+        for bits in 0..=usize::BITS {
+            let mask = if bits == usize::BITS {
+                usize::MAX
+            } else if bits == 0 {
+                0
+            } else {
+                (1usize << bits) - 1
+            };
+            let candidates = [
+                0,
+                1,
+                2,
+                3,
+                5,
+                mask,
+                mask.saturating_sub(1),
+                mask / 2,
+                mask / 3,
+                mask ^ (mask >> 1),
+            ];
+            for raw in candidates {
+                let x = raw & mask;
+                let expected = if bits == 0 {
+                    0
+                } else {
+                    x.reverse_bits() >> (usize::BITS - bits)
+                };
+                let actual = Radix2Interpolator::reverse_bits(x, bits);
+                assert_eq!(actual, expected, "reverse_bits({x}, {bits})");
+                assert_eq!(
+                    Radix2Interpolator::reverse_bits(actual, bits),
+                    x,
+                    "reversal must be an involution for width {bits}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reverse_bits_is_a_permutation_for_small_widths() {
+        for bits in 0..=12 {
+            let n = 1usize << bits;
+            let mut seen = vec![false; n];
+            for x in 0..n {
+                let y = Radix2Interpolator::reverse_bits(x, bits);
+                assert!(y < n, "reversed value must remain in range");
+                assert!(!seen[y], "reversal must be injective at width {bits}");
+                seen[y] = true;
+                assert_eq!(
+                    Radix2Interpolator::reverse_bits(y, bits),
+                    x,
+                    "reversal must be an involution at width {bits}"
+                );
+            }
+            assert!(
+                seen.into_iter().all(|present| present),
+                "reversal must be surjective at width {bits}"
+            );
+        }
+    }
+
 }
