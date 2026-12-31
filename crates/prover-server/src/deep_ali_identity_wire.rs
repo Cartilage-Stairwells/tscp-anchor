@@ -603,7 +603,11 @@ impl WireIdentityDegreeBound {
         for (i, opening) in out.trace_combo_openings.iter().enumerate() {
             let mut row = Vec::with_capacity(opening.row.len());
             for (k, v) in opening.row.iter().enumerate() {
-                row.push(canonical(*v, "trace_combo_opening_row", i * opening.row.len() + k)?);
+                row.push(canonical(
+                    *v,
+                    "trace_combo_opening_row",
+                    i * opening.row.len() + k,
+                )?);
             }
             let mut proof_digests = Vec::with_capacity(opening.proof.len());
             for d in &opening.proof {
@@ -667,9 +671,9 @@ impl WireIdentityDegreeBound {
         if base.trace_height < 2 {
             return Err(WireError::TraceComboProfileMismatch);
         }
-        let (trace_combo, trace_combo_queries) = self
-            .trace_combo
-            .decode_bounded(required_queries, limits, required_log_degree_bound)?;
+        let (trace_combo, trace_combo_queries) =
+            self.trace_combo
+                .decode_bounded(required_queries, limits, required_log_degree_bound)?;
         if trace_combo_queries != num_queries
             || trace_combo.domain_size != base.domain_size
             || trace_combo.trace_height != base.trace_height
@@ -935,8 +939,7 @@ mod bounded_identity_wire_tests {
             "trace-combination opening count"
         );
         assert_eq!(
-            back.trace_combo_proof.query_indices,
-            out.trace_combo_proof.query_indices,
+            back.trace_combo_proof.query_indices, out.trace_combo_proof.query_indices,
             "trace-combination FRI query indices"
         );
         assert_eq!(num_queries, 4, "the derived query count is returned");
@@ -982,8 +985,7 @@ mod bounded_identity_wire_tests {
     fn bounded_decoder_rejects_trace_combo_opening_index_substitution() {
         let out = honest_bounded_identity();
         let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
-        wire.trace_combo_openings[0].index =
-            wire.trace_combo_openings[0].index.wrapping_add(1);
+        wire.trace_combo_openings[0].index = wire.trace_combo_openings[0].index.wrapping_add(1);
         assert!(matches!(
             wire.decode(queries(), 3, limits()),
             Err(WireError::TraceComboProfileMismatch)
