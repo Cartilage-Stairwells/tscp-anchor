@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - staging/proving-system-completion-2026-12-31
     paths:
       - 'TSCP/Formal/**'
       - 'lakefile.lean'
