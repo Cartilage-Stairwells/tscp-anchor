@@ -3,10 +3,9 @@
 //!
 //! The quotient proof is carried by the existing `WireBoundProof` codec, so the
 //! invariants already established there — canonical residues, derived domain,
-//! transported query count — apply unchanged. This module adds only what the
-//! identity check needs: the trace commitment, the query metadata the weights
-//! are sampled from, the transported DEEP evaluations, and one authenticated
-//! trace opening per sampled index.
+//! transported query count — apply unchanged. The bounded identity profile
+//! additionally transports a versioned trace-combination FRI proof and the
+//! trace-root openings that link its scalar oracle to the committed matrix.
 
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
