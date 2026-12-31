@@ -39,6 +39,7 @@ theorem primitiveRoot_orthogonality
   have hωunit : IsUnit ω := hω.isUnit hn
   by_cases hij : i = j
   · subst j
+    simp only [if_pos rfl]
     calc
       (∑ k ∈ Finset.range n, ω ^ (k * i) * (ω⁻¹) ^ (k * i))
           = ∑ k ∈ Finset.range n, (ω * ω⁻¹) ^ (k * i) := by
@@ -49,7 +50,6 @@ theorem primitiveRoot_orthogonality
         rw [mul_inv_cancel₀ hωunit.ne_zero]
         simp only [one_pow]
         rw [Finset.sum_const, Finset.card_range, nsmul_eq_mul, mul_one]
-        simp
   · let r : F := ω ^ i * (ω ^ j)⁻¹
     have hpow : ω ^ i ≠ ω ^ j := by
       intro heq
