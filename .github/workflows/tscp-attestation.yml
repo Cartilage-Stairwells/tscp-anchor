@@ -88,7 +88,7 @@ jobs:
           lake exe cache get 2>&1 | tail -5
           df -h /
 
-      - name: Build all eleven declared roots
+      - name: Build all twelve declared roots
         run: |
           source ~/.elan/env
           set -o pipefail
@@ -125,7 +125,7 @@ jobs:
             exit 1
           fi
 
-      - name: Run kernel-level dependency audit (all eleven roots in scope)
+      - name: Run kernel-level dependency audit (all twelve roots in scope)
         run: |
           source ~/.elan/env
           set -o pipefail
