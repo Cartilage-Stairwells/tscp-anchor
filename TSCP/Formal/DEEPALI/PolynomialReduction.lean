@@ -183,8 +183,6 @@ theorem syntheticDivision_identity
   rw [← Polynomial.modByMonic_X_sub_C_eq_C_eval p a]
   exact Polynomial.modByMonic_add_div p (X - C a)
 
-end TSCP.Formal.DEEPALI
-
 
 /-- The quotient by the monic linear factor has the expected truncated
 coefficient support. The hypothesis `p.natDegree < n` models an input
@@ -217,3 +215,5 @@ theorem syntheticDivisionOutput_coeff
     (i : Fin (n - 1)) :
     syntheticDivisionOutput p a n hn i =
       coeff (p /ₘ (X - C a)) i.val := rfl
+
+end TSCP.Formal.DEEPALI
