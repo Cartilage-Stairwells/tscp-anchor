@@ -111,6 +111,32 @@ theorem reverseBitsSpec_testBit (bits input i : Nat) (hi : i < bits) :
         congr 1
         omega
 
+/-- Reversing the first `bits` low-order bits twice recovers every
+input that fits in that finite bit width. -/
+theorem reverseBitsSpec_involutive (bits input : Nat)
+    (hinput : input < 2 ^ bits) :
+    reverseBitsSpec bits (reverseBitsSpec bits input) = input := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  by_cases hi : i < bits
+  · rw [reverseBitsSpec_testBit bits (reverseBitsSpec bits input) i hi]
+    have hindex : bits - 1 - (bits - 1 - i) = i := by omega
+    rw [hindex]
+  · have hge : bits ≤ i := by omega
+    have hreverse :
+        reverseBitsSpec bits (reverseBitsSpec bits input) < 2 ^ bits :=
+      reverseBitsSpec_lt bits _
+    have hleft : Nat.testBit
+        (reverseBitsSpec bits (reverseBitsSpec bits input)) i = false :=
+      Nat.testBit_lt_two_pow
+        (Nat.lt_of_lt_of_le hreverse
+          (Nat.pow_le_pow_right Nat.zero_lt_two hge))
+    have hright : Nat.testBit input i = false :=
+      Nat.testBit_lt_two_pow
+        (Nat.lt_of_lt_of_le hinput
+          (Nat.pow_le_pow_right Nat.zero_lt_two hge))
+    rw [hleft, hright]
+
 /-- Bounded finite-domain representation of low-bit reversal. This packages
 the already-proved range theorem into a total map on Fin (2 ^ bits).
 It is only a well-typed finite map: injectivity, surjectivity, and
@@ -122,5 +148,29 @@ def reverseBitsFin (bits : Nat) : Fin (2 ^ bits) → Fin (2 ^ bits) :=
 @[simp] theorem reverseBitsFin_val (bits : Nat)
     (input : Fin (2 ^ bits)) :
     (reverseBitsFin bits input).val = reverseBitsSpec bits input.val := rfl
+
+/-- The finite low-bit reversal is an involution. -/
+theorem reverseBitsFin_involutive (bits : Nat)
+    (input : Fin (2 ^ bits)) :
+    reverseBitsFin bits (reverseBitsFin bits input) = input := by
+  apply Fin.ext
+  simp only [reverseBitsFin_val]
+  exact reverseBitsSpec_involutive bits input.val input.isLt
+
+/-- The finite low-bit reversal as a self-inverse equivalence. -/
+def reverseBitsFinEquiv (bits : Nat) :
+    Fin (2 ^ bits) ≃ Fin (2 ^ bits) where
+  toFun := reverseBitsFin bits
+  invFun := reverseBitsFin bits
+  left_inv := reverseBitsFin_involutive bits
+  right_inv := reverseBitsFin_involutive bits
+
+theorem reverseBitsFin_injective (bits : Nat) :
+    Function.Injective (reverseBitsFin bits) :=
+  (reverseBitsFinEquiv bits).injective
+
+theorem reverseBitsFin_surjective (bits : Nat) :
+    Function.Surjective (reverseBitsFin bits) :=
+  (reverseBitsFinEquiv bits).surjective
 
 end TSCP.Formal.DEEPALI.Radix2DIT
