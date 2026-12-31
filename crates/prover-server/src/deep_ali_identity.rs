@@ -359,8 +359,8 @@ fn observe_identity_profile<C: CanObserve<BabyBear>>(
         0x4445414c,    // DEEP
         0x4944454e,    // IDEN
         0x54495459,    // TITY
-        1,             // transcript profile version
-        if profile.bounded { 2 } else { 1 },
+        if profile.bounded { 2 } else { 1 }, // transcript profile version
+        if profile.bounded { 2 } else { 1 }, // bounded mode vs legacy mode
         1, // BabyBear field identifier
         1, // BatchMerkle commitment identifier
         0, // unshifted two-adic subgroup/coset identifier
