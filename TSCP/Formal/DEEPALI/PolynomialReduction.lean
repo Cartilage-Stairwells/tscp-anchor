@@ -18,7 +18,7 @@ variable {ι : Type*} [Fintype ι] [DecidableEq ι]
 /-- The polynomial residual used by the multi-point DEEP identity check.
 The quotient polynomial and vanishing factors are explicit inputs so this
 lemma does not assume how the prover constructed them. -/
-def identityResidual
+noncomputable def identityResidual
     (q z : Polynomial F)
     (alpha : ι → F)
     (t : ι → Polynomial F)
@@ -52,7 +52,7 @@ theorem identityResidual_eval_at
     · intro i hi hik
       simp [hfactor i hik]
     · intro hk
-      exact (hk (Finset.mem_univ k))
+      exact False.elim (hk (Finset.mem_univ k))
   rw [hsum]
   simp [eval_mul, eval_sub]
 
