@@ -66,8 +66,8 @@ theorem reverseBitsSpec_lt (bits input : Nat) :
       rw [reverseBitsSpec, pow_succ]
       have hbitlt : input % 2 < 2 := Nat.mod_lt _ (by omega)
       have hbit : input % 2 ≤ 1 := by omega
-      have hmul : 2 ^ bits * (input % 2) ≤ 2 ^ bits :=
-        Nat.mul_le_mul_left (2 ^ bits) hbit
+      have hmul : 2 ^ bits * (input % 2) ≤ 2 ^ bits := by
+        simpa using Nat.mul_le_mul_left (2 ^ bits) hbit
       have htail : reverseBitsSpec bits (input / 2) < 2 ^ bits :=
         ih (input / 2)
       calc
