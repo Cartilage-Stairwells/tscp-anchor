@@ -1301,6 +1301,17 @@ where
             domain_len: out.domain.len(),
         }));
     }
+    // Refuse incompatible trace/codeword subgroup geometry before the
+    // stronger algebraic profile admission, preserving a precise boundary error.
+    if out.trace_height == 0
+        || out.trace_height > out.domain_size
+        || !out.domain_size.is_multiple_of(out.trace_height)
+    {
+        return Err(IdentityError::DomainTraceMismatch {
+            domain_size: out.domain_size,
+            trace_height: out.trace_height,
+        });
+    }
     crate::deep_ali_fri::VerificationContext {
         trace_height: out.trace_height,
         quotient_len: out.quotient_len,
