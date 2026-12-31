@@ -33,7 +33,7 @@ def inverseDFTCoeff (n : ℕ) (ω : F) (values : ℕ → F) (j : ℕ) : F :=
 This is the finite geometric-series identity underlying inverse DFT. -/
 theorem primitiveRoot_orthogonality
     (n : ℕ) (ω : F) (hω : IsPrimitiveRoot ω n)
-    (hn : 1 < n) (i j : ℕ) (hi : i < n) (hj : j < n) :
+    (hn : n ≠ 0) (i j : ℕ) (hi : i < n) (hj : j < n) :
     (∑ k ∈ Finset.range n, ω ^ (k * i) * (ω⁻¹) ^ (k * j)) =
       if i = j then (n : F) else 0 := by
   by_cases hij : i = j
@@ -97,7 +97,7 @@ sequence from its forward DFT, provided ω has exact order n and n is
 nonzero in the field. -/
 theorem inverseDFT_forwardDFT
     (n : ℕ) (ω : F) (coeff : ℕ → F)
-    (hω : IsPrimitiveRoot ω n) (hn : 1 < n)
+    (hω : IsPrimitiveRoot ω n) (hn : n ≠ 0)
     (hnF : (n : F) ≠ 0)
     (j : ℕ) (hj : j < n) :
     inverseDFTCoeff n ω (forwardDFT n ω coeff) j = coeff j := by
@@ -153,7 +153,7 @@ theorem inverseDFT_forwardDFT
 at every index j<n. -/
 theorem inverseDFT_recovers_polynomial_coeff
     (n : ℕ) (ω : F) (p : Polynomial F)
-    (hω : IsPrimitiveRoot ω n) (hn : 1 < n)
+    (hω : IsPrimitiveRoot ω n) (hn : n ≠ 0)
     (hnF : (n : F) ≠ 0)
     (hp : p.natDegree < n)
     (j : ℕ) (hj : j < n) :
