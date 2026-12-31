@@ -127,7 +127,7 @@ impl core::fmt::Display for WireError {
                 "domain_size {declared} exceeds the verifier's admitted maximum of {max}"
             ),
             WireError::DegreeBoundShape(k) => {
-                write!(f, "verifier degree bound 2^{k} is outside 1..=2^27")
+                write!(f, "verifier degree bound 2^{k} is outside the supported blowup-2 range 1..=2^26")
             }
             WireError::DegreeBoundMismatch { claimed, required } => write!(
                 f, "proof claims log_degree_bound {claimed}; verifier requires {required}"
