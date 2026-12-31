@@ -149,13 +149,6 @@ impl WireIdentityProof {
                 transported: self.openings.len(),
             });
         }
-        if self.trace_combo_openings.len() != required_queries.get() {
-            return Err(WireError::QueryCountMismatch {
-                declared: required_queries.get(),
-                transported: self.trace_combo_openings.len(),
-            });
-        }
-
         let order = BabyBear::ORDER_U64 as u32;
         let trace_width =
             usize::try_from(self.trace_width).map_err(|_| WireError::LengthOverflow {
