@@ -543,6 +543,17 @@ impl WireIdentityDegreeBound {
                 transported: out.trace_combo_openings.len(),
             });
         }
+        if out.trace_combo_proof.query_indices.len() != out.proof.query_indices.len() {
+            return Err(WireError::QueryCountMismatch {
+                declared: out.proof.query_indices.len(),
+                transported: out.trace_combo_proof.query_indices.len(),
+            });
+        }
+        for (position, opening) in out.trace_combo_openings.iter().enumerate() {
+            if opening.index != out.trace_combo_proof.query_indices[position] {
+                return Err(WireError::TraceComboProfileMismatch);
+            }
+        }
         let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
         // The identity output is not a plain FRI output, so the base codec is fed
         // the fields it needs. Cloning here keeps `encode_bounded`'s signature and
@@ -914,6 +925,16 @@ mod bounded_identity_wire_tests {
             "deep eval count"
         );
         assert_eq!(back.openings.len(), out.openings.len(), "opening count");
+        assert_eq!(
+            back.trace_combo_openings.len(),
+            out.trace_combo_openings.len(),
+            "trace-combination opening count"
+        );
+        assert_eq!(
+            back.trace_combo_proof.query_indices,
+            out.trace_combo_proof.query_indices,
+            "trace-combination FRI query indices"
+        );
         assert_eq!(num_queries, 4, "the derived query count is returned");
     }
 
