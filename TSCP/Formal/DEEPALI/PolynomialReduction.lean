@@ -78,4 +78,21 @@ theorem identityResidual_eval_ne_zero
       (mul_ne_zero halpha (sub_ne_zero.mpr hwrong))
       hpunctured)
 
+
+/-- A nonzero polynomial over an integral domain has at most its degree
+many distinct roots in any finite query domain. This is the exact
+root-count fact used by the algebraic identity check; it is separate
+from any FRI proximity error. -/
+theorem query_domain_root_count_le_natDegree
+    (p : Polynomial F)
+    (s : Finset F)
+    (hp : p ≠ 0)
+    (hroots : ∀ x ∈ s, eval x p = 0) :
+    s.card ≤ p.natDegree := by
+  apply Polynomial.card_le_degree_of_subset_roots
+  intro x hx
+  rw [Polynomial.mem_roots hp]
+  simpa [Polynomial.IsRoot] using hroots x (by simpa using hx)
+
+
 end TSCP.Formal.DEEPALI
