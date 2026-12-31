@@ -60,6 +60,9 @@ pub enum WireError {
     DegreeBoundMismatch { claimed: u32, required: u32 },
     /// The wire protocol version differs from the verifier's required version.
     ProtocolVersionMismatch { claimed: u32, required: u32 },
+    /// The nested trace-combination FRI proof does not match the identity
+    /// statement's verifier-owned trace/codeword profile.
+    TraceComboProfileMismatch,
     /// The transported terminal layer is not the shape the verifier derives
     /// from its own degree bound and the declared domain size.
     TerminalShapeMismatch { declared: usize, expected: usize },
@@ -136,6 +139,9 @@ impl core::fmt::Display for WireError {
             ),
             WireError::ProtocolVersionMismatch { claimed, required } => write!(
                 f, "proof claims protocol version {claimed}; verifier requires {required}"
+            ),
+            WireError::TraceComboProfileMismatch => write!(
+                f, "trace-combination FRI proof does not match the identity trace/codeword profile"
             ),
             WireError::TerminalShapeMismatch { declared, expected } => write!(
                 f,
