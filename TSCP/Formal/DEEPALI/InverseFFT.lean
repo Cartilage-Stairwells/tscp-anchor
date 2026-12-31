@@ -36,6 +36,7 @@ theorem primitiveRoot_orthogonality
     (hn : n ≠ 0) (i j : ℕ) (hi : i < n) (hj : j < n) :
     (∑ k ∈ Finset.range n, ω ^ (k * i) * (ω⁻¹) ^ (k * j)) =
       if i = j then (n : F) else 0 := by
+  have hωunit : IsUnit ω := hω.isUnit hn
   by_cases hij : i = j
   · subst j
     calc
@@ -44,18 +45,23 @@ theorem primitiveRoot_orthogonality
               apply Finset.sum_congr rfl
               intro k hk
               rw [← mul_pow]
-      _ = (n : F) := by simp
+      _ = (n : F) := by
+        rw [mul_inv_cancel₀ hωunit.ne_zero]
+        simp only [one_pow]
+        rw [Finset.sum_const, Finset.card_range, nsmul_eq_mul, mul_one]
   · let r : F := ω ^ i * (ω ^ j)⁻¹
     have hpow : ω ^ i ≠ ω ^ j := by
       intro heq
       exact hij (hω.pow_inj hi hj heq)
-    have hωunit : IsUnit ω := hω.isUnit (by omega)
     have hωj_ne : ω ^ j ≠ 0 := (hωunit.pow j).ne_zero
     have hrne : r ≠ 1 := by
       intro hr
       apply hpow
       have hmul := congrArg (fun x : F => x * ω ^ j) hr
-      simpa [r, mul_assoc, hωj_ne] using hmul
+      have hmul' : ω ^ i * ((ω ^ j)⁻¹ * ω ^ j) = ω ^ j := by
+        simpa [r, mul_assoc] using hmul
+      rw [inv_mul_cancel₀ hωj_ne, mul_one] at hmul'
+      exact hmul'
     have hfirst : (ω ^ i) ^ n = 1 := by
       calc
         (ω ^ i) ^ n = ω ^ (i * n) := by rw [← pow_mul]
@@ -105,11 +111,16 @@ theorem inverseDFT_forwardDFT
       (∑ i ∈ Finset.range n,
         coeff i * (if i = j then (n : F) else 0)) =
         coeff j * (n : F) := by
-    apply Finset.sum_eq_single j
-    · intro i hi hij
-      simp [hij]
-    · intro hjmem
-      exact False.elim (hjmem (Finset.mem_range.mpr hj))
+    calc
+      (∑ i ∈ Finset.range n,
+        coeff i * (if i = j then (n : F) else 0))
+          = coeff j * (if j = j then (n : F) else 0) := by
+              apply Finset.sum_eq_single j
+              · intro i hi hij
+                simp [hij]
+              · intro hjmem
+                exact False.elim (hjmem (Finset.mem_range.mpr hj))
+      _ = coeff j * (n : F) := by simp
   unfold inverseDFTCoeff
   calc
     (n : F)⁻¹ *
@@ -121,7 +132,7 @@ theorem inverseDFT_forwardDFT
             coeff i * ∑ k ∈ Finset.range n,
               ω ^ (k * i) * (ω⁻¹) ^ (k * j) := by
           congr 1
-          rw [Finset.sum_comm]
+          rw [Finset.sum_mul, Finset.sum_comm]
           apply Finset.sum_congr rfl
           intro i hi
           calc
@@ -165,7 +176,12 @@ theorem inverseDFT_recovers_polynomial_coeff
     apply Finset.sum_congr rfl
     intro i hi
     rw [← pow_mul]
-  rw [← hforward]
+  have hvalues :
+      (fun k => p.eval (ω ^ k)) =
+        forwardDFT n ω (fun i => p.coeff i) := by
+    funext k
+    exact (hforward k).symm
+  rw [hvalues]
   exact inverseDFT_forwardDFT n ω (fun i => p.coeff i)
     hω hn hnF j hj
 
