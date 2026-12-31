@@ -188,6 +188,9 @@ pub enum IdentityError {
         domain_size: usize,
         trace_height: usize,
     },
+    /// The verifier-owned (H, D, N, m) profile does not leave a nontrivial
+    /// polynomial root bound for the full DEEP-ALI identity.
+    IdentityDegreeProfile { reason: String },
     /// The quotient, the trace and the transported DEEP values do not satisfy
     /// the DEEP-ALI identity at this query point.
     IdentityMismatch {
@@ -244,6 +247,9 @@ impl core::fmt::Display for IdentityError {
                 f,
                 "quotient domain {domain_size} and trace height {trace_height} differ"
             ),
+            IdentityError::IdentityDegreeProfile { reason } => {
+                write!(f, "DEEP-ALI identity degree profile is inadmissible: {reason}")
+            }
             IdentityError::IdentityMismatch { position, point_index } => write!(
                 f,
                 "DEEP-ALI identity fails at opening {position} (domain index {point_index})"
@@ -685,6 +691,15 @@ pub fn prove_identity_degree_bounded(
             log_degree_bound,
         )));
     }
+    crate::deep_ali_fri::VerificationContext {
+        trace_height: height,
+        quotient_len: combined.len(),
+        log_degree_bound,
+    }
+    .admit_identity_degree_bound(queries.len())
+    .map_err(|error| IdentityError::IdentityDegreeProfile {
+        reason: error.to_string(),
+    })?;
     let mut padded = combined.clone();
     padded.resize(n, BabyBear::ZERO);
     let evals = Radix2Interpolator::fft(&padded, omega);
@@ -1099,6 +1114,15 @@ where
             domain_len: out.domain.len(),
         }));
     }
+    crate::deep_ali_fri::VerificationContext {
+        trace_height: out.trace_height,
+        quotient_len: out.quotient_len,
+        log_degree_bound,
+    }
+    .admit_identity_degree_bound(out.queries.len())
+    .map_err(|error| IdentityError::IdentityDegreeProfile {
+        reason: error.to_string(),
+    })?;
 
     let terminal_len = exact_terminal_len(out.domain_size, degree_bound);
     if terminal_len > limits.max_terminal_layer {
