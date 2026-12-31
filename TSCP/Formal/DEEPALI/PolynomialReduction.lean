@@ -78,6 +78,75 @@ theorem identityResidual_eval_ne_zero
       (mul_ne_zero halpha (sub_ne_zero.mpr hwrong))
       hpunctured)
 
+/-- The common DEEP vanishing polynomial, with one simple factor per point. -/
+noncomputable def vanishingPolynomial (x : ι → F) : Polynomial F :=
+  ∏ i : ι, (X - C (x i))
+
+/-- The punctured vanishing polynomial omits the factor for point k. -/
+noncomputable def puncturedVanishingPolynomial
+    (x : ι → F) (k : ι) : Polynomial F :=
+  ∏ i ∈ Finset.univ.erase k, (X - C (x i))
+
+/-- The common vanishing polynomial is zero at every DEEP point. -/
+theorem vanishingPolynomial_eval
+    (x : ι → F) (k : ι) :
+    eval (x k) (vanishingPolynomial x) = 0 := by
+  rw [vanishingPolynomial, eval_prod]
+  apply Finset.prod_eq_zero (Finset.mem_univ k)
+  simp
+
+/-- At a different DEEP point, the punctured product still contains a zero
+factor, so it vanishes there. -/
+theorem puncturedVanishingPolynomial_eval_eq_zero
+    (x : ι → F) (i k : ι) (hik : i ≠ k) :
+    eval (x k) (puncturedVanishingPolynomial x i) = 0 := by
+  rw [puncturedVanishingPolynomial, eval_prod]
+  apply Finset.prod_eq_zero
+    (Finset.mem_erase.mpr ⟨Ne.symm hik, Finset.mem_univ k⟩)
+  simp
+
+/-- If the DEEP points are pairwise distinct, the punctured product is
+nonzero at the point whose factor was omitted. -/
+theorem puncturedVanishingPolynomial_eval_ne_zero
+    (x : ι → F) (k : ι)
+    (hinj : Function.Injective x) :
+    eval (x k) (puncturedVanishingPolynomial x k) ≠ 0 := by
+  rw [puncturedVanishingPolynomial, eval_prod]
+  apply Finset.prod_ne_zero_iff.mpr
+  intro i hi
+  have hik : i ≠ k := (Finset.mem_erase.mp hi).1
+  have hneq : x k ≠ x i := by
+    intro h
+    exact hik (hinj h).symm
+  simpa using hneq
+
+/-- With the concrete full and punctured vanishing products, a wrong value at
+one DEEP point forces a nonzero identity residual whenever the DEEP points
+are distinct and the corresponding linear-combination coefficient is nonzero.
+This discharges the residual's product-vanishing side conditions; it does not
+establish the Rust quotient-construction correspondence or FRI soundness. -/
+theorem identityResidual_eval_ne_zero_of_distinct_deep_points
+    (q : Polynomial F)
+    (alpha : ι → F)
+    (t : ι → Polynomial F)
+    (v : ι → F)
+    (x : ι → F)
+    (k : ι)
+    (hinj : Function.Injective x)
+    (halpha : alpha k ≠ 0)
+    (hwrong : eval (x k) (t k) ≠ v k) :
+    eval (x k)
+      (identityResidual q (vanishingPolynomial x) alpha t v
+        (fun i => puncturedVanishingPolynomial x i)) ≠ 0 := by
+  exact identityResidual_eval_ne_zero
+    q (vanishingPolynomial x) alpha t v
+    (fun i => puncturedVanishingPolynomial x i) x k
+    (vanishingPolynomial_eval x k)
+    (by
+      intro i hik
+      exact puncturedVanishingPolynomial_eval_eq_zero x i k hik)
+    halpha hwrong
+    (puncturedVanishingPolynomial_eval_ne_zero x k hinj)
 
 /-- A nonzero polynomial over an integral domain has at most its degree
 many distinct roots in any finite query domain. This is the exact
@@ -93,6 +162,5 @@ theorem query_domain_root_count_le_natDegree
   intro x hx
   rw [Polynomial.mem_roots hp]
   simpa [Polynomial.IsRoot] using hroots x (by simpa using hx)
-
 
 end TSCP.Formal.DEEPALI
