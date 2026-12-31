@@ -54,7 +54,7 @@ pub enum WireError {
     /// `domain_size` is within the arithmetic shape limits but exceeds the
     /// verifier's configured resource policy.
     DomainExceedsLimit { declared: u64, max: usize },
-    /// The verifier-owned degree-bound exponent is outside `1 ..= 2^27`.
+    /// The verifier-owned degree-bound exponent is outside the supported blowup-2 range `1 ..= 2^26`.
     DegreeBoundShape(u32),
     /// The transported exponent differs from verifier configuration.
     DegreeBoundMismatch { claimed: u32, required: u32 },
