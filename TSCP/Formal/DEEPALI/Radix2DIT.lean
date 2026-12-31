@@ -55,4 +55,27 @@ theorem reverseBitsNat_eq_spec (bits input : Nat) :
   simpa [reverseBitsNat] using
     (reverseBitsLoopNat_accumulator bits input 0)
 
+/-- Reversing exactly bits low-order bits always yields a value in
+the corresponding bits-wide unsigned range. -/
+theorem reverseBitsSpec_lt (bits input : Nat) :
+    reverseBitsSpec bits input < 2 ^ bits := by
+  induction bits generalizing input with
+  | zero =>
+      simp [reverseBitsSpec]
+  | succ bits ih =>
+      rw [reverseBitsSpec, pow_succ]
+      have hbitlt : input % 2 < 2 := Nat.mod_lt _ (by omega)
+      have hbit : input % 2 ≤ 1 := by omega
+      have hmul : 2 ^ bits * (input % 2) ≤ 2 ^ bits :=
+        Nat.mul_le_mul_left _ hbit
+      have htail : reverseBitsSpec bits (input / 2) < 2 ^ bits :=
+        ih (input / 2)
+      calc
+        2 ^ bits * (input % 2) + reverseBitsSpec bits (input / 2)
+            ≤ 2 ^ bits + reverseBitsSpec bits (input / 2) :=
+              Nat.add_le_add_right hmul _
+        _ < 2 ^ bits + 2 ^ bits :=
+          Nat.add_lt_add_left htail _
+        _ = 2 ^ bits * 2 := by ring
+
 end TSCP.Formal.DEEPALI.Radix2DIT
