@@ -31,3 +31,8 @@ GitHub Actions workflow `DEEP-ALI Staging Verification`, run `50193630984`, comp
 - `cargo test --workspace --release`: PASS; 189 tests passed across 13 non-empty test binaries, 0 failed.
 
 The added tests cover zero, one-below, exact, and one-above query counts; aligned-array cardinality; FRI opening-index mutations; and both HTTP routes. This is CI execution evidence, not an independently executed local build or exploit. No adversarial end-to-end HTTP request was run.
+
+
+## Staging completion campaign addendum — 2026-12-31
+
+The validation section above is historical evidence for commit `59b606f95819cf2604e4a3a45f14926688f89b5e` only. It is not evidence for the current completion branch. The bounded implementation was ported into `staging/proving-system-completion-2026-12-31` from the reviewed-but-unmerged `repair/transcript-profile-binding` branch. Exact-head build and test results for the completion branch are currently NOT OBSERVED; the local environment could not clone the repository. See `docs/completion-campaign/2026-12-31-stage-1-port.md` for source blob provenance and outstanding gates. Condition D remains OPEN; soundness remains NOT ESTABLISHED.
