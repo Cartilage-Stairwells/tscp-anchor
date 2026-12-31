@@ -776,8 +776,8 @@ pub enum BoundError {
     },
     /// FRI rejected the proof.
     FriRejected,
-    /// The degree-bound exponent `k` in "degree < 2^k" is outside `1 ..= 2^27`,
-    /// or the implied terminal layer is larger than the domain.
+    /// The degree-bound exponent is outside the supported blowup-2 profile, or
+    /// the implied terminal layer is larger than the domain.
     DegreeBound(u32),
     /// The proof was produced for a different degree bound than the verifier
     /// requires. The bound belongs to the verifier; a proof cannot raise it.
@@ -1064,12 +1064,14 @@ impl VerificationContext {
     ///
     /// Three conditions, all arithmetic:
     ///
-    /// 1. `1 <= k <= MAX_TWO_ADICITY`, so `2^k` is a realisable bound.
+    /// 1. `1 <= k < MAX_TWO_ADICITY`: the degree bound needs one additional
+    ///    two-adic bit for the minimum blowup-2 codeword domain.
     /// 2. `quotient_len <= 2^k`, so the bound actually covers the quotient.
     /// 3. `domain_size <= 2^(2k)`, so the natural terminal layer admits an
     ///    *exact* bound. This is the condition `terminal_bound_is_exact`
     ///    establishes; a profile failing it would enforce a weaker bound than
     ///    it states, which is precisely the defect the bounded route repaired.
+    /// 4. The derived codeword domain must itself be a supported two-adic subgroup.
     pub fn admit(&self) -> Result<usize, ContextError> {
         let k = self.log_degree_bound;
         let domain_size = self
@@ -1080,12 +1082,12 @@ impl VerificationContext {
                 domain_size: 0,
                 reason: "quotient_len is zero or its next power of two overflows usize",
             })?;
-        if k == 0 || k > MAX_TWO_ADICITY {
+        if k == 0 || k >= MAX_TWO_ADICITY {
             return Err(ContextError::ProfileInadmissible {
                 log_degree_bound: k,
                 quotient_len: self.quotient_len,
                 domain_size,
-                reason: "log_degree_bound outside 1..=MAX_TWO_ADICITY",
+                reason: "log_degree_bound must leave one two-adic bit for the blowup-2 codeword domain",
             });
         }
         let bound = 1usize << k;
