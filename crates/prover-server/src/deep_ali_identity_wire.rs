@@ -720,6 +720,24 @@ impl WireIdentityDegreeBound {
                 });
             }
         }
+        for (position, opening) in self.trace_combo_openings.iter().enumerate() {
+            if opening.row.len() != trace_width {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "trace-combination row elements",
+                    expected: trace_width,
+                    got: opening.row.len(),
+                });
+            }
+            if opening.proof_digests.len() != expected_path_len {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "trace-combination Merkle path digests",
+                    expected: expected_path_len,
+                    got: opening.proof_digests.len(),
+                });
+            }
+        }
         let mut roots: Vec<[BabyBear; 8]> = Vec::with_capacity(self.trace_commitment.len());
         for digest in &self.trace_commitment {
             let mut cells = [BabyBear::ZERO; 8];
