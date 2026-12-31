@@ -49,6 +49,7 @@ theorem primitiveRoot_orthogonality
         rw [mul_inv_cancel₀ hωunit.ne_zero]
         simp only [one_pow]
         rw [Finset.sum_const, Finset.card_range, nsmul_eq_mul, mul_one]
+        simp
   · let r : F := ω ^ i * (ω ^ j)⁻¹
     have hpow : ω ^ i ≠ ω ^ j := by
       intro heq
@@ -128,25 +129,30 @@ theorem inverseDFT_forwardDFT
           (∑ i ∈ Finset.range n, coeff i * ω ^ (k * i)) *
             (ω⁻¹) ^ (k * j))
       = (n : F)⁻¹ *
+          ∑ k ∈ Finset.range n, ∑ i ∈ Finset.range n,
+            coeff i * (ω ^ (k * i) * (ω⁻¹) ^ (k * j)) := by
+          congr 1
+          apply Finset.sum_congr rfl
+          intro k hk
+          rw [Finset.sum_mul]
+          apply Finset.sum_congr rfl
+          intro i hi
+          ring
+    _ = (n : F)⁻¹ *
+          ∑ i ∈ Finset.range n,
+            ∑ k ∈ Finset.range n,
+              coeff i * (ω ^ (k * i) * (ω⁻¹) ^ (k * j)) := by
+          congr 1
+          rw [Finset.sum_comm]
+    _ = (n : F)⁻¹ *
           ∑ i ∈ Finset.range n,
             coeff i * ∑ k ∈ Finset.range n,
               ω ^ (k * i) * (ω⁻¹) ^ (k * j) := by
           congr 1
-          rw [Finset.sum_mul, Finset.sum_comm]
           apply Finset.sum_congr rfl
           intro i hi
-          calc
-            (∑ k ∈ Finset.range n,
-                (coeff i * ω ^ (k * i)) * (ω⁻¹) ^ (k * j))
-              = ∑ k ∈ Finset.range n,
-                  coeff i * (ω ^ (k * i) * (ω⁻¹) ^ (k * j)) := by
-                    apply Finset.sum_congr rfl
-                    intro k hk
-                    ring
-            _ = coeff i * ∑ k ∈ Finset.range n,
-                  ω ^ (k * i) * (ω⁻¹) ^ (k * j) := by
-                    symm
-                    exact Finset.mul_sum _ _ _
+          symm
+          exact Finset.mul_sum _ _ _
     _ = (n : F)⁻¹ *
           ∑ i ∈ Finset.range n,
             coeff i * (if i = j then (n : F) else 0) := by
