@@ -30,6 +30,7 @@ import TSCP.Formal.Montgomery
 import TSCP.Formal.NTTStage
 import TSCP.Formal.ReviewerSemantics
 import TSCP.Formal.NTTFull
+import TSCP.Formal.DEEPALI.PolynomialReduction
 import Lean.Elab.Command
 
 open Lean Elab Command in
