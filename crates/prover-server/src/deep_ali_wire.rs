@@ -58,6 +58,8 @@ pub enum WireError {
     DegreeBoundShape(u32),
     /// The transported exponent differs from verifier configuration.
     DegreeBoundMismatch { claimed: u32, required: u32 },
+    /// The wire protocol version differs from the verifier's required version.
+    ProtocolVersionMismatch { claimed: u32, required: u32 },
     /// The transported terminal layer is not the shape the verifier derives
     /// from its own degree bound and the declared domain size.
     TerminalShapeMismatch { declared: usize, expected: usize },
@@ -131,6 +133,9 @@ impl core::fmt::Display for WireError {
             }
             WireError::DegreeBoundMismatch { claimed, required } => write!(
                 f, "proof claims log_degree_bound {claimed}; verifier requires {required}"
+            ),
+            WireError::ProtocolVersionMismatch { claimed, required } => write!(
+                f, "proof claims protocol version {claimed}; verifier requires {required}"
             ),
             WireError::TerminalShapeMismatch { declared, expected } => write!(
                 f,
