@@ -576,18 +576,6 @@ pub fn prove_identity_degree_bounded(
             log_degree_bound,
         )));
     }
-    // Fail before trace extension/commitment allocation if the profile cannot
-    // support both the quotient and trace-column proximity statements.
-    crate::deep_ali_fri::VerificationContext {
-        trace_height: height,
-        quotient_len: height - 1,
-        log_degree_bound,
-    }
-    .admit_identity_degree_bound(queries.len())
-    .map_err(|error| IdentityError::IdentityDegreeProfile {
-        reason: error.to_string(),
-    })?;
-
     // The codeword domain is `2 * 2^k`, fixed by the verifier-owned bound and
     // therefore known before any combination weight is drawn. The committed
     // trace is evaluated over it because FRI samples arbitrary codeword indices,
@@ -601,6 +589,18 @@ pub fn prove_identity_degree_bounded(
             trace_height: height,
         });
     }
+    // Fail before trace extension/commitment allocation if the profile cannot
+    // support both the quotient and trace-column proximity statements.
+    crate::deep_ali_fri::VerificationContext {
+        trace_height: height,
+        quotient_len: height - 1,
+        log_degree_bound,
+    }
+    .admit_identity_degree_bound(queries.len())
+    .map_err(|error| IdentityError::IdentityDegreeProfile {
+        reason: error.to_string(),
+    })?;
+
     // Bind the bounded identity profile before the trace commitment root.
     observe_identity_profile(
         challenger,
@@ -1231,7 +1231,7 @@ mod identity_tests {
 
     #[test]
     fn bounded_prover_refuses_invalid_exponents_before_shifting() {
-        for k in [0, crate::deep_ali_fri::MAX_TWO_ADICITY + 1] {
+        for k in [0, crate::deep_ali_fri::MAX_TWO_ADICITY, crate::deep_ali_fri::MAX_TWO_ADICITY + 1] {
             let t = trace(8, 2, 0xC0FFEE);
             let mut ch = challenger();
             assert_eq!(
