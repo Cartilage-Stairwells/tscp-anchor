@@ -229,4 +229,32 @@ theorem bitVec_lowBitMask_toNat (bits : Nat) (input : BitVec bits) :
   | zero => simp [BitVec.toNat]
   | succ bits => simp [BitVec.toNat_and, Nat.and_one_is_mod]
 
+
+/-- One Rust-style reverse-bit loop iteration agrees with the Nat
+transition when the fixed-width accumulator does not overflow. The
+explicit bound is essential: BitVec left shift truncates at its width. -/
+theorem bitVec_reverseStep_toNat
+    (bits : Nat) (acc input : BitVec bits)
+    (hbound : 2 * acc.toNat + input.toNat % 2 < 2 ^ bits) :
+    (((acc <<< 1) ||| (input &&& (1 : BitVec bits))).toNat) =
+      2 * acc.toNat + input.toNat % 2 := by
+  have hlow : input.toNat % 2 < 2 := Nat.mod_lt _ (by omega)
+  have hmul : acc.toNat * 2 < 2 ^ bits := by omega
+  have hshift : (acc <<< 1).toNat = 2 * acc.toNat := by
+    calc
+      (acc <<< 1).toNat = (acc.toNat <<< 1) % 2 ^ bits := by simp
+      _ = (acc.toNat * 2) % 2 ^ bits := by
+        simp [Nat.shiftLeft_eq]
+      _ = acc.toNat * 2 := Nat.mod_eq_of_lt hmul
+      _ = 2 * acc.toNat := by omega
+  calc
+    (((acc <<< 1) ||| (input &&& (1 : BitVec bits))).toNat)
+        = (acc <<< 1).toNat ||| (input &&& (1 : BitVec bits)).toNat := by
+          simp
+    _ = (2 * acc.toNat) ||| (input.toNat % 2) := by
+          rw [hshift, bitVec_lowBitMask_toNat]
+    _ = 2 * acc.toNat + input.toNat % 2 := by
+          simpa [pow_one] using
+            (Nat.two_pow_add_eq_or_of_lt (i := 1) hlow acc.toNat).symm
+
 end TSCP.Formal.DEEPALI.Radix2DIT
