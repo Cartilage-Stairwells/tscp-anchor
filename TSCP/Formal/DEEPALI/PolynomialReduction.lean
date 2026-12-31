@@ -281,4 +281,53 @@ theorem syntheticDivision_remainder_identity
   simp only [eval_add, eval_C, eval_mul, eval_sub, eval_X, eval_zero] at hid
   linear_combination -hid
 
+
+/-- The polynomial represented by a coefficient list in ascending degree
+order. Thus [c₀, c₁, ..., cₙ] denotes c₀ + c₁ X + ... + cₙ Xⁿ.
+This definition makes the coefficient-order convention explicit rather
+than relying on an implicit array/list API. -/
+noncomputable def coefficientListPolynomial (coeffs : List F) : Polynomial F :=
+  coeffs.foldr (fun c p => C c + X * p) 0
+
+/-- Evaluating the coefficient-list polynomial is the usual ascending-order
+polynomial fold: c₀ + x(c₁ + x(...)). -/
+theorem eval_coefficientListPolynomial (coeffs : List F) (x : F) :
+    eval x (coefficientListPolynomial coeffs) =
+      coeffs.foldr (fun c acc => c + x * acc) 0 := by
+  induction coeffs with
+  | nil =>
+      simp [coefficientListPolynomial]
+  | cons c cs ih =>
+      simp [coefficientListPolynomial, ih]
+
+/-- The exact Rust loop shape: iterate over the coefficient list in reverse
+and update acc := acc*x + c, starting at zero. -/
+def rustHornerList (coeffs : List F) (x : F) : F :=
+  coeffs.reverse.foldl (fun acc c => acc * x + c) 0
+
+/-- Reversing the coefficient list and applying the Rust fold-left loop is
+equal to the ascending-order fold-right polynomial evaluation. -/
+theorem foldl_reverse_horner_eq_foldr (coeffs : List F) (x : F) :
+    coeffs.reverse.foldl (fun acc c => acc * x + c) 0 =
+      coeffs.foldr (fun c acc => c + x * acc) 0 := by
+  induction coeffs with
+  | nil =>
+      rfl
+  | cons c cs ih =>
+      simp only [List.reverse_cons, List.foldl_append, List.foldl_cons,
+        List.foldl_nil, List.foldr_cons]
+      rw [ih]
+      ring
+
+/-- Horner correspondence for the concrete Rust list traversal:
+the reverse/fold-left implementation evaluates exactly the polynomial
+whose coefficient list is in ascending degree order. This includes the
+empty list (zero polynomial) and singleton lists (constant polynomials). -/
+theorem rustHornerList_eq_polynomial_eval
+    (coeffs : List F) (x : F) :
+    rustHornerList coeffs x =
+      eval x (coefficientListPolynomial coeffs) := by
+  rw [rustHornerList, foldl_reverse_horner_eq_foldr]
+  rw [← eval_coefficientListPolynomial]
+
 end TSCP.Formal.DEEPALI
