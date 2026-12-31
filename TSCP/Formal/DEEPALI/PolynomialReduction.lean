@@ -196,14 +196,16 @@ theorem syntheticDivision_quotient_support
     (hn : 2 ≤ n) (hp : p.natDegree < n)
     (i : ℕ) (hi : n - 1 ≤ i) :
     coeff (p /ₘ (X - C a)) i = 0 := by
-  rw [Polynomial.natDegree_divByMonic p (by simp : (X - C a).Monic)]
   apply Polynomial.coeff_eq_zero_of_natDegree_lt
+  rw [Polynomial.natDegree_divByMonic p (by simp : (X - C a).Monic)]
+  have hlinear : (X - C a : Polynomial F).natDegree = 1 := by simp
+  rw [hlinear]
   omega
 
 /-- A finite coefficient view of the quotient with exactly n-1 output slots,
 matching the allocation length in Rust's `single_quotient` when the input
 coefficient vector has length n. -/
-def syntheticDivisionOutput
+noncomputable def syntheticDivisionOutput
     (p : Polynomial F) (a : F) (n : ℕ) (_hn : 2 ≤ n) :
     Fin (n - 1) → F :=
   fun i => coeff (p /ₘ (X - C a)) i.val
