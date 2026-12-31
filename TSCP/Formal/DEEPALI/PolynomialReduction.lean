@@ -118,7 +118,7 @@ theorem puncturedVanishingPolynomial_eval_ne_zero
   have hneq : x k ≠ x i := by
     intro h
     exact hik (hinj h).symm
-  simpa using hneq
+  exact sub_ne_zero.mpr hneq
 
 /-- With the concrete full and punctured vanishing products, a wrong value at
 one DEEP point forces a nonzero identity residual whenever the DEEP points
