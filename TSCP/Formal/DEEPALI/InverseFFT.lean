@@ -83,7 +83,12 @@ theorem primitiveRoot_orthogonality
           ∑ k ∈ Finset.range n, r ^ k := by
       apply Finset.sum_congr rfl
       intro k hk
-      simp [r, mul_pow, inv_pow, Nat.mul_comm]
+      calc
+        ω ^ (k * i) * (ω⁻¹) ^ (k * j)
+            = ω ^ (i * k) * (ω ^ (j * k))⁻¹ := by
+                rw [Nat.mul_comm k i, Nat.mul_comm k j, ← inv_pow]
+        _ = (ω ^ i * (ω ^ j)⁻¹) ^ k := by
+                rw [mul_pow, pow_mul, inv_pow, pow_mul]
     rw [hconvert, hsumzero]
     simp [hij]
 
