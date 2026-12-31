@@ -496,6 +496,9 @@ pub struct WireIdentityDegreeBound {
 
 impl WireIdentityDegreeBound {
     pub fn encode(out: &IdentityDegreeBoundOutput) -> Result<Self, WireError> {
+        if out.trace_height < 2 {
+            return Err(WireError::TraceComboProfileMismatch);
+        }
         // Validate parallel identity arrays before indexing one by another.
         if out.queries.len() != out.deep_evals.len() {
             return Err(WireError::DeepQueryArrayMismatch {
@@ -661,6 +664,9 @@ impl WireIdentityDegreeBound {
         let (base, num_queries) =
             self.base
                 .decode_bounded(required_queries, limits, required_log_degree_bound)?;
+        if base.trace_height < 2 {
+            return Err(WireError::TraceComboProfileMismatch);
+        }
         let (trace_combo, trace_combo_queries) = self
             .trace_combo
             .decode_bounded(required_queries, limits, required_log_degree_bound)?;
