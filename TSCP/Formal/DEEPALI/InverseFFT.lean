@@ -58,14 +58,14 @@ theorem primitiveRoot_orthogonality
       simpa [r, mul_assoc, hωj_ne] using hmul
     have hfirst : (ω ^ i) ^ n = 1 := by
       calc
-        (ω ^ i) ^ n = ω ^ (i * n) := by rw [pow_mul]
+        (ω ^ i) ^ n = ω ^ (i * n) := by rw [← pow_mul]
         _ = ω ^ (n * i) := by rw [Nat.mul_comm i n]
         _ = (ω ^ n) ^ i := by rw [← pow_mul]
         _ = 1 := by rw [hω.pow_eq_one, one_pow]
     have hsecond : ((ω ^ j)⁻¹) ^ n = 1 := by
       calc
         ((ω ^ j)⁻¹) ^ n = ((ω ^ j) ^ n)⁻¹ := by rw [inv_pow]
-        _ = (ω ^ (j * n))⁻¹ := by rw [pow_mul]
+        _ = (ω ^ (j * n))⁻¹ := by rw [← pow_mul]
         _ = (ω ^ (n * j))⁻¹ := by rw [Nat.mul_comm j n]
         _ = ((ω ^ n) ^ j)⁻¹ := by rw [← pow_mul]
         _ = 1 := by rw [hω.pow_eq_one, one_pow, inv_one]
@@ -88,7 +88,7 @@ theorem primitiveRoot_orthogonality
             = ω ^ (i * k) * (ω ^ (j * k))⁻¹ := by
                 rw [Nat.mul_comm k i, Nat.mul_comm k j, ← inv_pow]
         _ = (ω ^ i * (ω ^ j)⁻¹) ^ k := by
-                rw [mul_pow, pow_mul, inv_pow, pow_mul]
+                rw [mul_pow, ← pow_mul, inv_pow, ← pow_mul]
     rw [hconvert, hsumzero]
     simp [hij]
 
@@ -164,7 +164,7 @@ theorem inverseDFT_recovers_polynomial_coeff
     rw [Polynomial.eval_eq_sum_range' hp]
     apply Finset.sum_congr rfl
     intro i hi
-    rw [pow_mul]
+    rw [← pow_mul]
   rw [← hforward]
   exact inverseDFT_forwardDFT n ω (fun i => p.coeff i)
     hω hn hnF j hj
