@@ -2076,7 +2076,7 @@ mod bounded_tests {
             }
         }
 
-        let domain = two_adic_domain(N);
+        let (_, domain) = evals_of(0, N);
 
         // Find a deterministic transcript whose sampled pairs miss indices
         // {0, N/2}; the verifier must accept this proximity counterexample.
