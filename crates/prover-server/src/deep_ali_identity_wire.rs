@@ -545,7 +545,7 @@ impl WireIdentityDegreeBound {
         let trace_combo_out = crate::deep_ali_fri::DeepAliFriDegreeBoundOutput {
             proof: out.trace_combo_proof.clone(),
             domain: out.domain.clone(),
-            quotient_len: out.trace_height,
+            quotient_len: out.trace_height - 1,
             domain_size: out.domain_size,
             trace_height: out.trace_height,
             deep_points: Vec::new(),
@@ -667,7 +667,7 @@ impl WireIdentityDegreeBound {
         if trace_combo_queries != num_queries
             || trace_combo.domain_size != base.domain_size
             || trace_combo.trace_height != base.trace_height
-            || trace_combo.quotient_len != base.trace_height
+            || trace_combo.quotient_len != base.trace_height - 1
             || trace_combo.log_degree_bound != base.log_degree_bound
             || !trace_combo.deep_points.is_empty()
             || trace_combo.domain != base.domain
