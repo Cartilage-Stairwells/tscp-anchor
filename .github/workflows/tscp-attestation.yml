@@ -88,7 +88,7 @@ jobs:
           lake exe cache get 2>&1 | tail -5
           df -h /
 
-      - name: Build all twelve declared roots
+      - name: Build all thirteen declared roots
         run: |
           source ~/.elan/env
           set -o pipefail
@@ -112,7 +112,7 @@ jobs:
             TSCP.Formal.NTTFull \
             TSCP.Formal.NTTStage \
             TSCP.Formal.ReviewerSemantics \
-            TSCP.Formal.DEEPALI.PolynomialReduction; do
+            TSCP.Formal.DEEPALI.PolynomialReduction \\\n            TSCP.Formal.DEEPALI.InverseFFT; do
             if lake build "$mod" 2>&1 | tee -a build.log | grep -q "Build completed successfully"; then
               echo "| $mod | PASS |" >> receipt.md
             else
@@ -128,7 +128,7 @@ jobs:
             exit 1
           fi
 
-      - name: Run kernel-level dependency audit (all twelve roots in scope)
+      - name: Run kernel-level dependency audit (all thirteen roots in scope)
         run: |
           source ~/.elan/env
           set -o pipefail
