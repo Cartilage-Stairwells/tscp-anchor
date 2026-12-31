@@ -962,6 +962,29 @@ mod bounded_identity_wire_tests {
     }
 
     #[test]
+    fn bounded_decoder_rejects_trace_combo_profile_substitution() {
+        let out = honest_bounded_identity();
+        let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        wire.trace_combo.quotient_len = wire.base.quotient_len;
+        assert!(matches!(
+            wire.decode(queries(), 3, limits()),
+            Err(WireError::TraceComboProfileMismatch)
+        ));
+    }
+
+    #[test]
+    fn bounded_decoder_rejects_trace_combo_opening_index_substitution() {
+        let out = honest_bounded_identity();
+        let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
+        wire.trace_combo_openings[0].index =
+            wire.trace_combo_openings[0].index.wrapping_add(1);
+        assert!(matches!(
+            wire.decode(queries(), 3, limits()),
+            Err(WireError::TraceComboProfileMismatch)
+        ));
+    }
+
+    #[test]
     fn encoder_refuses_mismatched_parallel_identity_arrays_without_panicking() {
         let mut out = honest_bounded_identity();
         out.deep_evals.pop();
