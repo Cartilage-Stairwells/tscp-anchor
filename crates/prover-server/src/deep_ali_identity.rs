@@ -1667,6 +1667,22 @@ mod identity_tests {
         );
     }
 
+    /// The trace-combination FRI oracle is linked to the same authenticated
+    /// row matrix as the identity openings.
+    #[test]
+    fn a_bounded_identity_with_a_tampered_trace_combo_link_is_rejected() {
+        let mut out = honest_bounded_identity();
+        out.trace_combo_openings[0].row[0] += BabyBear::ONE;
+        let mut vch = challenger();
+        assert!(
+            matches!(
+                verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+                Err(IdentityError::TraceOpeningRejected { .. })
+            ),
+            "a trace-combination row must authenticate against the committed matrix"
+        );
+    }
+
     /// A substituted DEEP evaluation is refused on the rounds-0 path.
     #[test]
     fn a_bounded_identity_with_a_substituted_deep_eval_is_rejected() {
