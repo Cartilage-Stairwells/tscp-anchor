@@ -185,10 +185,7 @@ theorem reverseBitsFin_eq_bitVecReverse (bits : Nat)
       (BitVec.ofFin input).reverse i hi]
     rw [BitVec.getElem_reverse (BitVec.ofFin input) hi]
     simp [BitVec.getMsbD_eq_getLsbD, hi]
-    have hinner : bits - 1 - i < bits := by omega
-    rw [BitVec.getLsbD_eq_getElem hinner]
-    rw [BitVec.getElem_ofFin input (bits - 1 - i) hinner]
-    rw [reverseBitsSpec_testBit bits input.val i hi]
+    exact (reverseBitsSpec_testBit bits input.val i hi).symm
   · have hge : bits ≤ i := by omega
     have hleftBound : ((BitVec.ofFin input).reverse).toNat < 2 ^ bits := by
       simpa only [BitVec.val_toFin] using
