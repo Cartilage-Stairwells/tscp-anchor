@@ -483,6 +483,13 @@ pub fn prove_identity_bound(
 
     // Step 4: commit the quotient and run FRI on the same stream.
     let n = combined.len().next_power_of_two().max(2);
+    if !crate::deep_ali_fri::domain_shape_ok(n) {
+        return Err(IdentityError::Bound(BoundError::DomainMismatch {
+            claimed_size: n,
+            expected_size: combined.len().next_power_of_two().max(2),
+            domain_len: n,
+        }));
+    }
     let mut padded = combined.clone();
     padded.resize(n, BabyBear::ZERO);
     let omega = crate::deep_ali_fri::primitive_root(n);
@@ -801,7 +808,10 @@ where
     // checked by the bounded wrapper, which knows `k`. The unbounded path has
     // `domain_size == next_pow2(quotient_len)` and passes this unchanged.
     let expected_size = quotient_len.next_power_of_two().max(2);
-    if domain_size < expected_size || domain.len() != domain_size {
+    if domain_size < expected_size
+        || domain.len() != domain_size
+        || !crate::deep_ali_fri::domain_shape_ok(domain_size)
+    {
         return Err(IdentityError::Bound(BoundError::DomainMismatch {
             claimed_size: domain_size,
             expected_size,
