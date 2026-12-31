@@ -95,7 +95,6 @@ theorem inverseDFT_forwardDFT
       simp [hij]
     · intro hjmem
       exact False.elim (hjmem (Finset.mem_range.mpr hj))
-    · simp
   unfold inverseDFTCoeff
   calc
     (n : F)⁻¹ *
@@ -132,7 +131,7 @@ theorem inverseDFT_forwardDFT
             (Finset.mem_range.mp hi) hj]
     _ = (n : F)⁻¹ * (coeff j * (n : F)) := by rw [hsingle]
     _ = coeff j := by
-          field_simp
+          field_simp [hnF]
 
 /-- The polynomial specialization: evaluating a degree-<n polynomial at
 ω^k and applying the inverse DFT recovers its ascending-order coefficient
