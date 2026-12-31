@@ -171,6 +171,43 @@ def reverseBitsFinEquiv (bits : Nat) :
   left_inv := reverseBitsFin_involutive bits
   right_inv := reverseBitsFin_involutive bits
 
+/-- The finite Nat-level reversal agrees with Lean's canonical
+width-indexed bitvector reversal. This is the formal fixed-width bridge. -/
+theorem reverseBitsFin_eq_bitVecReverse (bits : Nat)
+    (input : Fin (2 ^ bits)) :
+    (BitVec.ofFin input).reverse.toFin = reverseBitsFin bits input := by
+  apply Fin.ext
+  simp only [BitVec.val_toFin, reverseBitsFin_val]
+  apply Nat.eq_of_testBit_eq
+  intro i
+  by_cases hi : i < bits
+  · rw [← BitVec.getElem_eq_testBit_toNat
+      (BitVec.ofFin input).reverse i hi]
+    rw [BitVec.getElem_reverse (BitVec.ofFin input) hi]
+    simp [BitVec.getMsbD_eq_getLsbD, hi]
+    have hinner : bits - 1 - i < bits := by omega
+    rw [BitVec.getLsbD_eq_getElem hinner]
+    rw [BitVec.getElem_ofFin input (bits - 1 - i) hinner]
+    rw [reverseBitsSpec_testBit bits input.val i hi]
+  · have hge : bits ≤ i := by omega
+    have hleftBound : ((BitVec.ofFin input).reverse).toNat < 2 ^ bits := by
+      simpa only [BitVec.val_toFin] using
+        ((BitVec.ofFin input).reverse.toFin).isLt
+    have hrightBound :
+        reverseBitsSpec bits input.val < 2 ^ bits :=
+      reverseBitsSpec_lt bits input.val
+    have hleft :
+        Nat.testBit ((BitVec.ofFin input).reverse).toNat i = false :=
+      Nat.testBit_lt_two_pow
+        (Nat.lt_of_lt_of_le hleftBound
+          (Nat.pow_le_pow_right Nat.zero_lt_two hge))
+    have hright :
+        Nat.testBit (reverseBitsSpec bits input.val) i = false :=
+      Nat.testBit_lt_two_pow
+        (Nat.lt_of_lt_of_le hrightBound
+          (Nat.pow_le_pow_right Nat.zero_lt_two hge))
+    rw [hleft, hright]
+
 theorem reverseBitsFin_injective (bits : Nat) :
     Function.Injective (reverseBitsFin bits) :=
   (reverseBitsFinEquiv bits).injective
