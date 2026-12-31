@@ -1956,9 +1956,12 @@ mod bounded_tests {
     }
 
     #[test]
-    fn accepted_set_is_exactly_the_claimed_bound() {
-        // The money test: for exact shapes, degree D-1 must verify and degree D
-        // must be refused. Every triple here is an exact shape.
+    fn honest_fold_chain_accepts_boundary_and_rejects_degree_bound_example() {
+        // For these exact shapes, the honest fold chain for degree D-1 must
+        // verify and the honest fold chain for this degree-D example must be
+        // refused. This is a regression for the prover's fold schedule, not a
+        // universal membership test for arbitrary initial evaluation vectors;
+        // see bounded_fri_is_a_proximity_check_not_exact_membership below.
         for (n, db, terminal) in [
             (32usize, 4usize, 8usize),
             (64, 8, 8),
