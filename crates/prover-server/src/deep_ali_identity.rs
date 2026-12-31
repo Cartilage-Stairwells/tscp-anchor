@@ -116,6 +116,12 @@ pub struct IdentityDegreeBoundOutput {
     /// `t_i(z_i)`, one per query, in query order.
     pub deep_evals: Vec<BabyBear>,
     pub openings: Vec<TraceRowOpening>,
+    /// FRI proof for a random nonzero linear combination of the selected trace
+    /// columns, used to establish trace-column proximity to degree < H.
+    pub trace_combo_proof: BoundedFriProof,
+    /// Trace-root openings linking the trace-combination FRI oracle to the
+    /// committed matrix at its independently sampled query indices.
+    pub trace_combo_openings: Vec<TraceRowOpening>,
     pub log_degree_bound: u32,
 }
 
@@ -735,6 +741,41 @@ pub fn prove_identity_degree_bounded(
             log_degree_bound,
         )));
     }
+    // Prove proximity of a random nonzero linear combination of the selected
+    // trace columns. The same alpha weights used by the DEEP quotient are used
+    // here; they were sampled only after the trace root was committed.
+    let mut trace_combo_evals = vec![BabyBear::ZERO; n];
+    for (query, alpha) in queries.iter().zip(alphas.iter()) {
+        for (value, column_value) in trace_combo_evals
+            .iter_mut()
+            .zip(ext_cols[query.column].iter())
+        {
+            *value += *alpha * *column_value;
+        }
+    }
+    challenger.observe(BabyBear::from_u64(0x5452_434f)); // "TRCO"
+    let trace_terminal_len = exact_terminal_len(n, height);
+    let trace_combo_proof = fri_prove_bounded(
+        trace_combo_evals,
+        domain.clone(),
+        challenger,
+        num_queries,
+        trace_terminal_len,
+        height,
+    );
+    let mut trace_combo_openings =
+        Vec::<TraceRowOpening>::with_capacity(trace_combo_proof.query_indices.len());
+    for &idx in &trace_combo_proof.query_indices {
+        let batch = mmcs.open_batch(idx, &prover_data);
+        trace_combo_openings.push(TraceRowOpening {
+            index: idx,
+            row: batch.opened_values[0].clone(),
+            proof: batch.opening_proof,
+        });
+    }
+
+    // The quotient FRI proof follows the trace-combination proof in the
+    // transcript. Both commitments are complete before their own query phases.
     let proof = fri_prove_bounded(
         evals,
         domain.clone(),
@@ -765,6 +806,8 @@ pub fn prove_identity_degree_bounded(
         queries,
         deep_evals,
         openings,
+        trace_combo_proof,
+        trace_combo_openings,
         log_degree_bound,
     })
 }
