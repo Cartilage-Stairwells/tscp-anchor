@@ -251,6 +251,9 @@ async fn main() {
     let required_identity_columns =
         parse_required_identity_columns(&required_columns_raw, max_trace_width)
             .unwrap_or_else(|e| panic!("{e}"));
+    verification_context
+        .admit_identity_degree_bound(required_identity_columns.len())
+        .unwrap_or_else(|e| panic!("full DEEP-ALI identity profile is inadmissible: {e}"));
     let max_trace_width =
         u64::try_from(max_trace_width).expect("TSCP_MAX_TRACE_WIDTH must fit u64");
 
