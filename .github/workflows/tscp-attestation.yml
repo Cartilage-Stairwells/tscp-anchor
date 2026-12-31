@@ -117,6 +117,9 @@ jobs:
               echo "| $mod | PASS |" >> receipt.md
             else
               echo "| $mod | FAIL |" >> receipt.md
+              echo "FAILED MODULE: $mod"
+              echo "---- build.log tail (diagnostic) ----"
+              tail -n 250 build.log || true
               BUILD_FAILED=1
             fi
           done
