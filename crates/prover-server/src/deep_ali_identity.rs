@@ -1667,6 +1667,20 @@ mod identity_tests {
         );
     }
 
+    #[test]
+    fn a_bounded_identity_with_a_tampered_trace_combo_terminal_is_rejected() {
+        let mut out = honest_bounded_identity();
+        out.trace_combo_proof.terminal_coeffs[0] += BabyBear::ONE;
+        let mut vch = challenger();
+        assert!(
+            matches!(
+                verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+                Err(IdentityError::Bound(BoundError::FriRejected))
+            ),
+            "trace-combination terminal polynomial must be authenticated"
+        );
+    }
+
     /// The trace-combination FRI oracle is linked to the same authenticated
     /// row matrix as the identity openings.
     #[test]
