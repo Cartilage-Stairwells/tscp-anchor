@@ -169,6 +169,29 @@ cargo test --workspace  # 44 tests, 0 failures
 
 ## Running the Prover Server
 
+The verifier fails closed at startup. Set every verifier-owned policy variable before
+launching it; there are no implicit protocol or resource defaults.
+
+| Variable | Meaning |
+|---|---|
+| `TSCP_DEEP_ALI_FRI_QUERIES` | Required positive FRI query count. |
+| `TSCP_MAX_DOMAIN_SIZE` | Positive upper bound on admitted FRI domain size. |
+| `TSCP_MAX_TERMINAL_LAYER` | Positive terminal-layer resource ceiling; must be admissible relative to the domain ceiling. |
+| `TSCP_TRACE_HEIGHT` | Trusted trace-subgroup height. |
+| `TSCP_QUOTIENT_LEN` | Trusted quotient length. |
+| `TSCP_LOG_DEGREE_BOUND` | Trusted degree-bound exponent; the trace/quotient/bound profile must pass exact context admission. |
+| `TSCP_MAX_TRACE_WIDTH` | Positive maximum identity-trace width; must fit the platform's `u64` wire field. |
+| `TSCP_REQUIRED_IDENTITY_COLUMNS` | Non-empty comma-separated ordered `u32` column list (for example, `0,1`). Empty entries and duplicates are rejected; order is transcript-significant. Every column must be below `TSCP_MAX_TRACE_WIDTH`. |
+| `TSCP_MAX_REQUEST_BYTES` | Positive HTTP request-body limit applied before JSON deserialization. |
+
+For `POST /verify/deep-ali/full`, the request's trace width must be within the configured
+width policy and its ordered identity-column list must exactly equal
+`TSCP_REQUIRED_IDENTITY_COLUMNS`. These values are verifier policy, not prover-selected
+parameters. Configure them from the protocol profile being deployed; do not copy example
+values as production settings.
+
+After setting the policy, launch the server:
+
 ```bash
 cd crates/prover-server
 cargo run --release

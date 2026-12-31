@@ -25,6 +25,7 @@ pub struct MerkleTree {
     prover_data: ProverData,
 }
 
+#[derive(Clone)]
 pub struct MerkleOpening {
     pub leaf_index: usize,
     pub leaf_value: F,
