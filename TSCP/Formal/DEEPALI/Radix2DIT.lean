@@ -257,4 +257,61 @@ theorem bitVec_reverseStep_toNat
           simpa [pow_one] using
             (Nat.two_pow_add_eq_or_of_lt (i := 1) hlow acc.toNat).symm
 
+
+/-- Fixed-width model of the imperative Rust loop. The word width is kept
+separate from the number of iterations, so the proof can state the required
+machine-width bound instead of identifying words with unbounded naturals. -/
+def reverseBitsLoopBitVec (width : Nat) :
+    Nat → BitVec width → BitVec width → BitVec width
+  | 0, _, accumulator => accumulator
+  | steps + 1, input, accumulator =>
+      reverseBitsLoopBitVec width steps (input >>> 1)
+        ((accumulator <<< 1) ||| (input &&& (1 : BitVec width)))
+
+/-- The fixed-width loop agrees with the Nat transition for any state whose
+accumulator has enough remaining headroom. If there are `steps` iterations
+left, the accumulator must fit in the low `width - steps` bits. -/
+theorem reverseBitsLoopBitVec_toNat
+    (width steps : Nat) (input accumulator : BitVec width)
+    (hsteps : steps ≤ width)
+    (hacc : accumulator.toNat < 2 ^ (width - steps)) :
+    (reverseBitsLoopBitVec width steps input accumulator).toNat =
+      reverseBitsLoopNat steps input.toNat accumulator.toNat := by
+  induction steps generalizing input accumulator with
+  | zero =>
+      simp [reverseBitsLoopBitVec, reverseBitsLoopNat]
+  | succ steps ih =>
+      simp only [reverseBitsLoopBitVec, reverseBitsLoopNat]
+      have hlow : input.toNat % 2 < 2 :=
+        Nat.mod_lt _ (by omega)
+      have hexp : width - (steps + 1) + 1 = width - steps := by omega
+      have hstepbound :
+          2 * accumulator.toNat + input.toNat % 2 <
+            2 ^ (width - steps) := by
+        have hsum :
+            2 * accumulator.toNat + input.toNat % 2 <
+              2 * 2 ^ (width - (steps + 1)) := by omega
+        calc
+          2 * accumulator.toNat + input.toNat % 2
+              < 2 * 2 ^ (width - (steps + 1)) := hsum
+          _ = 2 ^ (width - (steps + 1) + 1) := by
+            rw [pow_succ]
+            ring
+          _ = 2 ^ (width - steps) := by rw [hexp]
+      have hbound :
+          2 * accumulator.toNat + input.toNat % 2 < 2 ^ width :=
+        lt_of_lt_of_le hstepbound
+          (Nat.pow_le_pow_right Nat.zero_lt_two (by omega))
+      have hnext :
+          ((accumulator <<< 1) |||
+            (input &&& (1 : BitVec width))).toNat <
+              2 ^ (width - steps) := by
+        rw [bitVec_reverseStep_toNat width accumulator input hbound]
+        exact hstepbound
+      rw [ih (input >>> 1)
+        ((accumulator <<< 1) ||| (input &&& (1 : BitVec width)))
+        (by omega) hnext]
+      rw [bitVec_ushiftRight_one_toNat]
+      rw [bitVec_reverseStep_toNat width accumulator input hbound]
+
 end TSCP.Formal.DEEPALI.Radix2DIT
