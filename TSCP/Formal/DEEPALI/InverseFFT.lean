@@ -55,10 +55,18 @@ theorem primitiveRoot_orthogonality
       have hmul := congrArg (fun x : F => x * ω ^ j) hr
       simpa [r, mul_assoc] using hmul
     have hfirst : (ω ^ i) ^ n = 1 := by
-      rw [← pow_mul, Nat.mul_comm i n, pow_mul, hω.pow_eq_one, one_pow]
+      calc
+        (ω ^ i) ^ n = ω ^ (i * n) := by rw [pow_mul]
+        _ = ω ^ (n * i) := by rw [Nat.mul_comm i n]
+        _ = (ω ^ n) ^ i := by rw [← pow_mul]
+        _ = 1 := by rw [hω.pow_eq_one, one_pow]
     have hsecond : ((ω ^ j)⁻¹) ^ n = 1 := by
-      rw [inv_pow, ← pow_mul, Nat.mul_comm j n, pow_mul,
-        hω.pow_eq_one, one_pow, inv_one]
+      rw [inv_pow]
+      calc
+        (ω ^ j) ^ n = ω ^ (j * n) := by rw [pow_mul]
+        _ = ω ^ (n * j) := by rw [Nat.mul_comm j n]
+        _ = (ω ^ n) ^ j := by rw [← pow_mul]
+        _ = 1 := by rw [hω.pow_eq_one, one_pow]
     have hrpow : r ^ n = 1 := by
       dsimp [r]
       rw [mul_pow, hfirst, hsecond, one_mul]
