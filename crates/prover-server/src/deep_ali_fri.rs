@@ -2117,6 +2117,21 @@ mod degree_bound_audit {
     }
 
     #[test]
+    fn verification_context_requires_a_nontrivial_identity_root_bound() {
+        // H=8, D=8, N=16. For m=8, max(D-1+m, H+m-2)=15,
+        // so the root bound is nontrivial. At m=9 the bound reaches N
+        // and must be rejected; m=0 is not a full identity statement.
+        let ctx = VerificationContext {
+            trace_height: 8,
+            quotient_len: 7,
+            log_degree_bound: 3,
+        };
+        assert!(ctx.admit_identity_degree_bound(8).is_ok());
+        assert!(ctx.admit_identity_degree_bound(9).is_err());
+        assert!(ctx.admit_identity_degree_bound(0).is_err());
+    }
+
+    #[test]
     fn verification_context_binds_declared_metadata_to_the_trusted_source() {
         let ctx = VerificationContext {
             trace_height: 8,
