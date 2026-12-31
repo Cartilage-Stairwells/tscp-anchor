@@ -100,13 +100,16 @@ theorem reverseBitsSpec_testBit (bits input i : Nat) (hi : i < bits) :
         have hindex : Nat.succ bits - 1 - bits = 0 := by omega
         rw [Nat.testBit_eq_decide_div_mod_eq, hdiv, hindex,
           Nat.testBit_eq_decide_div_mod_eq]
-        simp [Nat.mod_mod]
+        simp
       · have hlow : i < bits := by omega
         rcases Nat.mod_two_eq_zero_or_one input with hzero | hone
         · rw [hzero]
           simp only [Nat.mul_zero, Nat.zero_add]
+          rw [ih (input / 2) i hlow]
+          rw [Nat.testBit_div_two]
+          congr 1
+          omega
         · rw [hone, Nat.mul_one, Nat.testBit_two_pow_add_gt hlow]
-        all_goals
           rw [ih (input / 2) i hlow]
           rw [Nat.testBit_div_two]
           congr 1
