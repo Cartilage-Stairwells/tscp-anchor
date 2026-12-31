@@ -93,7 +93,7 @@ theorem reverseBitsSpec_testBit (bits input i : Nat) (hi : i < bits) :
         have hdiv :
             (2 ^ bits * (input % 2) +
               reverseBitsSpec bits (input / 2)) / 2 ^ bits = input % 2 := by
-          rw [Nat.mul_add_div (pow_pos (by omega) bits)
+          rw [Nat.mul_add_div (pow_pos (by decide) bits)
             (input % 2) (reverseBitsSpec bits (input / 2))]
           rw [Nat.div_eq_of_lt (reverseBitsSpec_lt bits (input / 2))]
           simp
