@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'repair/**'
+      - 'staging/**'
   pull_request:
 
 permissions:
