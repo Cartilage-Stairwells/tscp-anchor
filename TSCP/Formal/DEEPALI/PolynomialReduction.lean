@@ -279,6 +279,6 @@ theorem syntheticDivision_remainder_identity
   have hid := congrArg (fun r : Polynomial F => eval 0 r)
     (syntheticDivision_identity p a)
   simp only [eval_add, eval_C, eval_mul, eval_sub, eval_X, eval_zero] at hid
-  linear_combination hid
+  linear_combination -hid
 
 end TSCP.Formal.DEEPALI
