@@ -556,7 +556,7 @@ pub fn prove_identity_degree_bounded(
     // Validate the public exponent before shifting. In particular, an invalid
     // exponent must return a typed error rather than panic or overflow before
     // the verifier's normal degree-bound checks would run.
-    if !(1..=crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
+    if !(1..crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
         return Err(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
         )));
@@ -571,6 +571,11 @@ pub fn prove_identity_degree_bounded(
         .ok_or(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
         )))?;
+    if !crate::deep_ali_fri::domain_shape_ok(n) {
+        return Err(IdentityError::Bound(BoundError::DegreeBound(
+            log_degree_bound,
+        )));
+    }
 
     // The codeword domain is `2 * 2^k`, fixed by the verifier-owned bound and
     // therefore known before any combination weight is drawn. The committed
@@ -707,7 +712,7 @@ pub fn prove_identity_degree_bounded(
     // The terminal layer is derived from the verifier-owned bound, exactly as
     // `deep_ali_fri_prove_degree_bounded` does, so a proof cannot pick a slack
     // shape and be accepted as a weaker claim.
-    if !(1..=crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
+    if !(1..crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
         return Err(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
         )));
@@ -1077,7 +1082,7 @@ pub fn verify_identity_degree_bounded<C>(
 where
     C: FieldChallenger<BabyBear> + CanObserve<[BabyBear; 8]> + CanObserve<Commitment>,
 {
-    if !(1..=crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
+    if !(1..crate::deep_ali_fri::MAX_TWO_ADICITY).contains(&log_degree_bound) {
         return Err(IdentityError::Bound(BoundError::DegreeBound(
             log_degree_bound,
         )));
