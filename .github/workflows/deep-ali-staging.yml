@@ -3,7 +3,7 @@ name: DEEP-ALI Staging Verification
 on:
   push:
     branches:
-      - staging/deep-ali-fri-index-binding-2026-12-18
+      - staging/proving-system-completion-2026-12-31
 
 permissions:
   contents: read
