@@ -198,24 +198,40 @@ theorem syntheticDivision_quotient_support
     coeff (p /ₘ (X - C a)) i = 0 := by
   apply Polynomial.coeff_eq_zero_of_natDegree_lt
   rw [Polynomial.natDegree_divByMonic p (by simp : (X - C a).Monic)]
-  have hlinear : (X - C a : Polynomial F).natDegree = 1 := by simp
+  have hlinear : (X - C a : Polynomial F).natDegree = 1 :=
+    Polynomial.natDegree_X_sub_C a
   rw [hlinear]
   omega
 
-/-- A finite coefficient view of the quotient with exactly n-1 output slots,
-matching the allocation length in Rust's `single_quotient` when the input
-coefficient vector has length n. -/
+/-- A polynomial packaged with the strict degree bound corresponding
+to an input coefficient vector of length n. The bound is part of the
+representation, not an external convention. -/
+structure DegreeBoundedPolynomial (n : ℕ) where
+  val : Polynomial F
+  degree_lt : val.natDegree < n
+
+/-- A finite coefficient view of the quotient with exactly n-1 output slots.
+The input's degree bound is carried by its type, so the finite view cannot
+silently truncate an arbitrary polynomial. -/
 noncomputable def syntheticDivisionOutput
-    (p : Polynomial F) (a : F) (n : ℕ) (_hn : 2 ≤ n) :
+    (p : DegreeBoundedPolynomial (F := F) n) (a : F) (_hn : 2 ≤ n) :
     Fin (n - 1) → F :=
-  fun i => coeff (p /ₘ (X - C a)) i.val
+  fun i => coeff (p.val /ₘ (X - C a)) i.val
 
 /-- Each in-range output slot is the corresponding coefficient of the
 mathematical quotient polynomial. -/
 theorem syntheticDivisionOutput_coeff
-    (p : Polynomial F) (a : F) (n : ℕ) (hn : 2 ≤ n)
+    (p : DegreeBoundedPolynomial (F := F) n) (a : F) (hn : 2 ≤ n)
     (i : Fin (n - 1)) :
-    syntheticDivisionOutput p a n hn i =
-      coeff (p /ₘ (X - C a)) i.val := rfl
+    syntheticDivisionOutput p a hn i =
+      coeff (p.val /ₘ (X - C a)) i.val := rfl
+
+/-- Coefficients outside the finite output range vanish, establishing that
+the n-1 slots represent the entire quotient polynomial. -/
+theorem syntheticDivisionOutput_support
+    (p : DegreeBoundedPolynomial (F := F) n) (a : F) (hn : 2 ≤ n)
+    (i : ℕ) (hi : n - 1 ≤ i) :
+    coeff (p.val /ₘ (X - C a)) i = 0 :=
+  syntheticDivision_quotient_support p.val a n hn p.degree_lt i hi
 
 end TSCP.Formal.DEEPALI
