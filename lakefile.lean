@@ -10,4 +10,4 @@ lean_lib «TSCP» where
     `TSCP.Formal.Examples.PropositionalKernel, `TSCP.Formal.Examples.NormalizationBridge,
     `TSCP.Formal.Evidence.ManifestBinding, `TSCP.Formal.Core, `TSCP.Formal.Montgomery,
     `TSCP.Formal.ReviewerSemantics, `TSCP.Formal.Butterfly, `TSCP.Formal.NTTStage, `TSCP.Formal.NTTFull,
-    `TSCP.Formal.DEEPALI.PolynomialReduction]
+    `TSCP.Formal.DEEPALI.PolynomialReduction, `TSCP.Formal.DEEPALI.InverseFFT]
