@@ -150,6 +150,12 @@ impl WireIdentityProof {
                 transported: self.openings.len(),
             });
         }
+        if self.trace_combo_openings.len() != required_queries.get() {
+            return Err(WireError::QueryCountMismatch {
+                declared: required_queries.get(),
+                transported: self.trace_combo_openings.len(),
+            });
+        }
 
         let order = BabyBear::ORDER_U64 as u32;
         let trace_width =
@@ -178,6 +184,24 @@ impl WireIdentityProof {
                 return Err(WireError::TraceOpeningShape {
                     position,
                     field: "Merkle path digests",
+                    expected: expected_path_len,
+                    got: opening.proof_digests.len(),
+                });
+            }
+        }
+        for (position, opening) in self.trace_combo_openings.iter().enumerate() {
+            if opening.row.len() != trace_width {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "trace-combination row elements",
+                    expected: trace_width,
+                    got: opening.row.len(),
+                });
+            }
+            if opening.proof_digests.len() != expected_path_len {
+                return Err(WireError::TraceOpeningShape {
+                    position,
+                    field: "trace-combination Merkle path digests",
                     expected: expected_path_len,
                     got: opening.proof_digests.len(),
                 });
@@ -473,6 +497,9 @@ mod identity_wire_tests {
 /// apply unchanged. This type adds only what the identity check needs on top.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WireIdentityDegreeBound {
+    /// Bounded identity wire protocol version. Version 2 includes trace
+    /// proximity proof and trace-root linkage.
+    pub profile_version: u32,
     /// Quotient proof, domain, points, heights, terminal layer and fold count.
     pub base: WireBoundedProof,
     pub trace_width: u64,
@@ -483,6 +510,12 @@ pub struct WireIdentityDegreeBound {
     /// `t_i(z_i)`, one per query, in query order.
     pub deep_evals: Vec<u32>,
     pub openings: Vec<WireTraceOpening>,
+    /// A bounded FRI proof for the alpha-weighted selected trace columns.
+    /// Encoded with quotient_len=trace_height and the same codeword domain.
+    pub trace_combo: WireBoundedProof,
+    /// Trace-root openings linking the trace-combination FRI oracle to the
+    /// committed row matrix at its query indices.
+    pub trace_combo_openings: Vec<WireTraceOpening>,
     /// `k` in "the quotient is close to a polynomial of degree < 2^k".
     pub log_degree_bound: u32,
 }
@@ -504,6 +537,12 @@ impl WireIdentityDegreeBound {
                 transported: out.openings.len(),
             });
         }
+        if out.trace_combo_openings.len() != out.trace_combo_proof.query_indices.len() {
+            return Err(WireError::QueryCountMismatch {
+                declared: out.trace_combo_proof.query_indices.len(),
+                transported: out.trace_combo_openings.len(),
+            });
+        }
         let deep_points: Vec<BabyBear> = out.queries.iter().map(|q| q.point).collect();
         // The identity output is not a plain FRI output, so the base codec is fed
         // the fields it needs. Cloning here keeps `encode_bounded`'s signature and
@@ -518,6 +557,16 @@ impl WireIdentityDegreeBound {
             log_degree_bound: out.log_degree_bound,
         };
         let base = WireBoundedProof::encode_bounded(&base_out)?;
+        let trace_combo_out = crate::deep_ali_fri::DeepAliFriDegreeBoundOutput {
+            proof: out.trace_combo_proof.clone(),
+            domain: out.domain.clone(),
+            quotient_len: out.trace_height,
+            domain_size: out.domain_size,
+            trace_height: out.trace_height,
+            deep_points: Vec::new(),
+            log_degree_bound: out.log_degree_bound,
+        };
+        let trace_combo = WireBoundedProof::encode_bounded(&trace_combo_out)?;
 
         let mut trace_commitment = Vec::with_capacity(out.trace_commitment.roots().len());
         for (i, digest) in out.trace_commitment.roots().iter().enumerate() {
@@ -562,7 +611,31 @@ impl WireIdentityDegreeBound {
             });
         }
 
+        let mut trace_combo_openings = Vec::with_capacity(out.trace_combo_openings.len());
+        for (i, opening) in out.trace_combo_openings.iter().enumerate() {
+            let mut row = Vec::with_capacity(opening.row.len());
+            for (k, v) in opening.row.iter().enumerate() {
+                row.push(canonical(*v, "trace_combo_opening_row", i * opening.row.len() + k)?);
+            }
+            let mut proof_digests = Vec::with_capacity(opening.proof.len());
+            for d in &opening.proof {
+                let mut cells = [0u32; 8];
+                for (k, cell) in cells.iter_mut().enumerate() {
+                    *cell = canonical(d[k], "trace_combo_opening_proof_digests", 0)?;
+                }
+                proof_digests.push(cells);
+            }
+            trace_combo_openings.push(WireTraceOpening {
+                index: u64::try_from(opening.index).map_err(|_| WireError::LengthOverflow {
+                    field: "trace-combination opening index",
+                })?,
+                row,
+                proof_digests,
+            });
+        }
+
         Ok(Self {
+            profile_version: 2,
             base,
             trace_width: u64::try_from(out.trace_width).map_err(|_| WireError::LengthOverflow {
                 field: "trace width",
@@ -571,6 +644,8 @@ impl WireIdentityDegreeBound {
             columns,
             deep_evals,
             openings,
+            trace_combo,
+            trace_combo_openings,
             log_degree_bound: out.log_degree_bound,
         })
     }
@@ -585,6 +660,12 @@ impl WireIdentityDegreeBound {
         required_log_degree_bound: u32,
         limits: crate::deep_ali_fri::VerifierLimits,
     ) -> Result<(IdentityDegreeBoundOutput, usize), WireError> {
+        if self.profile_version != 2 {
+            return Err(WireError::ProtocolVersionMismatch {
+                claimed: self.profile_version,
+                required: 2,
+            });
+        }
         if self.log_degree_bound != required_log_degree_bound {
             return Err(WireError::DegreeBoundMismatch {
                 claimed: self.log_degree_bound,
@@ -595,6 +676,19 @@ impl WireIdentityDegreeBound {
         let (base, num_queries) =
             self.base
                 .decode_bounded(required_queries, limits, required_log_degree_bound)?;
+        let (trace_combo, trace_combo_queries) = self
+            .trace_combo
+            .decode_bounded(required_queries, limits, required_log_degree_bound)?;
+        if trace_combo_queries != num_queries
+            || trace_combo.domain_size != base.domain_size
+            || trace_combo.trace_height != base.trace_height
+            || trace_combo.quotient_len != base.trace_height
+            || trace_combo.log_degree_bound != base.log_degree_bound
+            || !trace_combo.deep_points.is_empty()
+            || trace_combo.domain != base.domain
+        {
+            return Err(WireError::TraceComboProfileMismatch);
+        }
 
         if self.openings.len() != required_queries.get() {
             return Err(WireError::QueryCountMismatch {
