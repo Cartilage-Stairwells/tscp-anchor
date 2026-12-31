@@ -240,7 +240,7 @@ pub fn deep_ali_fri_prove_degree_bounded(
     if num_queries == 0 {
         return Err(BoundError::ZeroQueries);
     }
-    if !(1..=MAX_TWO_ADICITY).contains(&log_degree_bound) {
+    if !(1..MAX_TWO_ADICITY).contains(&log_degree_bound) {
         return Err(BoundError::DegreeBound(log_degree_bound));
     }
 
@@ -321,7 +321,7 @@ pub fn deep_ali_fri_verify_degree_bounded(
         });
     }
     check_trace_height(out.trace_height)?;
-    if !(1..=MAX_TWO_ADICITY).contains(&log_degree_bound) {
+    if !(1..MAX_TWO_ADICITY).contains(&log_degree_bound) {
         return Err(BoundError::DegreeBound(log_degree_bound));
     }
     if out.log_degree_bound != log_degree_bound {
