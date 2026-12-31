@@ -61,12 +61,12 @@ theorem primitiveRoot_orthogonality
         _ = (ω ^ n) ^ i := by rw [← pow_mul]
         _ = 1 := by rw [hω.pow_eq_one, one_pow]
     have hsecond : ((ω ^ j)⁻¹) ^ n = 1 := by
-      rw [inv_pow]
       calc
-        (ω ^ j) ^ n = ω ^ (j * n) := by rw [pow_mul]
-        _ = ω ^ (n * j) := by rw [Nat.mul_comm j n]
-        _ = (ω ^ n) ^ j := by rw [← pow_mul]
-        _ = 1 := by rw [hω.pow_eq_one, one_pow]
+        ((ω ^ j)⁻¹) ^ n = ((ω ^ j) ^ n)⁻¹ := by rw [inv_pow]
+        _ = (ω ^ (j * n))⁻¹ := by rw [pow_mul]
+        _ = (ω ^ (n * j))⁻¹ := by rw [Nat.mul_comm j n]
+        _ = ((ω ^ n) ^ j)⁻¹ := by rw [← pow_mul]
+        _ = 1 := by rw [hω.pow_eq_one, one_pow, inv_one]
     have hrpow : r ^ n = 1 := by
       dsimp [r]
       rw [mul_pow, hfirst, hsecond, one_mul]
