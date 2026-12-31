@@ -298,7 +298,10 @@ theorem eval_coefficientListPolynomial (coeffs : List F) (x : F) :
   | nil =>
       simp [coefficientListPolynomial]
   | cons c cs ih =>
-      simp [coefficientListPolynomial, ih]
+      change eval x (C c + X * coefficientListPolynomial cs) =
+        c + x * List.foldr (fun c acc => c + x * acc) 0 cs
+      simp only [eval_add, eval_C, eval_mul, eval_X]
+      rw [ih]
 
 /-- The exact Rust loop shape: iterate over the coefficient list in reverse
 and update acc := acc*x + c, starting at zero. -/
