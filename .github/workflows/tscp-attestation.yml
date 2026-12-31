@@ -111,7 +111,8 @@ jobs:
             TSCP.Formal.Montgomery \
             TSCP.Formal.NTTFull \
             TSCP.Formal.NTTStage \
-            TSCP.Formal.ReviewerSemantics; do
+            TSCP.Formal.ReviewerSemantics \
+            TSCP.Formal.DEEPALI.PolynomialReduction; do
             if lake build "$mod" 2>&1 | tee -a build.log | grep -q "Build completed successfully"; then
               echo "| $mod | PASS |" >> receipt.md
             else
