@@ -184,3 +184,36 @@ theorem syntheticDivision_identity
   exact Polynomial.modByMonic_add_div p (X - C a)
 
 end TSCP.Formal.DEEPALI
+
+
+/-- The quotient by the monic linear factor has the expected truncated
+coefficient support. The hypothesis `p.natDegree < n` models an input
+coefficient vector of length n; for n ≥ 2, every quotient coefficient at
+index n-1 or above is zero, so the quotient is representable by n-1 slots.
+This is the polynomial-level length argument for Rust's output Vec. It does
+not yet prove the Rust interpolation routine's coefficient order or loop
+execution. -/
+theorem syntheticDivision_quotient_support
+    (p : Polynomial F) (a : F) (n : ℕ)
+    (hn : 2 ≤ n) (hp : p.natDegree < n)
+    (i : ℕ) (hi : n - 1 ≤ i) :
+    coeff (p /ₘ (X - C a)) i = 0 := by
+  rw [Polynomial.natDegree_divByMonic p (by simp : (X - C a).Monic)]
+  apply Polynomial.coeff_eq_zero_of_natDegree_lt
+  omega
+
+/-- A finite coefficient view of the quotient with exactly n-1 output slots,
+matching the allocation length in Rust's `single_quotient` when the input
+coefficient vector has length n. -/
+def syntheticDivisionOutput
+    (p : Polynomial F) (a : F) (n : ℕ) (_hn : 2 ≤ n) :
+    Fin (n - 1) → F :=
+  fun i => coeff (p /ₘ (X - C a)) i.val
+
+/-- Each in-range output slot is the corresponding coefficient of the
+mathematical quotient polynomial. -/
+theorem syntheticDivisionOutput_coeff
+    (p : Polynomial F) (a : F) (n : ℕ) (hn : 2 ≤ n)
+    (i : Fin (n - 1)) :
+    syntheticDivisionOutput p a n hn i =
+      coeff (p /ₘ (X - C a)) i.val := rfl
