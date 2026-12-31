@@ -1,0 +1,145 @@
+# DIT-01 — Rust radix-2 inverse-FFT correspondence contract
+
+**Status:** DESIGN / NOT A PROOF  
+**Target branch:** `staging/proving-system-completion-2026-12-31`  
+**Reference source commit:** `222d8f08d86b1bc2051bf34963e50ad76f2f2f07`  
+**Rust implementation:** `crates/oracle-layer/src/fft.rs`, blob `c34b70e43ca775d09bc8e7bd92c6af4420b3ee28`  
+**Formal specification:** `TSCP/Formal/DEEPALI/InverseFFT.lean`, blob `c976ae5806b7f44a42a9d18118cad1aada0005aa`
+
+This document fixes the correspondence target before adding proof code. It is deliberately documentary: it adds no Lean declarations and makes no claim that the Rust loop has been formally verified.
+
+## 1. Exact Rust behavior in scope
+
+For input length (n), `Radix2Interpolator::ifft(evals, omega)`:
+
+1. asserts that (n) is a power of two;
+2. computes `omega_inv = omega.inverse()`;
+3. copies `evals` into mutable vector `a`;
+4. calls `fft_in_place(&mut a, omega_inv)`;
+5. computes the field inverse of (n);
+6. multiplies every output entry by that inverse.
+
+The in-place routine returns immediately for (n \le 1). Otherwise it:
+- computes `log_n = n.trailing_zeros()`;
+- swaps positions (i) and `reverse_bits(i, log_n)` when the latter is greater;
+- iterates stage lengths (L=2,4,\ldots,n);
+- sets `omega_len = omega^(n/L)`;
+- for each block and (0\le k<L/2), replaces the pair ((u,v)) with ((u+w_kv,u-w_kv)), where (w_k=\text{omega_len}^k).
+
+The correspondence target uses the *inverse* root supplied to the in-place transform. If the caller's forward-domain root is (omega), the transform root is (ho=\omega^{-1}).
+
+## 2. Mathematical target
+
+For an evaluation vector (y_0,\ldots,y_{n-1}) sampled in natural order at (1,\omega,\ldots,\omega^{n-1}), the output coefficient at index (j) must be
+
+\[
+c_j=n^{-1}\sum_{k=0}^{n-1} y_k\,\omega^{-jk}.
+\]
+
+The existing `InverseFFT.lean` proves this closed-form inverse-DFT identity under an abstract exact-order root hypothesis and a nonzero field cast for (n). DIT-01 must prove that the imperative permutation-and-butterfly algorithm computes the same sum with (ho=\omega^{-1}), before the final (n^{-1}) scaling.
+
+## 3. Bit-reversal model
+
+Let (n=2^m). Define `rev_m(i)` as reversal of the (m) low-order binary digits of (i), for (0\le i<n).
+
+Required lemmas:
+
+- **Range:** (0\le\operatorname{rev}_m(i)<2^m).
+- **Involution:** (\operatorname{rev}_m(\operatorname{rev}_m(i))=i).
+- **Permutation:** the map (i\mapsto\operatorname{rev}_m(i)) is a bijection on ([0,2^m)).
+- **Implementation correspondence:** the Rust loop in `reverse_bits` returns `rev_m(i)`; the proof must model its bounded shift/bit extraction loop, not merely assume a library bit-reversal primitive.
+- **Swap-loop result:** swapping only when (j>i) realizes the full permutation, using involution to show each transposition is paired and no position is moved twice.
+
+The Lean model may use natural-number bit operations or a fixed-width digit representation, but it must state the relation to the Rust `usize` arithmetic and the supported bound. The current Rust caller asserts only power-of-two length; the BabyBear caller separately constrains supported sizes. Do not silently identify machine-word arithmetic with unbounded naturals.
+
+## 4. Stage invariant
+
+The useful invariant is stated after (s) completed butterfly stages, where (0\le s\le m), and the current stage block length is (L=2^s).
+
+Write (b) for a block index, (0\le b<2^{m-s}), and (j) for an in-block output index, (0\le j<2^s). After bit reversal and the first (s) stages, the array entry at (bL+j) should equal
+
+\[
+A_s(b,j)=
+\sum_{r=0}^{2^s-1}
+ y_{\,r\,2^{m-s}+\operatorname{rev}_{m-s}(b)}
+ \;\rho^{\,rj\,2^{m-s}}.
+\]
+
+This formula is the radix-2 decomposition of the DFT. At (s=0), it reduces to the bit-reversed input placement. At (s=m), there is one block and it becomes
+
+\[
+A_m(0,j)=\sum_{r=0}^{n-1} y_r\rho^{rj},
+\]
+
+which is the unnormalized inverse-root DFT.
+
+The stage transition must be proved from the pair update. For the next stage, split the (r)-sum into even and odd (r), apply the induction hypothesis to the two child blocks, and combine them with the stage twiddle. The twiddle identity required at stage (s+1) is
+
+\[
+(\rho^{n/2^{s+1}})^k=\rho^{k\,2^{m-s-1}}.
+\]
+
+The proof must track index arithmetic explicitly; an informal statement that the loop is “standard Cooley–Tukey” is not a correspondence proof.
+
+## 5. Loop-control correspondence
+
+The Lean model must separately justify:
+
+- `n.trailing_zeros()` equals (m) for positive power-of-two (n=2^m);
+- the `len <<= 1` sequence visits exactly (2,4,\ldots,2^m), with no overflow under the supported bound;
+- `half = len / 2`;
+- `start += len` partitions ([0,n)) into disjoint blocks;
+- the inner (k)-loop visits exactly the first half of each block;
+- all array reads/writes stay within bounds;
+- each butterfly uses the old pair values (u,v), not one value already overwritten by the other assignment.
+
+The final item is represented by a simultaneous pair update in the mathematical model.
+
+## 6. Composition with the existing inverse-DFT theorem
+
+Once the DIT theorem is established, the proof chain is:
+
+1. `reverse_bits` loop = mathematical bit-reversal permutation.
+2. `fft_in_place(a, rho)` = `forwardDFT n rho a` in natural output order.
+3. With `rho = omega⁻¹`, output (j) is (\sum_k y_k\omega^{-jk}).
+4. The Rust normalization loop multiplies each coefficient by (n^{-1}).
+5. Therefore the Rust `ifft` output equals `inverseDFTCoeff n omega y`.
+6. For `interpolate_subgroup`, the caller's `primitive_root(n)` and the field's nonzero normalization obligation must be discharged separately.
+7. The polynomial coefficient-recovery theorem then gives the intended interpolation result when the input evaluations are those of a degree-(<n) polynomial.
+
+No step may be skipped by appealing to the comments or tests in the Rust source.
+
+## 7. Independent field obligations (not discharged here)
+
+The live caller `crates/prover-server/src/deep_ali_fri.rs::primitive_root` constructs
+
+\[
+g=31,\qquad \omega_n=g^{(p-1)/n}
+\]
+
+in BabyBear, with (p=2013265921=15\cdot2^{27}+1). The lockfile pins `p3-baby-bear`, `p3-field`, and `p3-dft` to 0.6.1.
+
+Separate field proof obligations:
+
+- prove (p) prime (or establish the exact field construction through the pinned implementation);
+- prove (31) has multiplicative order (p-1), with the prime-factor tests for (p-1);
+- derive exact order (n) for every supported power-of-two (n\le2^{27});
+- show the field cast of every supported (n) is nonzero, so the normalization inverse exists;
+- connect the Rust `from_u64`, `exp_u64`, `inverse`, and `ORDER_U32` operations to the formal field terms.
+
+The generic `IsPrimitiveRoot` hypothesis in `InverseFFT.lean` does not establish any of these implementation facts.
+
+## 8. Acceptance criteria
+
+DIT-01 is complete only when all of the following are true:
+
+- Lean definitions model the Rust bit-reversal and stage loops, including finite-index bounds.
+- The bit-reversal implementation and swap loop are proved equivalent to the permutation model.
+- The stage invariant is proved by induction over the exact stage sequence.
+- The final unnormalized output is proved equal to the inverse-root DFT.
+- Normalization is proved equal to multiplication by the field inverse of (n).
+- The module is imported by both the declared Lean root list and the kernel-level audit.
+- CI builds every declared root, the audit reports zero project axioms and zero sorry-dependent declarations, and the expected-gaps gate passes.
+- The receipt and attestation are retained with exact commit and artifact digests.
+
+Until those gates pass, disposition remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**.
