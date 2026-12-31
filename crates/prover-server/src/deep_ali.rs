@@ -700,7 +700,9 @@ fn interpolate_lagrange_naive(evaluations: &[BabyBear]) -> Result<Vec<BabyBear>,
 /// length, and the FRI side pads to a minimum domain of 2. A trace
 /// whose height is not a power of two is a loud error, never silent
 /// padding.
-fn interpolate_subgroup(evaluations: &[BabyBear]) -> Result<Vec<BabyBear>, DeepAliError> {
+pub(crate) fn interpolate_subgroup(
+    evaluations: &[BabyBear],
+) -> Result<Vec<BabyBear>, DeepAliError> {
     let h = evaluations.len();
     if h == 0 {
         return Err(DeepAliError::InterpolationFailure {
