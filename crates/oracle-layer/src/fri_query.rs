@@ -2064,8 +2064,7 @@ mod bounded_tests {
                 })
                 .collect();
 
-            let mut terminal_coeffs =
-                Radix2Interpolator::ifft(&folded_evals, folded_domain[1]);
+            let mut terminal_coeffs = Radix2Interpolator::ifft(&folded_evals, folded_domain[1]);
             terminal_coeffs.truncate(terminal_coeff_bound(DEGREE_BOUND, ROUNDS));
 
             BoundedFriProof {
