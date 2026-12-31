@@ -197,7 +197,7 @@ theorem syntheticDivision_quotient_support
     (i : ℕ) (hi : n - 1 ≤ i) :
     coeff (p /ₘ (X - C a)) i = 0 := by
   apply Polynomial.coeff_eq_zero_of_natDegree_lt
-  rw [Polynomial.natDegree_divByMonic p (by simp : (X - C a).Monic)]
+  rw [Polynomial.natDegree_divByMonic p (Polynomial.monic_X_sub_C a)]
   have hlinear : (X - C a : Polynomial F).natDegree = 1 :=
     Polynomial.natDegree_X_sub_C a
   rw [hlinear]
