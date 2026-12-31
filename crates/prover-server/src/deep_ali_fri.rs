@@ -2486,14 +2486,9 @@ mod degree_bound_audit {
         }
     }
 
-    /// ACCEPTANCE TESTS FOR THE C-DEG REPAIR (blocked until terminal-degree
-    /// enforcement lands). These are the inverse of the defect pin above: once
-    /// the verifier establishes the claimed bound, every one of these must
-    /// reject, and the positive control must still verify.
-    ///
-    /// Ignored rather than failing so the suite stays green while C-DEG is
-    /// open. Run them on demand with:
-    ///   cargo test -p prover-server --release -- --ignored
+    /// Acceptance tests for C-DEG terminal-degree enforcement. These are
+    /// active regression tests in the ordinary test suite: above-bound
+    /// polynomials must reject, while the in-bound positive control must verify.
     #[test]
     fn c_deg_repair_rejects_above_bound_degrees() {
         for deg in [100usize, 300, 1000] {
