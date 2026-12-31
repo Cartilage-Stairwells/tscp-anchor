@@ -576,6 +576,17 @@ pub fn prove_identity_degree_bounded(
             log_degree_bound,
         )));
     }
+    // Fail before trace extension/commitment allocation if the profile cannot
+    // support both the quotient and trace-column proximity statements.
+    crate::deep_ali_fri::VerificationContext {
+        trace_height: height,
+        quotient_len: height - 1,
+        log_degree_bound,
+    }
+    .admit_identity_degree_bound(queries.len())
+    .map_err(|error| IdentityError::IdentityDegreeProfile {
+        reason: error.to_string(),
+    })?;
 
     // The codeword domain is `2 * 2^k`, fixed by the verifier-owned bound and
     // therefore known before any combination weight is drawn. The committed
