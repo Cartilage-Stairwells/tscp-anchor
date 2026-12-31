@@ -1254,12 +1254,20 @@ impl VerificationContext {
         }
         let m = deep_point_count as u128;
         let degree_bound = 1u128 << k;
-        if degree_bound < self.trace_height as u128 {
+        if degree_bound != self.trace_height as u128 {
             return Err(ContextError::ProfileInadmissible {
                 log_degree_bound: k,
                 quotient_len: self.quotient_len,
                 domain_size: codeword,
-                reason: "degree bound D must cover trace height H so the trace proximity code has rate at most 1/2",
+                reason: "full identity profile requires D = H so quotient and trace proximity use the same rate-1/2 codeword domain",
+            });
+        }
+        if self.quotient_len > self.trace_height - 1 {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size: codeword,
+                reason: "combined DEEP quotient length must be at most H - 1",
             });
         }
         let quotient_identity_degree = degree_bound - 1 + m;
@@ -2146,6 +2154,20 @@ mod degree_bound_audit {
             log_degree_bound: 3,
         };
         assert!(underbounded_trace.admit_identity_degree_bound(1).is_err());
+
+        let oversized_bound = VerificationContext {
+            trace_height: 8,
+            quotient_len: 7,
+            log_degree_bound: 4,
+        };
+        assert!(oversized_bound.admit_identity_degree_bound(1).is_err());
+
+        let oversized_quotient = VerificationContext {
+            trace_height: 8,
+            quotient_len: 8,
+            log_degree_bound: 3,
+        };
+        assert!(oversized_quotient.admit_identity_degree_bound(1).is_err());
     }
 
     #[test]
