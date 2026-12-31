@@ -1087,7 +1087,8 @@ impl VerificationContext {
                 log_degree_bound: k,
                 quotient_len: self.quotient_len,
                 domain_size,
-                reason: "log_degree_bound must leave one two-adic bit for the blowup-2 codeword domain",
+                reason:
+                    "log_degree_bound must leave one two-adic bit for the blowup-2 codeword domain",
             });
         }
         let bound = 1usize << k;
@@ -1232,24 +1233,24 @@ impl VerificationContext {
     /// polynomial has degree at most max(D - 1 + m, H + m - 2), where
     /// D = 2^k and H is the trace height. The codeword domain N must be
     /// strictly larger for a nontrivial root bound.
-    pub fn admit_identity_degree_bound(
-        &self,
-        deep_point_count: usize,
-    ) -> Result<(), ContextError> {
+    pub fn admit_identity_degree_bound(&self, deep_point_count: usize) -> Result<(), ContextError> {
         self.admit()?;
         let k = self.log_degree_bound;
-        let codeword = self.codeword_domain_size().ok_or(ContextError::ProfileInadmissible {
-            log_degree_bound: k,
-            quotient_len: self.quotient_len,
-            domain_size: 0,
-            reason: "identity codeword domain is not a supported two-adic subgroup",
-        })?;
+        let codeword = self
+            .codeword_domain_size()
+            .ok_or(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size: 0,
+                reason: "identity codeword domain is not a supported two-adic subgroup",
+            })?;
         if deep_point_count == 0 || self.trace_height < 2 {
             return Err(ContextError::ProfileInadmissible {
                 log_degree_bound: k,
                 quotient_len: self.quotient_len,
                 domain_size: codeword,
-                reason: "full identity profile requires positive DEEP point count and trace height >= 2",
+                reason:
+                    "full identity profile requires positive DEEP point count and trace height >= 2",
             });
         }
         let m = deep_point_count as u128;
