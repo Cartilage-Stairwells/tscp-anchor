@@ -601,7 +601,7 @@ impl WireBoundedProof {
         // length never reaches the allocation at all.
         let quotient_len = len_to_usize(self.quotient_len, "quotient_len")?;
         let trace_height = len_to_usize(self.trace_height, "trace_height")?;
-        if log_degree_bound == 0 || log_degree_bound > crate::deep_ali_fri::MAX_TWO_ADICITY {
+        if log_degree_bound == 0 || log_degree_bound >= crate::deep_ali_fri::MAX_TWO_ADICITY {
             return Err(WireError::DegreeBoundShape(log_degree_bound));
         }
         let degree_bound = 1usize << log_degree_bound;
