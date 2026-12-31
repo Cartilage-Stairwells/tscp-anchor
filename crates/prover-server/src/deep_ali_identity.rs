@@ -148,6 +148,12 @@ pub enum IdentityError {
         column: usize,
         width: usize,
     },
+    /// The full identity profile requires one distinct selected trace column
+    /// per DEEP point so the random linear-combination proximity argument has
+    /// independent coefficients.
+    DuplicateIdentityColumn {
+        column: usize,
+    },
     QueryAbsent,
     FriQueryCountMismatch {
         required: usize,
@@ -224,6 +230,10 @@ impl core::fmt::Display for IdentityError {
             IdentityError::ColumnOutOfBounds { query, column, width } => {
                 write!(f, "query {query} names column {column}, trace has {width}")
             }
+            IdentityError::DuplicateIdentityColumn { column } => write!(
+                f,
+                "full identity profile selects trace column {column} more than once"
+            ),
             IdentityError::QueryAbsent => write!(f, "no DEEP query: nothing to bind"),
             IdentityError::FriQueryCountMismatch { required, indices, proofs, openings } => write!(
                 f,
@@ -558,6 +568,7 @@ pub fn prove_identity_degree_bounded(
     if columns.is_empty() {
         return Err(IdentityError::QueryAbsent);
     }
+    let mut seen_columns = vec![false; width];
     for (i, &column) in columns.iter().enumerate() {
         if column >= width {
             return Err(IdentityError::ColumnOutOfBounds {
@@ -566,6 +577,10 @@ pub fn prove_identity_degree_bounded(
                 width,
             });
         }
+        if seen_columns[column] {
+            return Err(IdentityError::DuplicateIdentityColumn { column });
+        }
+        seen_columns[column] = true;
     }
 
     // Validate the public exponent before shifting. In particular, an invalid
@@ -873,6 +888,7 @@ where
     if queries.is_empty() {
         return Err(IdentityError::QueryAbsent);
     }
+    let mut seen_columns = vec![false; trace_width];
     for (i, q) in queries.iter().enumerate() {
         if q.column >= trace_width {
             return Err(IdentityError::ColumnOutOfBounds {
@@ -881,6 +897,10 @@ where
                 width: trace_width,
             });
         }
+        if seen_columns[q.column] {
+            return Err(IdentityError::DuplicateIdentityColumn { column: q.column });
+        }
+        seen_columns[q.column] = true;
     }
     if deep_evals.len() != queries.len() {
         return Err(IdentityError::DeepEvalCount {
