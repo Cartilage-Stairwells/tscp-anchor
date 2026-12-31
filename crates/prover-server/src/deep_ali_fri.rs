@@ -1226,6 +1226,47 @@ impl VerificationContext {
         }
         Ok(())
     }
+
+    /// Enforce the joint degree/root-bound profile used by the full DEEP-ALI
+    /// identity check. For m distinct DEEP points, the false-identity
+    /// polynomial has degree at most max(D - 1 + m, H + m - 2), where
+    /// D = 2^k and H is the trace height. The codeword domain N must be
+    /// strictly larger for a nontrivial root bound.
+    pub fn admit_identity_degree_bound(
+        &self,
+        deep_point_count: usize,
+    ) -> Result<(), ContextError> {
+        self.admit()?;
+        let k = self.log_degree_bound;
+        let codeword = self.codeword_domain_size().ok_or(ContextError::ProfileInadmissible {
+            log_degree_bound: k,
+            quotient_len: self.quotient_len,
+            domain_size: 0,
+            reason: "identity codeword domain is not a supported two-adic subgroup",
+        })?;
+        if deep_point_count == 0 || self.trace_height < 2 {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size: codeword,
+                reason: "full identity profile requires positive DEEP point count and trace height >= 2",
+            });
+        }
+        let m = deep_point_count as u128;
+        let degree_bound = 1u128 << k;
+        let quotient_identity_degree = degree_bound - 1 + m;
+        let trace_identity_degree = self.trace_height as u128 + m - 2;
+        let required = quotient_identity_degree.max(trace_identity_degree);
+        if (codeword as u128) <= required {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size: codeword,
+                reason: "codeword domain must exceed max(D - 1 + m, H + m - 2) for the identity root bound",
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Exact membership test for the trace evaluation domain.
