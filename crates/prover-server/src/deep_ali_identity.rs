@@ -1401,6 +1401,27 @@ mod identity_tests {
     }
 
     #[test]
+    fn bounded_prover_refuses_duplicate_identity_columns() {
+        let t = trace(8, 2, 0xC0FFEE);
+        let mut ch = challenger();
+        assert!(matches!(
+            prove_identity_degree_bounded(&t, &[0, 0], &mut ch, 4, 3),
+            Err(IdentityError::DuplicateIdentityColumn { column: 0 })
+        ));
+    }
+
+    #[test]
+    fn bounded_verifier_refuses_duplicate_identity_columns() {
+        let mut out = honest_bounded_identity();
+        out.queries[1].column = out.queries[0].column;
+        let mut vch = challenger();
+        assert!(matches!(
+            verify_identity_degree_bounded(&out, 3, &mut vch, 4, limits()),
+            Err(IdentityError::DuplicateIdentityColumn { column: 0 })
+        ));
+    }
+
+    #[test]
     fn bounded_prover_refuses_invalid_exponents_before_shifting() {
         for k in [0, crate::deep_ali_fri::MAX_TWO_ADICITY, crate::deep_ali_fri::MAX_TWO_ADICITY + 1] {
             let t = trace(8, 2, 0xC0FFEE);
