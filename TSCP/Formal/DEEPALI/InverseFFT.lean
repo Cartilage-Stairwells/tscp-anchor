@@ -49,11 +49,13 @@ theorem primitiveRoot_orthogonality
     have hpow : ω ^ i ≠ ω ^ j := by
       intro heq
       exact hij (hω.pow_inj hi hj heq)
+    have hωunit : IsUnit ω := hω.isUnit (by omega)
+    have hωj_ne : ω ^ j ≠ 0 := (hωunit.pow j).ne_zero
     have hrne : r ≠ 1 := by
       intro hr
       apply hpow
       have hmul := congrArg (fun x : F => x * ω ^ j) hr
-      simpa [r, mul_assoc] using hmul
+      simpa [r, mul_assoc, hωj_ne] using hmul
     have hfirst : (ω ^ i) ^ n = 1 := by
       calc
         (ω ^ i) ^ n = ω ^ (i * n) := by rw [pow_mul]
