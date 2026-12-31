@@ -106,10 +106,11 @@ theorem reverseBitsSpec_testBit (bits input i : Nat) (hi : i < bits) :
         · rw [hzero]
           simp only [Nat.mul_zero, Nat.zero_add]
         · rw [hone, Nat.mul_one, Nat.testBit_two_pow_add_gt hlow]
-        rw [ih (input / 2) i hlow]
-        rw [Nat.testBit_div_two]
-        congr 1
-        omega
+        all_goals
+          rw [ih (input / 2) i hlow]
+          rw [Nat.testBit_div_two]
+          congr 1
+          omega
 
 /-- Reversing the first `bits` low-order bits twice recovers every
 input that fits in that finite bit width. -/
