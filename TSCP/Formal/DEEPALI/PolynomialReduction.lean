@@ -234,4 +234,51 @@ theorem syntheticDivisionOutput_support
     coeff (p.val /ₘ (X - C a)) i = 0 :=
   syntheticDivision_quotient_support p.val a n hn p.degree_lt i hi
 
+
+/-- The finite quotient view follows the exact descending recurrence used by
+the Rust Vec loop. For every non-final slot k, the next slot is k+1 and the
+input coefficient is c[k+1]. -/
+theorem syntheticDivisionOutput_step
+    (p : DegreeBoundedPolynomial (F := F) n) (a : F) (hn : 2 ≤ n)
+    (i : Fin (n - 2)) :
+    syntheticDivisionOutput p a hn ⟨i.val, by
+      have hi := i.isLt
+      omega⟩ =
+      coeff p.val (i.val + 1) +
+        a * syntheticDivisionOutput p a hn ⟨i.val + 1, by
+          have hi := i.isLt
+          omega⟩ := by
+  have hrec :=
+    syntheticDivision_coeff_recurrence p.val a i.val
+  simpa [syntheticDivisionOutput] using hrec
+
+/-- The final finite slot is seeded with the highest input coefficient,
+matching the Rust implementation's quotient[n - 2] = coeffs[n - 1]. -/
+theorem syntheticDivisionOutput_last
+    (p : DegreeBoundedPolynomial (F := F) n) (a : F) (hn : 2 ≤ n) :
+    syntheticDivisionOutput p a hn ⟨n - 2, by omega⟩ =
+      coeff p.val (n - 1) := by
+  have hidx : n - 2 + 1 = n - 1 := by omega
+  have hrec :=
+    syntheticDivision_coeff_recurrence p.val a (n - 2)
+  rw [hidx] at hrec
+  have hzero :=
+    syntheticDivision_quotient_support p.val a n hn p.degree_lt
+      (n - 1) (by omega)
+  rw [hzero, mul_zero, add_zero] at hrec
+  simpa [syntheticDivisionOutput] using hrec
+
+/-- Evaluating the synthetic-division identity at zero gives the exact
+constant-term remainder relation checked by Rust:
+p(0) + a * quotient(0) = p(a).
+This is polynomial-level; a separate coefficient-vector/Horner lemma is
+still needed to identify both evaluations with the concrete Vec routine. -/
+theorem syntheticDivision_remainder_identity
+    (p : Polynomial F) (a : F) :
+    eval 0 p + a * eval 0 (p /ₘ (X - C a)) = eval a p := by
+  have hid := congrArg (fun r : Polynomial F => eval 0 r)
+    (syntheticDivision_identity p a)
+  simp only [eval_add, eval_C, eval_mul, eval_sub, eval_X, eval_zero] at hid
+  linear_combination hid
+
 end TSCP.Formal.DEEPALI
