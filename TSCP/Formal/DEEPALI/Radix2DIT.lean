@@ -314,4 +314,26 @@ theorem reverseBitsLoopBitVec_toNat
       rw [bitVec_ushiftRight_one_toNat]
       rw [bitVec_reverseStep_toNat width accumulator input hbound]
 
+
+/-- Starting the fixed-width loop with a zero accumulator computes the
+bounded Nat reversal specification for every input in the width-sized range. -/
+theorem reverseBitsLoopBitVec_eq_reverseBitsFin
+    (bits : Nat) (input : Fin (2 ^ bits)) :
+    (reverseBitsLoopBitVec bits bits (BitVec.ofFin input)
+      (0 : BitVec bits)).toFin = reverseBitsFin bits input := by
+  apply Fin.ext
+  have hacc : (0 : BitVec bits).toNat < 2 ^ (bits - bits) := by simp
+  have hloop := reverseBitsLoopBitVec_toNat bits bits
+    (BitVec.ofFin input) (0 : BitVec bits) le_rfl hacc
+  simpa [reverseBitsNat, reverseBitsNat_eq_spec, reverseBitsFin_val] using hloop
+
+/-- The imperative fixed-width loop, initialized at zero, agrees with
+Lean's canonical BitVec reversal on every input in the finite domain. -/
+theorem reverseBitsLoopBitVec_eq_bitVecReverse
+    (bits : Nat) (input : Fin (2 ^ bits)) :
+    (reverseBitsLoopBitVec bits bits (BitVec.ofFin input)
+      (0 : BitVec bits)).toFin = (BitVec.ofFin input).reverse.toFin := by
+  rw [reverseBitsLoopBitVec_eq_reverseBitsFin]
+  exact (reverseBitsFin_eq_bitVecReverse bits input).symm
+
 end TSCP.Formal.DEEPALI.Radix2DIT
