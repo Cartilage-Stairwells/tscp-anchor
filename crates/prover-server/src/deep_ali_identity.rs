@@ -628,7 +628,7 @@ pub fn prove_identity_degree_bounded(
         quotient_len: height - 1,
         log_degree_bound,
     }
-    .admit_identity_degree_bound(queries.len())
+    .admit_identity_degree_bound(num_queries)
     .map_err(|error| IdentityError::IdentityDegreeProfile {
         reason: error.to_string(),
     })?;
