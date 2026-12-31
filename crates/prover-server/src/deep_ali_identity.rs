@@ -207,7 +207,9 @@ pub enum IdentityError {
     },
     /// The verifier-owned (H, D, N, m) profile does not leave a nontrivial
     /// polynomial root bound for the full DEEP-ALI identity.
-    IdentityDegreeProfile { reason: String },
+    IdentityDegreeProfile {
+        reason: String,
+    },
     /// The quotient, the trace and the transported DEEP values do not satisfy
     /// the DEEP-ALI identity at this query point.
     IdentityMismatch {
@@ -365,15 +367,15 @@ fn observe_identity_profile<C: CanObserve<BabyBear>>(
     profile: IdentityTranscriptProfile,
 ) {
     let values = [
-        0x54534350u64, // TSCP
-        0x4445414c,    // DEEP
-        0x4944454e,    // IDEN
-        0x54495459,    // TITY
+        0x54534350u64,                       // TSCP
+        0x4445414c,                          // DEEP
+        0x4944454e,                          // IDEN
+        0x54495459,                          // TITY
         if profile.bounded { 2 } else { 1 }, // transcript profile version
         if profile.bounded { 2 } else { 1 }, // bounded mode vs legacy mode
-        1, // BabyBear field identifier
-        1, // BatchMerkle commitment identifier
-        0, // unshifted two-adic subgroup/coset identifier
+        1,                                   // BabyBear field identifier
+        1,                                   // BatchMerkle commitment identifier
+        0,                                   // unshifted two-adic subgroup/coset identifier
         1, // DuplexChallenger<BabyBear, Poseidon2BabyBear<16>, 16, 8>
         1, // distinct DEEP rejection sampler
         1, // nonzero alpha sampler
@@ -1423,7 +1425,11 @@ mod identity_tests {
 
     #[test]
     fn bounded_prover_refuses_invalid_exponents_before_shifting() {
-        for k in [0, crate::deep_ali_fri::MAX_TWO_ADICITY, crate::deep_ali_fri::MAX_TWO_ADICITY + 1] {
+        for k in [
+            0,
+            crate::deep_ali_fri::MAX_TWO_ADICITY,
+            crate::deep_ali_fri::MAX_TWO_ADICITY + 1,
+        ] {
             let t = trace(8, 2, 0xC0FFEE);
             let mut ch = challenger();
             assert_eq!(
