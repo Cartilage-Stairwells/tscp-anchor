@@ -120,6 +120,8 @@ theorem reverseBitsSpec_involutive (bits input : Nat)
   intro i
   by_cases hi : i < bits
   · rw [reverseBitsSpec_testBit bits (reverseBitsSpec bits input) i hi]
+    have hinner : bits - 1 - i < bits := by omega
+    rw [reverseBitsSpec_testBit bits input (bits - 1 - i) hinner]
     have hindex : bits - 1 - (bits - 1 - i) = i := by omega
     rw [hindex]
   · have hge : bits ≤ i := by omega
