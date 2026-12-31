@@ -1,0 +1,58 @@
+import Mathlib
+
+/-!
+# Natural-number model of Rust's bounded bit-reversal loop
+
+This is the first DIT-01 proof layer. It models the loop's state transition
+using quotient/remainder by two. It proves an accumulator invariant and
+identifies the result with a pure low-bit-reversal specification.
+
+It does NOT yet prove the bridge from Rust usize shifts and x & 1 to
+Nat division/remainder, nor the machine-word width/bounds, swap-loop
+permutation, or butterfly stages. Those remain separate obligations.
+-/
+
+namespace TSCP.Formal.DEEPALI.Radix2DIT
+
+/-- State-transition model of the Rust loop:
+r = (r << 1) | (x & 1); x >>= 1.
+At the Nat level, the low-bit and right-shift operations are represented
+by remainder and quotient by two. -/
+def reverseBitsLoopNat : Nat → Nat → Nat → Nat
+  | 0, _, accumulator => accumulator
+  | bits + 1, input, accumulator =>
+      reverseBitsLoopNat bits (input / 2) (2 * accumulator + input % 2)
+
+/-- Pure specification: reverse exactly the lowest bits binary digits. -/
+def reverseBitsSpec : Nat → Nat → Nat
+  | 0, _ => 0
+  | bits + 1, input =>
+      2 ^ bits * (input % 2) + reverseBitsSpec bits (input / 2)
+
+/-- The loop accumulator consists of the already-consumed prefix, shifted
+left by the number of remaining iterations, plus the reversed consumed
+low-bit prefix. -/
+theorem reverseBitsLoopNat_accumulator
+    (bits input accumulator : Nat) :
+    reverseBitsLoopNat bits input accumulator =
+      2 ^ bits * accumulator + reverseBitsSpec bits input := by
+  induction bits generalizing input accumulator with
+  | zero =>
+      simp [reverseBitsLoopNat, reverseBitsSpec]
+  | succ bits ih =>
+      simp only [reverseBitsLoopNat, reverseBitsSpec]
+      rw [ih]
+      simp only [pow_succ]
+      ring
+
+/-- Starting the Rust-style accumulator at zero computes the pure
+low-bit-reversal specification. -/
+def reverseBitsNat (bits input : Nat) : Nat :=
+  reverseBitsLoopNat bits input 0
+
+theorem reverseBitsNat_eq_spec (bits input : Nat) :
+    reverseBitsNat bits input = reverseBitsSpec bits input := by
+  simpa [reverseBitsNat] using
+    (reverseBitsLoopNat_accumulator bits input 0)
+
+end TSCP.Formal.DEEPALI.Radix2DIT

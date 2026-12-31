@@ -32,6 +32,7 @@ import TSCP.Formal.ReviewerSemantics
 import TSCP.Formal.NTTFull
 import TSCP.Formal.DEEPALI.PolynomialReduction
 import TSCP.Formal.DEEPALI.InverseFFT
+import TSCP.Formal.DEEPALI.Radix2DIT
 import Lean.Elab.Command
 
 open Lean Elab Command in
