@@ -221,4 +221,10 @@ theorem bitVec_ushiftRight_one_toNat (bits : Nat) (input : BitVec bits) :
     (input >>> 1).toNat = input.toNat / 2 := by
   simp [BitVec.ushiftRight, Nat.shiftRight_eq_div_pow]
 
+/-- Masking a fixed-width word with its low-bit mask agrees with
+remainder modulo two after observing the unsigned natural value. -/
+theorem bitVec_lowBitMask_toNat (bits : Nat) (input : BitVec bits) :
+    (input &&& (1 : BitVec bits)).toNat = input.toNat % 2 := by
+  simp [BitVec.toNat_and, Nat.and_one_is_mod]
+
 end TSCP.Formal.DEEPALI.Radix2DIT
