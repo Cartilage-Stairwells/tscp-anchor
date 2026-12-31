@@ -821,7 +821,7 @@ impl core::fmt::Display for BoundError {
             BoundError::FriRejected => write!(f, "FRI rejected the bound DEEP-ALI quotient proof"),
             BoundError::DegreeBound(k) => write!(
                 f,
-                "degree bound 2^{k} is outside 1..=2^27 or exceeds the evaluation domain"
+                "degree bound 2^{k} is outside the supported blowup-2 range 1..=2^26 or exceeds the evaluation domain"
             ),
             BoundError::DegreeBoundMismatch { claimed, required } => write!(
                 f,
