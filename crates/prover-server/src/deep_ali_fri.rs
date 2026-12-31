@@ -331,6 +331,16 @@ pub fn deep_ali_fri_verify_degree_bounded(
         });
     }
 
+    // Field-shape admission before anything that allocates or depends on
+    // `out.domain`. A degree bound at the field's maximum two-adicity needs a
+    // codeword domain of 2^28, which this field cannot represent.
+    if !domain_shape_ok(out.domain_size) {
+        return Err(BoundError::DomainMismatch {
+            claimed_size: out.domain_size,
+            expected_size: 0,
+            domain_len: out.domain.len(),
+        });
+    }
     // Resource admission before anything that allocates or depends on
     // `out.domain`. This runs before the quotient/domain consistency check so a
     // proof cannot make the verifier allocate a canonical domain vector (about
@@ -868,6 +878,10 @@ impl VerifierLimits {
         if self.max_terminal_layer > self.max_domain_size {
             return Err("max_terminal_layer may not exceed max_domain_size");
         }
+        let max_field_domain = 1usize << MAX_TWO_ADICITY;
+        if self.max_domain_size > max_field_domain {
+            return Err("max_domain_size exceeds the field's largest two-adic subgroup");
+        }
         Ok(())
     }
 }
@@ -1001,7 +1015,11 @@ pub struct VerificationContext {
 pub fn codeword_domain_for(quotient_len: usize, log_degree_bound: u32) -> Option<usize> {
     let quotient_domain = quotient_len.checked_next_power_of_two()?.max(2);
     let degree_bound = 1usize.checked_shl(log_degree_bound)?;
-    Some(quotient_domain.max(degree_bound.checked_mul(2)?))
+    let codeword_domain = quotient_domain.max(degree_bound.checked_mul(2)?);
+    // The quotient codeword needs one more two-adic bit than the degree bound
+    // because the minimum blowup is 2. A bound at the field's maximum
+    // two-adicity therefore cannot be represented as a valid codeword domain.
+    domain_shape_ok(codeword_domain).then_some(codeword_domain)
 }
 
 impl VerificationContext {
@@ -1099,7 +1117,7 @@ impl VerificationContext {
                 log_degree_bound: k,
                 quotient_len: self.quotient_len,
                 domain_size,
-                reason: "codeword domain overflows usize",
+                reason: "codeword domain is not a supported two-adic subgroup",
             });
         };
         if codeword % domain_size != 0 {
@@ -1467,6 +1485,13 @@ pub fn deep_ali_fri_verify_bound(
     check_trace_height(out.trace_height)?;
 
     let expected_size = out.quotient_len.next_power_of_two().max(2);
+    if !domain_shape_ok(out.domain_size) {
+        return Err(BoundError::DomainMismatch {
+            claimed_size: out.domain_size,
+            expected_size,
+            domain_len: out.domain.len(),
+        });
+    }
     if out.domain_size != expected_size || out.domain.len() != out.domain_size {
         return Err(BoundError::DomainMismatch {
             claimed_size: out.domain_size,
@@ -2023,6 +2048,21 @@ mod degree_bound_audit {
             Err(ContextError::ProfileInadmissible { .. })
         ));
 
+        // The field admits trace subgroups through 2^27, but a degree bound
+        // of 2^27 would require a 2^28 codeword domain (minimum blowup 2).
+        // Reject this at profile admission rather than starting an unusable
+        // verifier or attempting to construct a nonexistent subgroup.
+        let unsupported_codeword = VerificationContext {
+            trace_height: 1usize << 27,
+            quotient_len: 1,
+            log_degree_bound: 27,
+        };
+        assert!(matches!(
+            unsupported_codeword.admit(),
+            Err(ContextError::ProfileInadmissible { .. })
+        ));
+        assert_eq!(codeword_domain_for(1, 27), None);
+
         // A profile that satisfies all three conditions is admitted and
         // reports the domain implied by the trusted quotient length.
         let ok = VerificationContext {
@@ -2167,6 +2207,12 @@ mod degree_bound_audit {
             max_terminal_layer: 1024,
         };
         assert!(ok.admit().is_ok());
+
+        let above_field_capacity = VerifierLimits {
+            max_domain_size: 1usize << 28,
+            max_terminal_layer: 1usize << 27,
+        };
+        assert!(above_field_capacity.admit().is_err());
     }
 
     #[test]
