@@ -971,7 +971,7 @@ mod bounded_identity_wire_tests {
     fn bounded_decoder_rejects_trace_combo_profile_substitution() {
         let out = honest_bounded_identity();
         let mut wire = WireIdentityDegreeBound::encode(&out).expect("encode");
-        wire.trace_combo.quotient_len = wire.base.quotient_len;
+        wire.trace_combo.quotient_len = wire.base.trace_height;
         assert!(matches!(
             wire.decode(queries(), 3, limits()),
             Err(WireError::TraceComboProfileMismatch)
