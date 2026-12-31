@@ -78,6 +78,48 @@ theorem reverseBitsSpec_lt (bits input : Nat) :
           Nat.add_lt_add_left htail _
         _ = 2 ^ bits * 2 := by ring
 
+/-- Adding a multiple of the first bit position above `i` does not
+change bit `i`. The proof reduces the bit test to quotient/remainder. -/
+theorem testBit_add_pow_succ_mul (a b i : Nat) :
+    Nat.testBit (a + 2 ^ (i + 1) * b) i = Nat.testBit a i := by
+  rw [Nat.testBit_eq_decide_div_mod_eq, Nat.testBit_eq_decide_div_mod_eq]
+  congr 1
+  rw [show a + 2 ^ (i + 1) * b = 2 ^ i * (2 * b) + a by
+    rw [pow_succ]
+    ring]
+  rw [Nat.mul_add_div (pow_pos (by omega) i) (2 * b) a]
+  simp [Nat.add_mod]
+
+/-- Bit-position characterization of the bounded low-bit reversal
+specification. Output position `i` is input position `bits - 1 - i`. -/
+theorem reverseBitsSpec_testBit (bits input i : Nat) (hi : i < bits) :
+    Nat.testBit (reverseBitsSpec bits input) i =
+      Nat.testBit input (bits - 1 - i) := by
+  induction bits generalizing input i with
+  | zero =>
+      omega
+  | succ bits ih =>
+      rw [reverseBitsSpec]
+      by_cases htop : i = bits
+      · subst i
+        have hdiv :
+            (2 ^ bits * (input % 2) +
+              reverseBitsSpec bits (input / 2)) / 2 ^ bits = input % 2 := by
+          rw [Nat.add_comm]
+          rw [Nat.mul_add_div (pow_pos (by omega) bits)
+            (input % 2) (reverseBitsSpec bits (input / 2))]
+          rw [Nat.div_eq_of_lt (reverseBitsSpec_lt bits (input / 2))]
+          simp
+        have hindex : Nat.succ bits - 1 - bits = 0 := by omega
+        rw [Nat.testBit_eq_decide_div_mod_eq, hdiv, hindex]
+        simp [Nat.testBit_zero]
+      · have hlow : i < bits := by omega
+        rw [testBit_add_pow_succ_mul]
+        rw [ih (input / 2) i hlow]
+        rw [Nat.testBit_div_two]
+        congr 1
+        omega
+
 /-- Bounded finite-domain representation of low-bit reversal. This packages
 the already-proved range theorem into a total map on Fin (2 ^ bits).
 It is only a well-typed finite map: injectivity, surjectivity, and
