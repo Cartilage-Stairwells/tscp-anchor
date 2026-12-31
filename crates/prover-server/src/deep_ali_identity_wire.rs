@@ -814,6 +814,47 @@ impl WireIdentityDegreeBound {
             });
         }
 
+        let mut trace_combo_openings = Vec::with_capacity(self.trace_combo_openings.len());
+        for (i, w) in self.trace_combo_openings.iter().enumerate() {
+            let index = usize::try_from(w.index).map_err(|_| WireError::LengthOverflow {
+                field: "trace-combination opening index",
+            })?;
+            if index != trace_combo.proof.query_indices[i] {
+                return Err(WireError::TraceComboProfileMismatch);
+            }
+            let mut row = Vec::with_capacity(w.row.len());
+            for &v in &w.row {
+                if v >= order {
+                    return Err(WireError::NonCanonical {
+                        field: "trace_combo_opening_row",
+                        index: i,
+                        value: v,
+                    });
+                }
+                row.push(BabyBear::from_u32(v));
+            }
+            let mut proof_digests = Vec::with_capacity(w.proof_digests.len());
+            for d in &w.proof_digests {
+                let mut cells = [BabyBear::ZERO; 8];
+                for (k, cell) in cells.iter_mut().enumerate() {
+                    if d[k] >= order {
+                        return Err(WireError::NonCanonical {
+                            field: "trace_combo_opening_proof_digests",
+                            index: i,
+                            value: d[k],
+                        });
+                    }
+                    *cell = BabyBear::from_u32(d[k]);
+                }
+                proof_digests.push(cells);
+            }
+            trace_combo_openings.push(TraceRowOpening {
+                index,
+                row,
+                proof: proof_digests,
+            });
+        }
+
         Ok((
             IdentityDegreeBoundOutput {
                 proof: base.proof,
@@ -826,6 +867,8 @@ impl WireIdentityDegreeBound {
                 queries,
                 deep_evals,
                 openings,
+                trace_combo_proof: trace_combo.proof,
+                trace_combo_openings,
                 log_degree_bound: base.log_degree_bound,
             },
             num_queries,
