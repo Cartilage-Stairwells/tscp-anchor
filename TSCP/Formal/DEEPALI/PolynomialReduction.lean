@@ -43,7 +43,7 @@ theorem identityResidual_eval_at
       -(alpha k * (eval (x k) (t k) - v k) *
         eval (x k) (zFactors k)) := by
   unfold identityResidual
-  rw [eval_sub, eval_mul, hz, eval_finset_sum]
+  rw [eval_sub, eval_mul, hz, eval_finsetSum]
   have hsum :
       (∑ i : ι, eval (x k)
         (C (alpha i) * (t i - C (v i)) * zFactors i)) =
