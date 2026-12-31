@@ -78,18 +78,6 @@ theorem reverseBitsSpec_lt (bits input : Nat) :
           Nat.add_lt_add_left htail _
         _ = 2 ^ bits * 2 := by ring
 
-/-- Adding a multiple of the first bit position above `i` does not
-change bit `i`. The proof reduces the bit test to quotient/remainder. -/
-theorem testBit_add_pow_succ_mul (a b i : Nat) :
-    Nat.testBit (a + 2 ^ (i + 1) * b) i = Nat.testBit a i := by
-  rw [Nat.testBit_eq_decide_div_mod_eq, Nat.testBit_eq_decide_div_mod_eq]
-  congr 1
-  rw [show a + 2 ^ (i + 1) * b = 2 ^ i * (2 * b) + a by
-    rw [pow_succ]
-    ring]
-  rw [Nat.mul_add_div (pow_pos (by omega) i) (2 * b) a]
-  simp [Nat.add_mod]
-
 /-- Bit-position characterization of the bounded low-bit reversal
 specification. Output position `i` is input position `bits - 1 - i`. -/
 theorem reverseBitsSpec_testBit (bits input i : Nat) (hi : i < bits) :
@@ -105,16 +93,19 @@ theorem reverseBitsSpec_testBit (bits input i : Nat) (hi : i < bits) :
         have hdiv :
             (2 ^ bits * (input % 2) +
               reverseBitsSpec bits (input / 2)) / 2 ^ bits = input % 2 := by
-          rw [Nat.add_comm]
           rw [Nat.mul_add_div (pow_pos (by omega) bits)
             (input % 2) (reverseBitsSpec bits (input / 2))]
           rw [Nat.div_eq_of_lt (reverseBitsSpec_lt bits (input / 2))]
           simp
         have hindex : Nat.succ bits - 1 - bits = 0 := by omega
-        rw [Nat.testBit_eq_decide_div_mod_eq, hdiv, hindex]
-        simp [Nat.testBit_zero]
+        rw [Nat.testBit_eq_decide_div_mod_eq, hdiv, hindex,
+          Nat.testBit_eq_decide_div_mod_eq]
+        simp [Nat.mod_mod]
       · have hlow : i < bits := by omega
-        rw [testBit_add_pow_succ_mul]
+        rcases Nat.mod_two_eq_zero_or_one input with hzero | hone
+        · rw [hzero]
+          simp only [Nat.mul_zero, Nat.zero_add]
+        · rw [hone, Nat.mul_one, Nat.testBit_two_pow_add_gt hlow]
         rw [ih (input / 2) i hlow]
         rw [Nat.testBit_div_two]
         congr 1
