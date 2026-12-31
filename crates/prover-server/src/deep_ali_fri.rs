@@ -1254,6 +1254,14 @@ impl VerificationContext {
         }
         let m = deep_point_count as u128;
         let degree_bound = 1u128 << k;
+        if degree_bound < self.trace_height as u128 {
+            return Err(ContextError::ProfileInadmissible {
+                log_degree_bound: k,
+                quotient_len: self.quotient_len,
+                domain_size: codeword,
+                reason: "degree bound D must cover trace height H so the trace proximity code has rate at most 1/2",
+            });
+        }
         let quotient_identity_degree = degree_bound - 1 + m;
         let trace_identity_degree = self.trace_height as u128 + m - 2;
         let required = quotient_identity_degree.max(trace_identity_degree);
@@ -2129,6 +2137,15 @@ mod degree_bound_audit {
         assert!(ctx.admit_identity_degree_bound(8).is_ok());
         assert!(ctx.admit_identity_degree_bound(9).is_err());
         assert!(ctx.admit_identity_degree_bound(0).is_err());
+
+        // A profile with D < H may satisfy the algebraic root bound but
+        // would leave no blowup for a trace-column proximity proof.
+        let underbounded_trace = VerificationContext {
+            trace_height: 16,
+            quotient_len: 7,
+            log_degree_bound: 3,
+        };
+        assert!(underbounded_trace.admit_identity_degree_bound(1).is_err());
     }
 
     #[test]
