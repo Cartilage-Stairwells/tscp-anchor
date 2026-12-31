@@ -188,6 +188,11 @@ pub enum IdentityError {
     TraceOpeningRejected {
         position: usize,
     },
+    /// The trace-combination FRI opening does not match the committed linear
+    /// combination of the selected trace columns at this query index.
+    TraceComboOpeningMismatch {
+        position: usize,
+    },
     /// The quotient domain and the trace domain must coincide for a domain
     /// point to be a trace row index; they do not here.
     DomainTraceMismatch {
@@ -249,6 +254,10 @@ impl core::fmt::Display for IdentityError {
             IdentityError::TraceOpeningRejected { position } => {
                 write!(f, "opening {position} does not verify against the trace commitment")
             }
+            IdentityError::TraceComboOpeningMismatch { position } => write!(
+                f,
+                "trace-combination FRI opening {position} does not match the committed trace combination"
+            ),
             IdentityError::DomainTraceMismatch { domain_size, trace_height } => write!(
                 f,
                 "quotient domain {domain_size} and trace height {trace_height} differ"
@@ -827,6 +836,8 @@ fn verify_identity_core<C, F>(
     queries: &[IdentityQuery],
     deep_evals: &[BabyBear],
     openings: &[TraceRowOpening],
+    trace_combo_proof: Option<&BoundedFriProof>,
+    trace_combo_openings: Option<&[TraceRowOpening]>,
     domain: &[BabyBear],
     quotient_len: usize,
     domain_size: usize,
@@ -970,6 +981,105 @@ where
         alphas.push(a);
     }
 
+    let mmcs = new_batch_merkle();
+    let dims = [Dimensions {
+        width: trace_width,
+        height: domain_size,
+    }];
+
+    if bounded_profile {
+        let (trace_combo_proof, trace_combo_openings) =
+            match (trace_combo_proof, trace_combo_openings) {
+                (Some(proof), Some(openings)) => (proof, openings),
+                _ => {
+                    return Err(IdentityError::FriQueryCountMismatch {
+                        required: num_queries,
+                        indices: 0,
+                        proofs: 0,
+                        openings: 0,
+                    });
+                }
+            };
+        if trace_combo_proof.query_indices.len() != num_queries
+            || trace_combo_proof.query_proofs.len() != num_queries
+            || trace_combo_openings.len() != num_queries
+        {
+            return Err(IdentityError::FriQueryCountMismatch {
+                required: num_queries,
+                indices: trace_combo_proof.query_indices.len(),
+                proofs: trace_combo_proof.query_proofs.len(),
+                openings: trace_combo_openings.len(),
+            });
+        }
+
+        // Domain-separate the trace proximity proof from the quotient FRI proof.
+        challenger.observe(BabyBear::from_u64(0x5452_434f)); // "TRCO"
+        let trace_terminal_len = exact_terminal_len(domain_size, trace_height);
+        if fri_verify_bounded_terminal(
+            domain,
+            trace_combo_proof,
+            challenger,
+            num_queries,
+            trace_terminal_len,
+            trace_height,
+        )
+        .is_none()
+        {
+            return Err(IdentityError::Bound(BoundError::FriRejected));
+        }
+
+        // Link the scalar FRI oracle to the already-committed row matrix.
+        // The sampled full index selects either x or -x from FRI round zero.
+        let half = domain_size / 2;
+        for (position, opening) in trace_combo_openings.iter().enumerate() {
+            let expected_index = trace_combo_proof.query_indices[position];
+            if opening.index != expected_index {
+                return Err(IdentityError::OpeningIndexMismatch {
+                    position,
+                    expected: expected_index,
+                    got: opening.index,
+                });
+            }
+            if opening.row.len() != trace_width {
+                return Err(IdentityError::OpeningShape {
+                    position,
+                    expected: trace_width,
+                    got: opening.row.len(),
+                });
+            }
+            let batch: Vec<Vec<BabyBear>> = vec![opening.row.clone()];
+            if mmcs
+                .verify_batch(
+                    trace_commitment,
+                    &dims,
+                    opening.index,
+                    BatchOpeningRef::new(&batch, &opening.proof),
+                )
+                .is_err()
+            {
+                return Err(IdentityError::TraceOpeningRejected { position });
+            }
+
+            let mut expected_combo = BabyBear::ZERO;
+            for (query, alpha) in queries.iter().zip(alphas.iter()) {
+                expected_combo += *alpha * opening.row[query.column];
+            }
+            let round_zero = trace_combo_proof.query_proofs[position]
+                .first()
+                .ok_or(IdentityError::Bound(BoundError::FriRejected))?;
+            let opened_combo = if expected_index < half {
+                round_zero.opening_x.leaf_value
+            } else {
+                round_zero.opening_neg_x.leaf_value
+            };
+            if opened_combo != expected_combo {
+                return Err(IdentityError::TraceComboOpeningMismatch { position });
+            }
+        }
+    } else if trace_combo_proof.is_some() || trace_combo_openings.is_some() {
+        return Err(IdentityError::Bound(BoundError::FriRejected));
+    }
+
     // A successful bounded check at zero folding rounds also hands back the
     // reconstructed terminal layer, which is then the whole codeword and has
     // already been matched against the initial root.
@@ -978,15 +1088,9 @@ where
         Err(()) => return Err(IdentityError::Bound(BoundError::FriRejected)),
     };
 
-    let mmcs = new_batch_merkle();
     // The trace is committed over the codeword domain, so the committed matrix
     // has `domain_size` rows rather than `trace_height`. `trace_height` remains
     // the trace polynomial's height and the order of the trace subgroup.
-    let dims = [Dimensions {
-        width: trace_width,
-        height: domain_size,
-    }];
-
     for (position, opening) in openings.iter().enumerate() {
         let expected_index = query_indices[position];
         if opening.index != expected_index {
@@ -1094,6 +1198,8 @@ where
         &out.queries,
         &out.deep_evals,
         &out.openings,
+        None,
+        None,
         &out.domain,
         out.quotient_len,
         out.domain_size,
@@ -1199,6 +1305,8 @@ where
         &out.queries,
         &out.deep_evals,
         &out.openings,
+        Some(&out.trace_combo_proof),
+        Some(&out.trace_combo_openings),
         &out.domain,
         out.quotient_len,
         out.domain_size,
