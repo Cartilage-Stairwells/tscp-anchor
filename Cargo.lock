@@ -2030,6 +2030,7 @@ name = "prover-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "http-body-util",
  "batch-merkle",
  "bincode",
  "commitment",
@@ -2055,6 +2056,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tscp-protocol",
+ "tower",
 ]
 
 [[package]]
