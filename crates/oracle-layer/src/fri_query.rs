@@ -1994,6 +1994,144 @@ mod bounded_tests {
         }
     }
 
+    /// FRI proves proximity, not exact membership of the initial evaluation
+    /// vector. A one-coordinate perturbation of a degree-0 codeword is not in
+    /// RS[N=32, D=16] (its distance from that codeword is 1/32), but a malicious
+    /// prover can commit the perturbed first layer and use the unperturbed fold
+    /// chain afterwards. If none of the sampled pairs contains the changed
+    /// coordinate, every queried fold relation verifies and the terminal
+    /// polynomial remains constant.
+    ///
+    /// This is expected IOPP behavior, not a verifier defect. It pins the
+    /// boundary that the soundness theorem must quantify: with q=8 independent
+    /// queries, the changed coordinate is in a queried pair with probability
+    /// 2/32 per query, so the miss probability is (15/16)^8.
+    #[test]
+    fn bounded_fri_is_a_proximity_check_not_exact_membership() {
+        use p3_challenger::CanObserve;
+
+        const N: usize = 32;
+        const DEGREE_BOUND: usize = 16;
+        const TERMINAL_LEN: usize = 2;
+        const QUERIES: usize = 8;
+        const ROUNDS: usize = 4;
+
+        fn sparse_error_proof(seed: u64) -> BoundedFriProof {
+            let (base_evals, domain) = evals_of(0, N);
+            let mut corrupted = base_evals.clone();
+            corrupted[0] += BabyBear::ONE;
+            let first_tree = MerkleTree::build(corrupted);
+
+            let mut challenger = challenger();
+            challenger.observe(BabyBear::from_u64(seed));
+            observe_fri_profile(
+                &mut challenger,
+                true,
+                &domain,
+                TERMINAL_LEN,
+                DEGREE_BOUND,
+                QUERIES,
+            );
+
+            let mut trees = vec![first_tree];
+            let mut roots = vec![trees[0].root()];
+            challenger.observe(roots[0].clone());
+
+            // The prover deliberately folds the uncorrupted codeword after
+            // committing the altered initial layer.
+            let mut folded_evals = base_evals;
+            let mut folded_domain = domain.clone();
+            for _ in 0..ROUNDS {
+                let beta: BabyBear = challenger.sample();
+                folded_evals = fri_fold_step(&folded_evals, &folded_domain, beta);
+                folded_domain = fold_domain(&folded_domain);
+                let tree = MerkleTree::build(folded_evals.clone());
+                let root = tree.root();
+                challenger.observe(root.clone());
+                roots.push(root);
+                trees.push(tree);
+            }
+
+            let query_indices: Vec<usize> = (0..QUERIES)
+                .map(|_| sample_uniform_index(&mut challenger, N))
+                .collect();
+            let query_proofs = query_indices
+                .iter()
+                .map(|&index| {
+                    (0..ROUNDS)
+                        .map(|round| fri_query_round(&trees[round], &trees[round + 1], index))
+                        .collect()
+                })
+                .collect();
+
+            let mut terminal_coeffs =
+                Radix2Interpolator::ifft(&folded_evals, folded_domain[1]);
+            terminal_coeffs.truncate(terminal_coeff_bound(DEGREE_BOUND, ROUNDS));
+
+            BoundedFriProof {
+                roots,
+                terminal_len: TERMINAL_LEN,
+                terminal_coeffs,
+                query_proofs,
+                query_indices,
+            }
+        }
+
+        let domain = two_adic_domain(N);
+
+        // Find a deterministic transcript whose sampled pairs miss indices
+        // {0, N/2}; the verifier must accept this proximity counterexample.
+        let mut missed = None;
+        for seed in 0..10_000u64 {
+            let proof = sparse_error_proof(seed);
+            if proof.query_indices.iter().all(|index| index % (N / 2) != 0) {
+                missed = Some((seed, proof));
+                break;
+            }
+        }
+        let (miss_seed, missed_proof) =
+            missed.expect("a query set avoiding the single corrupted pair exists");
+        let mut verifier = challenger();
+        verifier.observe(BabyBear::from_u64(miss_seed));
+        assert!(
+            fri_verify_bounded(
+                &domain,
+                &missed_proof,
+                &mut verifier,
+                QUERIES,
+                TERMINAL_LEN,
+                DEGREE_BOUND,
+            ),
+            "a sparse error outside every sampled pair is within FRI's proximity gap"
+        );
+
+        // Find a second transcript that samples the corrupted pair; the same
+        // construction must then be rejected by the fold-opening check.
+        let mut hit = None;
+        for seed in 0..10_000u64 {
+            let proof = sparse_error_proof(seed);
+            if proof.query_indices.iter().any(|index| index % (N / 2) == 0) {
+                hit = Some((seed, proof));
+                break;
+            }
+        }
+        let (hit_seed, hit_proof) =
+            hit.expect("a query set hitting the single corrupted pair exists");
+        let mut verifier = challenger();
+        verifier.observe(BabyBear::from_u64(hit_seed));
+        assert!(
+            !fri_verify_bounded(
+                &domain,
+                &hit_proof,
+                &mut verifier,
+                QUERIES,
+                TERMINAL_LEN,
+                DEGREE_BOUND,
+            ),
+            "a sampled opening of the corrupted pair must expose the false fold"
+        );
+    }
+
     #[test]
     fn previously_slack_shape_now_refuses_degrees_above_the_bound() {
         // Regression pin for the closed defect. Before the exactness guard, the
