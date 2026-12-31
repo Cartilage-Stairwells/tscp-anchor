@@ -213,4 +213,12 @@ theorem reverseBitsFin_surjective (bits : Nat) :
     Function.Surjective (reverseBitsFin bits) :=
   (reverseBitsFinEquiv bits).surjective
 
+
+/-- Unsigned fixed-width right shift by one is Nat division by two
+when observed through the bitvector's natural-number value. This is the
+machine-word shift component of the Rust loop bridge. -/
+theorem bitVec_ushiftRight_one_toNat (bits : Nat) (input : BitVec bits) :
+    (input >>> 1).toNat = input.toNat / 2 := by
+  simp [BitVec.ushiftRight, Nat.shiftRight_eq_div_pow]
+
 end TSCP.Formal.DEEPALI.Radix2DIT
