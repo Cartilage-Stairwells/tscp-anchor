@@ -78,4 +78,16 @@ theorem reverseBitsSpec_lt (bits input : Nat) :
           Nat.add_lt_add_left htail _
         _ = 2 ^ bits * 2 := by ring
 
+/-- Bounded finite-domain representation of low-bit reversal. This packages
+the already-proved range theorem into a total map on Fin (2 ^ bits).
+It is only a well-typed finite map: injectivity, surjectivity, and
+involution are not asserted here. -/
+def reverseBitsFin (bits : Nat) : Fin (2 ^ bits) → Fin (2 ^ bits) :=
+  fun input =>
+    ⟨reverseBitsSpec bits input.val, reverseBitsSpec_lt bits input.val⟩
+
+@[simp] theorem reverseBitsFin_val (bits : Nat)
+    (input : Fin (2 ^ bits)) :
+    (reverseBitsFin bits input).val = reverseBitsSpec bits input.val := rfl
+
 end TSCP.Formal.DEEPALI.Radix2DIT
