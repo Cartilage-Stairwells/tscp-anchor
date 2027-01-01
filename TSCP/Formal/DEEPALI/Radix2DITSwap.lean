@@ -1,10 +1,12 @@
 import TSCP.Formal.DEEPALI.Radix2DIT
 
 /-!
-# Lookup semantics for one guarded bit-reversal swap
+# Functional semantics of the guarded bit-reversal swap loop
 
-This module isolates the pointwise state effects of one iteration.
-It does not yet prove the ascending loop fold or its final permutation.
+The one-step lemmas describe the state effect of a single guarded swap.
+The loop below fixes the exact ascending-index fold corresponding to
+Rust's `for i in 0..n` traversal. The final permutation theorem remains
+a separate obligation; defining the fold does not discharge its invariant.
 -/
 
 namespace TSCP.Formal.DEEPALI.Radix2DIT
@@ -55,3 +57,14 @@ theorem reverseBitsSwapStep_other
   simp [reverseBitsSwapStep, hspec, swapAt, hki, hkj]
 
 end TSCP.Formal.DEEPALI.Radix2DIT
+
+
+/-- Functional fold of the Rust ascending-index bit-reversal swap loop.
+The index sequence is `List.finRange (2 ^ bits)`, i.e. every finite
+index in increasing order. This is the algorithmic loop model, not yet
+a theorem that its final state is the desired permutation. -/
+def reverseBitsSwapLoop (bits : Nat)
+    (state : Fin (2 ^ bits) → α) : Fin (2 ^ bits) → α :=
+  (List.finRange (2 ^ bits)).foldl
+    (reverseBitsSwapStep bits) state
+
