@@ -453,4 +453,32 @@ theorem reverseBitsSwapLoopWord_correct
   rw [reverseBitsSwapLoopWord_eq_reverseBitsSwapLoop]
   exact reverseBitsSwapLoop_correct bits state i
 
+/-- Fixed-size array state used to refine the function-state swap model
+to an indexed mutable-slice abstraction. -/
+abbrev DITArrayState (α : Type) (n : Nat) :=
+  {xs : Array α // xs.size = n}
+
+/-- Extensional finite-index view of a fixed-size array state. -/
+def ditArrayStateToFin {α : Type} {n : Nat}
+    (state : DITArrayState α n) : Fin n → α :=
+  fun i => state.val[i.val]'(by simpa [state.property] using i.isLt)
+
+/-- One bounds-checked array transposition, preserving the fixed size. -/
+def ditArrayStateSwap {α : Type} {n : Nat}
+    (state : DITArrayState α n) (i j : Fin n) : DITArrayState α n :=
+  ⟨state.val.swap i.val j.val
+      (by simpa [state.property] using i.isLt)
+      (by simpa [state.property] using j.isLt),
+    by simp [state.property]⟩
+
+/-- Lean's fixed-size Array.swap has exactly the extensional semantics
+of the function-state transposition used by the finite DIT model. -/
+theorem ditArrayStateToFin_swap {α : Type} {n : Nat}
+    (state : DITArrayState α n) (i j : Fin n) :
+    ditArrayStateToFin (ditArrayStateSwap state i j) =
+      swapAt (ditArrayStateToFin state) i j := by
+  funext k
+  simp [ditArrayStateToFin, ditArrayStateSwap, swapAt, Array.getElem_swap]
+
+
 end TSCP.Formal.DEEPALI.Radix2DIT
