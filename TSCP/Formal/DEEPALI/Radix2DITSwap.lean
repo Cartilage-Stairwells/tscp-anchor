@@ -161,7 +161,9 @@ theorem reverseBitsSwapStep_preserves_coordinate
   by_cases hguard : k.val < (reverseBitsFin bits k).val
   · exact reverseBitsSwapStep_other bits state k i hguard
       hki.symm hrev.symm
-  · simp [reverseBitsSwapStep, hguard]
+  · have hguard' : ¬ k.val < (reverseBitsFin bits k).val := hguard
+    simp only [reverseBitsFin_val] at hguard'
+    simp [reverseBitsSwapStep, hguard']
 
 /-- A finite list of guarded steps whose indices all avoid the reversal
 pair of coordinate i leaves that coordinate unchanged. This is the
