@@ -324,7 +324,9 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
         have hstep : reverseBitsSwapStep bits current j = current := by
           change (if j.val < (reverseBitsFin bits j).val then
             swapAt current j (reverseBitsFin bits j) else current) = current
-          rw [if_neg hguard]
+          split_ifs with h
+          · exact (hguard h).elim
+          · rfl
         constructor <;> rw [hstep]
       · have hki : k ≠ i := by
           intro heq
@@ -360,7 +362,9 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
         have hstep : reverseBitsSwapStep bits current i = current := by
           change (if i.val < (reverseBitsFin bits i).val then
             swapAt current i (reverseBitsFin bits i) else current) = current
-          rw [if_neg hguard]
+          split_ifs with h
+          · exact (hguard h).elim
+          · rfl
         constructor <;> rw [hstep]
       · have hkj : k ≠ j := by
           intro heq
