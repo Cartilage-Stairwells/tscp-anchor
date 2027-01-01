@@ -410,7 +410,8 @@ theorem reverseBitsSwapStepWord_eq_reverseBitsSwapStep
     (i : Fin (2 ^ bits)) :
     reverseBitsSwapStepWord width bits hbits state i =
       reverseBitsSwapStep bits state i := by
-  simp [reverseBitsSwapStepWord, reverseBitsFinWord_eq_reverseBitsFin]
+  simp [reverseBitsSwapStepWord, reverseBitsSwapStep,
+    reverseBitsFinWord_eq_reverseBitsFin, reverseBitsFin_val]
 
 /-- Ascending-index swap fold driven by the word-width reversal helper. -/
 def reverseBitsSwapLoopWord {α : Type}
@@ -427,8 +428,18 @@ theorem reverseBitsSwapLoopWord_eq_reverseBitsSwapLoop
     (state : Fin (2 ^ bits) → α) :
     reverseBitsSwapLoopWord width bits hbits state =
       reverseBitsSwapLoop bits state := by
-  simp [reverseBitsSwapLoopWord, reverseBitsSwapLoop,
-    reverseBitsSwapStepWord, reverseBitsFinWord_eq_reverseBitsFin]
+  have hstep :
+      reverseBitsSwapStepWord width bits hbits =
+        reverseBitsSwapStep bits := by
+    funext current i
+    exact reverseBitsSwapStepWord_eq_reverseBitsSwapStep
+      width bits hbits current i
+  change
+    (List.finRange (2 ^ bits)).foldl
+      (reverseBitsSwapStepWord width bits hbits) state =
+    (List.finRange (2 ^ bits)).foldl
+      (reverseBitsSwapStep bits) state
+  rw [hstep]
 
 /-- The complete word-width-backed swap loop implements finite low-bit
 reversal at every coordinate. The remaining source refinement is from
