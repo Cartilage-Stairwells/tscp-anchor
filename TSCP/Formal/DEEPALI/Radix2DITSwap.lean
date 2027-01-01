@@ -101,4 +101,43 @@ def reverseBitsSwapLoop {α : Type} (bits : Nat)
   (List.finRange (2 ^ bits)).foldl
     (reverseBitsSwapStep bits) state
 
+
+/-- A single guarded swap step is injective as a function on array states.
+This follows from the already-proved fact that replaying the same
+transposition restores the original state. -/
+theorem reverseBitsSwapStep_injective
+    {α : Type} (bits : Nat) (i : Fin (2 ^ bits)) :
+    Function.Injective (fun state : Fin (2 ^ bits) → α =>
+      reverseBitsSwapStep bits state i) := by
+  intro left right h
+  have h' := congrArg
+    (fun state : Fin (2 ^ bits) → α =>
+      reverseBitsSwapStep bits state i) h
+  simpa only [reverseBitsSwapStep_involutive] using h'
+
+/-- The complete ascending-index fold is injective on array states.
+Every loop iteration is a reversible identity-or-transposition, so
+their finite composition cannot identify two distinct input states.
+This establishes reversibility of the fold; the pointwise theorem that
+it realizes exactly the finite bit-reversal map remains a separate obligation. -/
+theorem reverseBitsSwapLoop_injective
+    {α : Type} (bits : Nat) :
+    Function.Injective (reverseBitsSwapLoop (α := α) bits) := by
+  unfold reverseBitsSwapLoop
+  have hfold :
+      ∀ (indices : List (Fin (2 ^ bits))),
+        Function.Injective (fun state : Fin (2 ^ bits) → α =>
+          indices.foldl (reverseBitsSwapStep bits) state) := by
+    intro indices
+    induction indices with
+    | nil =>
+        intro left right h
+        simpa using h
+    | cons i rest ih =>
+        intro left right h
+        simp only [List.foldl_cons] at h
+        have hmid := ih h
+        exact reverseBitsSwapStep_injective bits i hmid
+  exact hfold (List.finRange (2 ^ bits))
+
 end TSCP.Formal.DEEPALI.Radix2DIT
