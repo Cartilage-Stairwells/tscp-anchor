@@ -94,7 +94,7 @@ theorem reverseBitsSwapLoop_fixed_coordinate
 For the ascending fold index `k`:
 
 1. If `k = i`, then the strict-swap guard is `i < reverseBitsFin bits i`. Under `hfixed`, this is `i < i`, which is false. The step is therefore the identity at coordinate `i`.
-2. If `k ≠ i`, then the first member of the candidate swap pair is not `i`. Its partner cannot be `i) either: if `reverseBitsFin bits k = i`, involutivity gives `k = reverseBitsFin bits i = i`, contradicting the case assumption. Thus the step preserves coordinate `i`.
+2. If `k ≠ i`, then the first member of the candidate swap pair is not `i`. Its partner cannot be `i` either: if `reverseBitsFin bits k = i`, involutivity gives `k = reverseBitsFin bits i = i`, contradicting the case assumption. Thus the step preserves coordinate `i`.
 
 Applying the single-coordinate fold-preservation lemma yields the fixed-coordinate result. This argument is local to fixed points; it does not prove the non-fixed transposition case or the global pointwise permutation theorem.
 
