@@ -56,15 +56,13 @@ theorem reverseBitsSwapStep_other
     simpa only [reverseBitsFin_val] using h
   simp [reverseBitsSwapStep, hspec, swapAt, hki, hkj]
 
-end TSCP.Formal.DEEPALI.Radix2DIT
-
-
 /-- Functional fold of the Rust ascending-index bit-reversal swap loop.
 The index sequence is `List.finRange (2 ^ bits)`, i.e. every finite
 index in increasing order. This is the algorithmic loop model, not yet
 a theorem that its final state is the desired permutation. -/
-def reverseBitsSwapLoop (bits : Nat)
+def reverseBitsSwapLoop {α : Type} (bits : Nat)
     (state : Fin (2 ^ bits) → α) : Fin (2 ^ bits) → α :=
   (List.finRange (2 ^ bits)).foldl
     (reverseBitsSwapStep bits) state
 
+end TSCP.Formal.DEEPALI.Radix2DIT
