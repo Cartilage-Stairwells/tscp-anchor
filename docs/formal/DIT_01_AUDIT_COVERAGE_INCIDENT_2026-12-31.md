@@ -49,8 +49,25 @@ At commit `846ee2ae41b740520e1dd5d9c2f7652d8aea8789`:
 - SHA evidence, attestation, and receipt generation were skipped.
 - The failure was valid and remains part of the incident record.
 
+## Post-correction verification
+
+Formal Verification Attestation run: `53086063913`.
+
+Verified commit: `8acd98e1aae8214168cad04b1245e34f4e8a7744`.
+
+- All fifteen declared Lean roots built successfully.
+- Kernel-level dependency audit completed and enumerated 1,070 constants.
+- Both declarations appeared in the audit output under their fully qualified TSCP names.
+- Direct `#print axioms` output for each declaration remained `[propext]`.
+- Both declarations were classified `foundational`.
+- Expected-gaps gate passed; the receipt, SHA256 evidence, and provenance attestation were generated and uploaded.
+
+The acceptance of `propext` as `foundational` is **policy-confirmed by the audit classifier**, not inferred from the empty `sorryAx_allowed` or `project_axioms` manifest entries. The classifier maps `sorryAx` to `sorry`, TSCP-prefixed axioms to `project-axiom`, `Classical.choice` to `classical`, and other axioms such as `propext` and `Quot.sound` to `foundational`.
+
+The workflow receipt binds to `8acd98e1aae8214168cad04b1245e34f4e8a7744`. Branch head `df73c9e690fb1a81bd361d604190cb821e5961d3` differs only in this incident-record document, which is not an audited Lean artifact. The receipt and provenance subject SHA remains `8acd98e1aae8214168cad04b1245e34f4e8a7744`.
+
 ## Status
 
-**Correction staged; post-correction CI pending.**
+**Namespace coverage correction verified; receipt and provenance attestation generated.**
 
-`HOLD — SOUNDNESS OPEN` remains in force. No merge, release, or soundness promotion is implied by this namespace correction.
+`HOLD — SOUNDNESS OPEN` remains in force. This verification establishes the declared-root build, audit coverage, and gate result for the exact commit above. It does not establish the soundness of the overall proving system, the Rust/Lean FFT correspondence, or the fixed-point theorem. No merge, release, or soundness promotion is implied.
