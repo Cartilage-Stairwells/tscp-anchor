@@ -561,4 +561,37 @@ theorem bitVec_toNat_natTrailingZerosSpec_pow_two
   exact natTrailingZerosSpec_pow_two bits
 
 
+/-- Compose the fixed-width reversal loop with the power-of-two
+trailing-zero specification. This is the arithmetic boundary used by
+Rust's `log_n = n.trailing_zeros()` when the positive `usize` length is
+represented by a width-`width` word equal to `2 ^ bits`.
+
+The strict inequality `bits < width` is the representability condition:
+`2 ^ bits` fits in an unsigned `width`-bit word. The theorem deliberately
+uses the explicit Nat specification of trailing zeros; it does not claim
+that Lean has verified Rust's compiler intrinsic or the target ABI. -/
+theorem reverseBitsLoopBitVec_usize_pow_two_eq_reverseBitsFin_val
+    (width bits : Nat) (hbits : bits < width)
+    (input : Fin (2 ^ bits)) :
+    (reverseBitsLoopBitVec width
+      (natTrailingZerosSpec
+        (BitVec.ofNat width (2 ^ bits)).toNat)
+      (BitVec.ofNat width input.val) (0 : BitVec width)).toNat =
+        (reverseBitsFin bits input).val := by
+  rw [bitVec_toNat_natTrailingZerosSpec_pow_two width bits hbits]
+  exact reverseBitsLoopBitVec_word_eq_reverseBitsFin_val
+    width bits (Nat.le_of_lt hbits) input
+
+/-- The finite word-backed reversal index used by the guarded swap model
+is the same index obtained when its iteration count is derived from a
+representable power-of-two machine-word length. -/
+theorem reverseBitsFinWord_usize_pow_two_eq_reverseBitsFin
+    (width bits : Nat) (hbits : bits < width)
+    (input : Fin (2 ^ bits)) :
+    reverseBitsFinWord width bits (Nat.le_of_lt hbits) input =
+      reverseBitsFin bits input := by
+  exact reverseBitsFinWord_eq_reverseBitsFin
+    width bits (Nat.le_of_lt hbits) input
+
+
 end TSCP.Formal.DEEPALI.Radix2DIT
