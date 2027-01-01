@@ -312,7 +312,7 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
   by_cases hlt : i.val < j.val
   · apply reverseBitsSwapFold_single_selected_coordinate
       (reverseBitsSwapStep bits) (List.finRange (2 ^ bits))
-      state i i j (by simp) (by simp)
+      state i i j (List.nodup_finRange (2 ^ bits)) (by simp)
     · intro current
       exact reverseBitsSwapStep_left bits current i (by simpa [j] using hlt)
     · intro k hk hksel current
@@ -347,7 +347,7 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
       omega
     apply reverseBitsSwapFold_single_selected_coordinate
       (reverseBitsSwapStep bits) (List.finRange (2 ^ bits))
-      state j i j (by simp) (by simp)
+      state j i j (List.nodup_finRange (2 ^ bits)) (by simp)
     · intro current
       simpa [hji] using
         (reverseBitsSwapStep_right bits current j
