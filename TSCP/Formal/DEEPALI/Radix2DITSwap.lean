@@ -290,7 +290,6 @@ theorem reverseBitsSwapLoop_fixed_coordinate
       bits current i k hki hkrevi
 
 
-end TSCP.Formal.DEEPALI.Radix2DIT
 /-- For a non-fixed coordinate, the ascending guarded-swap fold moves
 the value at its reversed partner into that coordinate. The selected
 index is the lower member of the reversal pair; all other indices
@@ -368,3 +367,5 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
             bits current i k hki hkrevi
         · exact reverseBitsSwapStep_preserves_coordinate
             bits current j k hkj hkrevj
+
+end TSCP.Formal.DEEPALI.Radix2DIT
