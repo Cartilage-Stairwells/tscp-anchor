@@ -449,4 +449,36 @@ theorem reverseBitsLoopBitVec_eq_bitVecReverse
   rw [reverseBitsLoopBitVec_eq_reverseBitsFin]
   exact (reverseBitsFin_eq_bitVecReverse bits input).symm
 
+
+/-- For every exponent, the natural-number trailing-zero count of a
+power-of-two length is exactly its exponent. This is the arithmetic
+contract needed to relate a positive radix-2 length to its DIT bit width. -/
+theorem natTrailingZeros_pow_two (bits : Nat) :
+    Nat.trailingZeros (2 ^ bits) = bits := by
+  induction bits with
+  | zero =>
+      simp [Nat.trailingZeros_def]
+  | succ bits ih =>
+      rw [Nat.pow_succ']
+      have hne : 2 * 2 ^ bits ≠ 0 := by positivity
+      have hmod : (2 * 2 ^ bits) % 2 = 0 := by simp
+      have hdiv : (2 * 2 ^ bits) / 2 = 2 ^ bits := by simp
+      rw [Nat.trailingZeros_def, if_neg hne, if_pos hmod, hdiv, ih]
+
+/-- If a power-of-two transform length is representable in a fixed-width
+unsigned word, the Nat view of that word reports the same trailing-zero
+count. The strict width bound excludes the unrepresentable 2^width case.
+This is the arithmetic model of the usize trailing_zeros bridge; it
+does not by itself prove the Rust intrinsic or slice implementation. -/
+theorem bitVec_toNat_trailingZeros_pow_two
+    (width bits : Nat) (hbits : bits < width) :
+    (BitVec.ofNat width (2 ^ bits)).toNat.trailingZeros = bits := by
+  have hpow : 2 ^ bits < 2 ^ width :=
+    (Nat.pow_lt_pow_iff_right (by decide : 1 < 2)).2 hbits
+  rw [show (BitVec.ofNat width (2 ^ bits)).toNat = 2 ^ bits by
+    simp only [BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt hpow]
+  exact natTrailingZeros_pow_two bits
+
+
 end TSCP.Formal.DEEPALI.Radix2DIT
