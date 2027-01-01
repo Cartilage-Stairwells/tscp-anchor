@@ -398,6 +398,31 @@ theorem reverseBitsLoopBitVec_word_eq_reverseBitsFin_val
     (BitVec.ofNat width input.val) hbits]
   simpa [hinput, reverseBitsFin_val]
 
+/-- Finite index produced by the fixed-width word loop. The range proof
+uses the word-width correspondence theorem above, so the machine-word
+result is admitted as a `Fin (2 ^ bits)` only after its bound is established. -/
+def reverseBitsFinWord
+    (width bits : Nat) (hbits : bits ≤ width)
+    (input : Fin (2 ^ bits)) : Fin (2 ^ bits) :=
+  ⟨
+    (reverseBitsLoopBitVec width bits
+      (BitVec.ofNat width input.val) (0 : BitVec width)).toNat,
+    by
+      rw [reverseBitsLoopBitVec_word_eq_reverseBitsFin_val
+        width bits hbits input]
+      exact (reverseBitsFin bits input).isLt
+  ⟩
+
+/-- The word-width-backed finite index is exactly the canonical reversal map. -/
+theorem reverseBitsFinWord_eq_reverseBitsFin
+    (width bits : Nat) (hbits : bits ≤ width)
+    (input : Fin (2 ^ bits)) :
+    reverseBitsFinWord width bits hbits input =
+      reverseBitsFin bits input := by
+  apply Fin.ext
+  exact reverseBitsLoopBitVec_word_eq_reverseBitsFin_val
+    width bits hbits input
+
 /-- Starting the fixed-width loop with a zero accumulator computes the
 bounded Nat reversal specification for every input in the width-sized range. -/
 theorem reverseBitsLoopBitVec_eq_reverseBitsFin
