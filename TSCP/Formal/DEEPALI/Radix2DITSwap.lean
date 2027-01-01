@@ -264,9 +264,8 @@ theorem reverseBitsSwapFold_single_selected_coordinate
             step current q j = current j := by
           intro q hq hqselected current
           exact hpres q (by simp [hq]) hqselected current
-        trace_state
         have hresult := ih (step state k) hrestnodup hmemrest
-          hpresrest hselected
+          hpresrest
         calc
           (rest.foldl step (step state k)) i =
               (step state k) j := hresult
