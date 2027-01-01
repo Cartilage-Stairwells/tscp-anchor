@@ -191,9 +191,6 @@ theorem reverseBitsSwapFold_preserves_coordinate
       exact reverseBitsSwapStep_preserves_coordinate
         bits state i k hk.1 hk.2
 
-end TSCP.Formal.DEEPALI.Radix2DIT
-
-
 /-- A list fold preserves one coordinate when every individual step in
 the list preserves that coordinate for every incoming state. -/
 theorem reverseBitsSwapFold_preserves_coordinate_of_steps
@@ -270,3 +267,5 @@ theorem reverseBitsSwapFold_single_selected_coordinate
           (rest.foldl step (step state k)) i =
               (step state k) j := hresult
           _ = state j := (hpres k (by simp) hks state).2
+
+end TSCP.Formal.DEEPALI.Radix2DIT
