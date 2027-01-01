@@ -179,6 +179,37 @@ theorem reverseBitsFin_pair_selection_exactly_once
     exact Fin.ext hval.symm
   omega
 
+/-- Functional semantics for exchanging two positions in a finite state.
+This is the pure state counterpart of Rust's mutable-slice `swap`. -/
+def swapAt {α : Type} {n : Nat}
+    (state : Fin n → α) (i j : Fin n) : Fin n → α :=
+  fun k => if k = i then state j else if k = j then state i else state k
+
+@[simp] theorem swapAt_left {α : Type} {n : Nat}
+    (state : Fin n → α) (i j : Fin n) :
+    swapAt state i j i = state j := by
+  simp [swapAt]
+
+@[simp] theorem swapAt_right {α : Type} {n : Nat}
+    (state : Fin n → α) (i j : Fin n) (hij : i ≠ j) :
+    swapAt state i j j = state i := by
+  simp [swapAt, hij, hij.symm]
+
+theorem swapAt_other {α : Type} {n : Nat}
+    (state : Fin n → α) (i j k : Fin n)
+    (hki : k ≠ i) (hkj : k ≠ j) :
+    swapAt state i j k = state k := by
+  simp [swapAt, hki, hkj]
+
+/-- One guarded iteration of the Rust bit-reversal permutation loop.
+The index is exchanged with its reversed partner only when it is the
+strictly smaller member of a non-fixed pair. -/
+def reverseBitsSwapStep (bits : Nat)
+    (state : Fin (2 ^ bits) → α)
+    (i : Fin (2 ^ bits)) : Fin (2 ^ bits) → α :=
+  let j := reverseBitsFin bits i
+  if i.val < j.val then swapAt state i j else state
+
 /-- The finite low-bit reversal as a self-inverse equivalence. -/
 def reverseBitsFinEquiv (bits : Nat) :
     Fin (2 ^ bits) ≃ Fin (2 ^ bits) where
