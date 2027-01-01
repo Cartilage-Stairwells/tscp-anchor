@@ -60,11 +60,13 @@ Verified commit: `8acd98e1aae8214168cad04b1245e34f4e8a7744`.
 - Both declarations appeared in the audit output under their fully qualified TSCP names.
 - Direct `#print axioms` output for each declaration remained `[propext]`.
 - Both declarations were classified `foundational`.
+- The receipt's source census reports 154 declarations: 50 clean, 56 foundational-only, 48 classical, zero project-axiom, and zero sorry-dependent.
+- The 48 `classical` declarations are policy-classified as depending on `Classical.choice`; that class is explicitly distinguished from project axioms and `sorryAx` by the audit classifier. Their presence is reported, not silently treated as an undeclared project axiom.
 - Expected-gaps gate passed; the receipt, SHA256 evidence, and provenance attestation were generated and uploaded.
 
 The acceptance of `propext` as `foundational` is **policy-confirmed by the audit classifier**, not inferred from the empty `sorryAx_allowed` or `project_axioms` manifest entries. The classifier maps `sorryAx` to `sorry`, TSCP-prefixed axioms to `project-axiom`, `Classical.choice` to `classical`, and other axioms such as `propext` and `Quot.sound` to `foundational`.
 
-The workflow receipt binds to `8acd98e1aae8214168cad04b1245e34f4e8a7744`. Branch head `df73c9e690fb1a81bd361d604190cb821e5961d3` differs only in this incident-record document, which is not an audited Lean artifact. The receipt and provenance subject SHA remains `8acd98e1aae8214168cad04b1245e34f4e8a7744`.
+The workflow receipt binds to `8acd98e1aae8214168cad04b1245e34f4e8a7744`. At the time of receipt generation, branch head `562843e9af9539eed69a66fc757256572ec41561` differs from the verified commit only in this incident-record document, which is not an audited Lean artifact. The receipt and provenance subject SHA remains `8acd98e1aae8214168cad04b1245e34f4e8a7744`. This receipt covers the audited generic fold lemmas and the two selected-fold coordinate theorems; it does not cover the later fixed-point lemma or establish the global pointwise bit-reversal permutation theorem.
 
 ## Status
 
