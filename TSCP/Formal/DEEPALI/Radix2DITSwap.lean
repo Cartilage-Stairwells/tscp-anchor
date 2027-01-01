@@ -5,8 +5,9 @@ import TSCP.Formal.DEEPALI.Radix2DIT
 
 The one-step lemmas describe the state effect of a single guarded swap.
 The loop below fixes the exact ascending-index fold corresponding to
-Rust's `for i in 0..n` traversal. The final permutation theorem remains
-a separate obligation; defining the fold does not discharge its invariant.
+Rust's `for i in 0..n` traversal. The pointwise theorem that this finite
+fold realizes bit reversal is proved below; refinement to Rust's machine-word
+loop and mutable-slice operations remains a separate obligation.
 -/
 
 namespace TSCP.Formal.DEEPALI.Radix2DIT
@@ -19,10 +20,10 @@ theorem swapAt_involutive
   funext k
   by_cases hki : k = i
   · subst k
-    simp [swapAt, hij, hij.symm]
+    simp [swapAt, hij.symm]
   · by_cases hkj : k = j
     · subst k
-      simp [swapAt, hij, hij.symm]
+      simp [swapAt, hij.symm]
     · simp [swapAt, hki, hkj]
 
 /-- A guarded bit-reversal iteration is an involution when replayed
@@ -58,7 +59,7 @@ theorem reverseBitsSwapStep_left
       state (reverseBitsFin bits i) := by
   have hspec : i.val < reverseBitsSpec bits i.val := by
     simpa only [reverseBitsFin_val] using h
-  simp [reverseBitsSwapStep, hspec, swapAt]
+  simp [reverseBitsSwapStep, hspec]
 
 /-- At the reversed partner, the same guarded step reads the previous
 value at the selected lower index. -/
@@ -118,8 +119,9 @@ theorem reverseBitsSwapStep_injective
 /-- The complete ascending-index fold is injective on array states.
 Every loop iteration is a reversible identity-or-transposition, so
 their finite composition cannot identify two distinct input states.
-This establishes reversibility of the fold; the pointwise theorem that
-it realizes exactly the finite bit-reversal map remains a separate obligation. -/
+This establishes reversibility of the fold. The pointwise finite bit-reversal
+semantics is stated by `reverseBitsSwapLoop_correct` below; refinement from this
+finite model to Rust's machine-word and slice operations remains separate. -/
 theorem reverseBitsSwapLoop_injective
     {α : Type} (bits : Nat) :
     Function.Injective (reverseBitsSwapLoop (α := α) bits) := by
@@ -324,9 +326,7 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
         have hstep : reverseBitsSwapStep bits current j = current := by
           change (if j.val < (reverseBitsFin bits j).val then
             swapAt current j (reverseBitsFin bits j) else current) = current
-          split_ifs with h
-          · exact (hguard h).elim
-          · rfl
+          rw [if_neg hguard]
         constructor <;> rw [hstep]
       · have hki : k ≠ i := by
           intro heq
@@ -362,9 +362,7 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
         have hstep : reverseBitsSwapStep bits current i = current := by
           change (if i.val < (reverseBitsFin bits i).val then
             swapAt current i (reverseBitsFin bits i) else current) = current
-          split_ifs with h
-          · exact (hguard h).elim
-          · rfl
+          rw [if_neg hguard]
         constructor <;> rw [hstep]
       · have hkj : k ≠ j := by
           intro heq
