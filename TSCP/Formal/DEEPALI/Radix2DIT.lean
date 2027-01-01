@@ -322,6 +322,7 @@ theorem reverseBitsLoopBitVec_eq_reverseBitsFin
     (reverseBitsLoopBitVec bits bits (BitVec.ofFin input)
       (0 : BitVec bits)).toFin = reverseBitsFin bits input := by
   apply Fin.ext
+  simp only [BitVec.val_toFin, reverseBitsFin_val]
   have hacc : (0 : BitVec bits).toNat < 2 ^ (bits - bits) := by simp
   have hloop := reverseBitsLoopBitVec_toNat bits bits
     (BitVec.ofFin input) (0 : BitVec bits) le_rfl hacc
