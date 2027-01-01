@@ -327,3 +327,31 @@ The relevant goal is a function equality, `(reverseBitsSwapStep bits current j) 
 In both `017b3ae` branches, the source first uses `change` to expose the conditional with guard `j.val < (reverseBitsFin bits j).val` (or the corresponding `i` expression), then calls `split_ifs`. Thus the branch hypothesis and `hguard` are stated against the same displayed proposition. The function-level equality is also convenient for later specialization: `congrFun hstep i` (equivalently, `hstep i`) supplies the pointwise step equality when needed.
 
 At the latest poll, push formal run `53103197083` had completed pinned toolchain verification, dependency retrieval, and Mathlib cache retrieval, and had entered **Build all fifteen declared roots**. No build conclusion, kernel audit, or receipt was yet available. `HOLD — SOUNDNESS OPEN` remains in force.
+
+
+## Compiler verdict and tactic correction: 017b3ae
+
+The push-triggered formal run for exact source commit `017b3aeaa02cdbb56c3579a636edfe3a5cbe13c5` completed with failure: run `53103197083`, job `164440537339`. The pinned toolchain, dependency retrieval, and Mathlib cache steps passed. The fifteen-root build failed in `TSCP/Formal/DEEPALI/Radix2DITSwap.lean` at both identity branches:
+
+- Lines 327–329: `split_ifs with h` emitted an unused-name warning for `h`; the following `(hguard h).elim` failed with `Unknown identifier h`; the final `rfl` reported no goals.
+- Lines 365–367: the same three diagnostics recurred in the symmetric branch.
+
+This is not a positive-versus-negative branch-order/type mismatch: the reported failure is that this tactic invocation did not bind an identifier named `h` in the resulting branch context. The build stopped before the kernel audit, expected-gaps gate, SHA evidence, attestation, and receipt. No receipt exists for `017b3ae`.
+
+The failure does not invalidate the deeper retrospective diagnosis of the earlier six attempts. The `c930bbb` source already aligned the guard proposition and still received `simp made no progress`; that behavior is consistent with the simplifier failing to decompose/reduce the function-level conditional even when its guard was correctly represented. Guard representation was an earlier symptom, not the complete root cause. The `017b3ae` attempt then moved to explicit splitting, but introduced a separate tactic-binder error. These are distinct failure classes within the same identity-step proof obligation.
+
+## Current candidate: 9b4f96d
+
+Commit `9b4f96dec7e3c99e7ceb3cc288b34b0315c99f65` supersedes the failing `split_ifs with h` blocks with direct rewrites `rw [if_neg hguard]` in both identity branches. The same commit also clarifies that the finite-fold pointwise semantics theorem does not, by itself, discharge refinement to Rust machine-word and mutable-slice operations.
+
+For `9b4f96d`:
+- Push formal run `53103755222`, job `164442259526`, is in progress; at the last poll it was still in runner disk preparation, before toolchain setup and the fifteen-root build.
+- DEEP-ALI Staging Verification run `53103755213`, job `164442265249`, passed formatting, Clippy, and workspace tests.
+- Verify Receipts run `53103755188` passed.
+- Rust Prover Server run `53103755220` was still in progress at the last workflow listing.
+
+The successful DEEP-ALI job belongs to the `9b4f96d` push workflow; it is not to be described as a rerun of the cancelled job on the earlier `017b3ae` workflow. Keep job-level reruns, workflow-run IDs, and source commit SHAs distinct in future evidence.
+
+No theorem census or receipt result is available yet for `9b4f96d`. Expected census, if the only top-level declaration delta from the fixed-point baseline is the non-fixed theorem, is 1,072 audited constants and 50 classical declarations, with zero project axioms and zero sorry-dependent declarations. Treat that as a prediction only; inspect actual audit output before accepting it.
+
+`HOLD — SOUNDNESS OPEN` remains in force.
