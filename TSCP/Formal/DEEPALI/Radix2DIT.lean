@@ -379,6 +379,25 @@ theorem reverseBitsLoopBitVec_zero_eq_spec
   simpa [reverseBitsNat] using
     (reverseBitsNat_eq_spec steps input.toNat)
 
+/-- A word-width loop with at least `bits` bits computes the same
+bounded finite reversal on inputs from `Fin (2 ^ bits)`. This connects the
+arbitrary-width machine-word model to the finite reversal map; it does not
+yet model the mutable-slice swap loop. -/
+theorem reverseBitsLoopBitVec_word_eq_reverseBitsFin_val
+    (width bits : Nat) (hbits : bits ≤ width)
+    (input : Fin (2 ^ bits)) :
+    (reverseBitsLoopBitVec width bits
+      (BitVec.ofNat width input.val) (0 : BitVec width)).toNat =
+      (reverseBitsFin bits input).val := by
+  have hinput : (BitVec.ofNat width input.val).toNat = input.val := by
+    simp only [BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt
+      (Nat.lt_of_lt_of_le input.isLt
+        (Nat.pow_le_pow_right Nat.zero_lt_two hbits))
+  rw [reverseBitsLoopBitVec_zero_eq_spec width bits
+    (BitVec.ofNat width input.val) hbits]
+  simpa [hinput, reverseBitsFin_val]
+
 /-- Starting the fixed-width loop with a zero accumulator computes the
 bounded Nat reversal specification for every input in the width-sized range. -/
 theorem reverseBitsLoopBitVec_eq_reverseBitsFin
