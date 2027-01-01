@@ -270,3 +270,18 @@ the smoke test remains the only consumer and will be migrated with it.
 
 **EX-0001 (serde_cbor, RUSTSEC-2021-0127): RESOLVED** — dependency removed;
 record retained for governance history per the immutability rule.
+
+
+## Append-only status correction — 2027-01-01 UTC (2026-12-31 Pacific)
+
+This correction supersedes earlier **current-status** statements in this file; it does not delete or rewrite the historical exception records.
+
+The machine-readable registry at `schemas/exceptions.json` records:
+- `EX-0002`: `RESOLVED` — `crossbeam-epoch 0.9.18 → 0.9.21`; the previously listed advisories were cleared.
+- `EX-0003`: `RESOLVED` — `wasmtime 29.0.1 → 36.0.24`; the advisories listed in that historical exception were cleared by the version change.
+
+The current `audit.toml` has an empty `[advisories].ignore` list. Accordingly, the earlier table labels showing EX-0002/EX-0003 as `ACTIVE`, and the earlier sentence stating that active EX-0002/EX-0003 entries are present in `audit.toml`, are stale snapshots and are superseded for current status. The original entries remain as historical records.
+
+**Important distinction:** Wasmtime 36.0.24 subsequently acquired new advisories RUSTSEC-2026-0691 and RUSTSEC-2026-0693. Those advisories are not covered by EX-0003 (which concerned Wasmtime 29.0.1 and its then-listed advisories), are not present as accepted exceptions in `schemas/exceptions.json`, and are not ignored in `audit.toml`. RustSec lists 36.0.25 as the patched release for both. These findings remain open until the dependency is upgraded or separately reviewed; no exception is implied.
+
+The completed Cargo-audit run #333 on the unchanged lockfile reported seven vulnerabilities and eight warnings. The findings and dependency-reachability classification are tracked in [issue #138](https://github.com/Cartilage-Stairwells/tscp-anchor/issues/138). A successful CI job does not mean the dependency set is clean: the audit is intentionally report-only, and no new ignore entries are authorized by this correction.
