@@ -265,7 +265,7 @@ theorem reverseBitsSwapFold_single_selected_coordinate
           intro q hq hqselected current
           exact hpres q (by simp [hq]) hqselected current
         have hresult := ih (step state k) hrestnodup hmemrest
-          hselected hpresrest
+          hpresrest hselected
         calc
           (rest.foldl step (step state k)) i =
               (step state k) j := hresult
