@@ -355,3 +355,29 @@ The successful DEEP-ALI job belongs to the `9b4f96d` push workflow; it is not to
 No theorem census or receipt result is available yet for `9b4f96d`. Expected census, if the only top-level declaration delta from the fixed-point baseline is the non-fixed theorem, is 1,072 audited constants and 50 classical declarations, with zero project axioms and zero sorry-dependent declarations. Treat that as a prediction only; inspect actual audit output before accepting it.
 
 `HOLD — SOUNDNESS OPEN` remains in force.
+
+
+## Superseding exact-source receipt: 9b4f96d
+
+The push-triggered formal verification for source commit `9b4f96dec7e3c99e7ceb3cc288b34b0315c99f65` completed successfully as run `53103755222` (run 133), job `164442259526`. This supersedes the earlier pending-status entries for `9b4f96d`.
+
+Receipt facts:
+- Branch: `staging/proving-system-completion-2026-12-31`
+- Lean: `4.33.0-rc2`; Mathlib: `51e6992efd06126df61a496bebf8f49482a4e129`
+- All fifteen declared roots: PASS.
+- Kernel audit: 1,075 environment constants; 157 source theorem declarations.
+- Classification: 50 clean, 56 foundational-only, 51 classical, 0 project-axiom-dependent, 0 sorry-dependent.
+- Expected-gap gate: PASS; no undeclared, renamed, or missing axiom dependencies.
+- `reverseBitsSwapLoop_correct` is present in the audit and classified classical with dependencies `propext`, `Classical.choice`, and `Quot.sound`. Do not describe it as constructive or as having no foundational dependencies.
+- Attestation uploaded to Rekor: https://github.com/Cartilage-Stairwells/tscp-anchor/attestations/89696313
+- Receipt artifact ID: `18387138033`; archive SHA-256: `fbaf54057c3c1471b20d5b2bf923b185a731be7543b10a79111cbc61f9143173`.
+
+The PR-triggered run 134 also passed, but its receipt identifies the PR merge-reference commit `a0dfc7ff0b58ee6510a85e9a10cc993001b0a8a0`. Run 133 is the source-commit receipt and is authoritative for the `9b4f96d` branch head.
+
+The current branch head has since advanced to `47636ed471e1f3bc68dfa8658407264fa7c7747b` through a documentation-only commit. Direct readback confirms the `Radix2DITSwap.lean` blob is unchanged from `9b4f96d`; therefore the verified formal source bytes are unchanged. The receipt does not attest the later documentation bytes. PR #136 remains OPEN / DRAFT / UNMERGED.
+
+The `017b3ae` `split_ifs with h` attempt is conclusively failed by its compiler diagnostics (unused name `h`, then `Unknown identifier h`, followed by no goals) and is not the accepted proof. The current source restores the direct `rw [if_neg hguard]` form that passed at `9b4f96d`. The unused simp arguments in this file were removed, and the module comments now distinguish the finite-fold permutation theorem from the still-open Rust machine-word and mutable-slice refinement.
+
+The next formal obligation is not yet the butterfly proof: first connect the existing arbitrary-width `reverseBitsLoopBitVec_zero_eq_spec` result to the actual Rust `usize` word width, then refine the mutable-slice swap loop to the finite fold. Only after those bridges should butterfly-stage correspondence be treated as implementation-bound.
+
+`HOLD — SOUNDNESS OPEN` remains in force. This receipt proves the listed Lean roots and audited dependencies; it does not establish the full Rust implementation correspondence, FFT/DEEP-ALI soundness, or production readiness.
