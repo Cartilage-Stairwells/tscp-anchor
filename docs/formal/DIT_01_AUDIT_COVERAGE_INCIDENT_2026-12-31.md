@@ -73,3 +73,60 @@ The workflow receipt binds to `8acd98e1aae8214168cad04b1245e34f4e8a7744`. At the
 **Namespace coverage correction verified; receipt and provenance attestation generated.**
 
 `HOLD — SOUNDNESS OPEN` remains in force. This verification establishes the declared-root build, audit coverage, and gate result for the exact commit above. It does not establish the soundness of the overall proving system, the Rust/Lean FFT correspondence, or the fixed-point theorem. No merge, release, or soundness promotion is implied.
+
+## Fixed-point theorem: mathematical argument and separate receipt
+
+Source commit: `e8328bbe5e87eb9ea41d9a24db42788ece139618`.
+
+The fixed-point declaration added in `TSCP/Formal/DEEPALI/Radix2DITSwap.lean` is:
+
+```lean
+theorem reverseBitsSwapLoop_fixed_coordinate
+    {α : Type} (bits : Nat)
+    (state : Fin (2 ^ bits) → α)
+    (i : Fin (2 ^ bits))
+    (hfixed : reverseBitsFin bits i = i) :
+    reverseBitsSwapLoop bits state i = state i
+```
+
+### Mathematical content (separate from Lean status)
+
+For the ascending fold index `k`:
+
+1. If `k = i`, then the strict-swap guard is `i < reverseBitsFin bits i`. Under `hfixed`, this is `i < i`, which is false. The step is therefore the identity at coordinate `i`.
+2. If `k ≠ i`, then the first member of the candidate swap pair is not `i`. Its partner cannot be `i) either: if `reverseBitsFin bits k = i`, involutivity gives `k = reverseBitsFin bits i = i`, contradicting the case assumption. Thus the step preserves coordinate `i`.
+
+Applying the single-coordinate fold-preservation lemma yields the fixed-coordinate result. This argument is local to fixed points; it does not prove the non-fixed transposition case or the global pointwise permutation theorem.
+
+### Load-bearing fold lemma signature check
+
+The actual source signature of `reverseBitsSwapFold_preserves_coordinate_of_steps` is the single-coordinate, no-selection form:
+
+```lean
+(hpres : ∀ k ∈ indices, ∀ current,
+  step current k i = current i) :
+(indices.foldl step state) i = state i
+```
+
+The two-coordinate/selected-index contract belongs to `reverseBitsSwapFold_single_selected_coordinate`. This confirms that the fixed-point proof's `intro k hk current` matches the actual binder sequence. The hypothesis orientation is `reverseBitsFin bits i = i`, matching the proof's `simpa [hfixed] using hki`. The strict-guard simplification also compiled as written.
+
+### Fixed-point verification receipt
+
+Formal Verification Attestation run: `53090239095`.
+
+Verified source commit: `e8328bbe5e87eb9ea41d9a24db42788ece139618`.
+
+- All fifteen declared Lean roots built successfully, including `TSCP.Formal.DEEPALI.Radix2DITSwap`.
+- Kernel audit enumerated 1,071 environment constants.
+- The new theorem was present as `TSCP.Formal.DEEPALI.Radix2DIT.reverseBitsSwapLoop_fixed_coordinate`.
+- Its classifier result is **`classical`**, with dependencies `propext, Classical.choice, Quot.sound`. This is not a foundational-only declaration; the classification is preserved explicitly.
+- Source census: 155 theorems; 50 clean, 56 foundational-only, 49 classical, zero project-axiom, zero sorry-dependent.
+- Expected-gaps gate passed; receipt, SHA256 evidence, and provenance attestation were generated and uploaded.
+- Receipt artifact ID: `18382236354`; uploaded ZIP SHA256: `d613f2b8329211cae33cd380c6c523fd3801f317132a1e45fb3ccd915c4210e2`.
+- Lean source file SHA256 in the receipt: `4f60370d5d974a002a9120fd77a65c4d4894d1c0a556e71f2927297523273001`.
+
+This receipt is distinct from run `53086063913`, which verifies commit `8acd98e1aae8214168cad04b1245e34f4e8a7744` and does not cover this new theorem. The new receipt covers the fixed-point declaration at `e8328bbe`; it does not cover later commits or the global pointwise bit-reversal theorem.
+
+## Status update
+
+**Fixed-point theorem compiled and kernel-audited at its exact source commit; mathematical argument recorded separately; audit classification remains classical.** The non-fixed branch and global pointwise theorem remain open.
