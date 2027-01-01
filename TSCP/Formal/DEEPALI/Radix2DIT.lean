@@ -463,7 +463,7 @@ theorem natTrailingZeros_pow_two (bits : Nat) :
       have hne : 2 * 2 ^ bits ≠ 0 := by positivity
       have hmod : (2 * 2 ^ bits) % 2 = 0 := by simp
       have hdiv : (2 * 2 ^ bits) / 2 = 2 ^ bits := by simp
-      rw [Nat.trailingZeros_def, if_neg hne, if_pos hmod, hdiv, ih]
+      simp [Nat.trailingZeros_def, hne, hmod, hdiv, ih]
 
 /-- If a power-of-two transform length is representable in a fixed-width
 unsigned word, the Nat view of that word reports the same trailing-zero
