@@ -411,7 +411,7 @@ theorem reverseBitsSwapStepWord_eq_reverseBitsSwapStep
     reverseBitsSwapStepWord width bits hbits state i =
       reverseBitsSwapStep bits state i := by
   simp [reverseBitsSwapStepWord, reverseBitsSwapStep,
-    reverseBitsFinWord_eq_reverseBitsFin, reverseBitsFin_val]
+    reverseBitsFinWord_eq_reverseBitsFin, reverseBitsFin_val] <;> rfl
 
 /-- Ascending-index swap fold driven by the word-width reversal helper. -/
 def reverseBitsSwapLoopWord {α : Type}
@@ -429,11 +429,11 @@ theorem reverseBitsSwapLoopWord_eq_reverseBitsSwapLoop
     reverseBitsSwapLoopWord width bits hbits state =
       reverseBitsSwapLoop bits state := by
   have hstep :
-      reverseBitsSwapStepWord width bits hbits =
-        reverseBitsSwapStep bits := by
+      reverseBitsSwapStepWord (α := α) width bits hbits =
+        reverseBitsSwapStep (α := α) bits := by
     funext current i
     exact reverseBitsSwapStepWord_eq_reverseBitsSwapStep
-      width bits hbits current i
+      (α := α) width bits hbits current i
   change
     (List.finRange (2 ^ bits)).foldl
       (reverseBitsSwapStepWord width bits hbits) state =
