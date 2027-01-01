@@ -215,3 +215,22 @@ For commit `c2bb7b7`:
 A draft work-record PR was opened as #136. It is not merged. Its base comparison reports 194 commits and 38 changed files, so the PR is not to be treated as a narrowly scoped review diff or merge candidate; no merge/release/tag action is authorized or implied.
 
 The failed `eae2518` and `b1368d7` runs remain separate failed evidence entries with no receipts. Earlier successful receipts remain bound only to their exact source commits. `HOLD — SOUNDNESS OPEN` remains in force.
+
+
+### Exact guard propositions for the explicit-reduction candidate
+
+The source at `c2bb7b7c91a43bdd8aee4a1b1f3db284ce36ca0e` was inspected directly. The two local facts have these exact elaborated proposition shapes as written:
+
+- Higher member in the `i.val < j.val` orientation: `hspec : ¬ j.val < reverseBitsSpec bits j.val`.
+- Higher member in the `j.val < i.val` orientation: `hspec : ¬ i.val < reverseBitsSpec bits i.val`.
+
+The corresponding unfolded step guards are respectively `j.val < (reverseBitsFin bits j).val` and `i.val < (reverseBitsFin bits i).val`. By the source theorem `reverseBitsFin_val`, their right-hand sides rewrite to `reverseBitsSpec bits j.val` and `reverseBitsSpec bits i.val`; therefore the proposition shapes match the supplied `if_neg hspec` rewrite after that rewrite is applied. There is no remaining argument-order or outer-index mismatch in the written propositions. The proof still requires compiler confirmation that the simp invocation applies the rewrite and closes the coordinate equalities.
+
+The three-attempt history is now explicitly distinguished:
+1. `eae2518`: ordinary `simp [reverseBitsSwapStep, hspec]` failed in the identity branches.
+2. `b1368d7`: the same simplifier plus the rewrite `reverseBitsFin_val` still failed with `simp made no progress` at both branches.
+3. `c2bb7b7`: changes the reduction mechanism to `simp only [reverseBitsSwapStep, reverseBitsFin_val, if_neg hspec]`; this is the first candidate that supplies the false-conditional rewrite explicitly. It is not yet formally verified.
+
+For `c2bb7b7`, the Rust Prover Server run `53097043789` completed successfully, and the staging/receipt-check workflows `53097043865` and `53097043804` completed successfully. The GitHub workflow-run lookup for the `pull_request` event and the combined commit status returned no formal-attestation run/check for this SHA. Thus no formal Lean build, kernel audit, or receipt has yet been observed for `c2bb7b7`; do not infer one from the other passing workflows. The exact hspec shapes above are source inspection, not compiler evidence.
+
+PR #136 remains draft and unmerged. Its comparison against `master` spans 194 commits and 38 files; any future merge-readiness review must be separate from the formal soundness gate. No merge, release, tag, or soundness promotion has occurred.
