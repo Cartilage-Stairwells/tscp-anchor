@@ -29,6 +29,24 @@ def reverseBitsSpec : Nat → Nat → Nat
   | bits + 1, input =>
       2 ^ bits * (input % 2) + reverseBitsSpec bits (input / 2)
 
+/-- Splitting the low-bit reversal specification on an even input
+removes the newly introduced zero low bit. -/
+theorem reverseBitsSpec_even_split (bits input : Nat) :
+    reverseBitsSpec (bits + 1) (2 * input) =
+      reverseBitsSpec bits input := by
+  have hdiv : (2 * input) / 2 = input := by omega
+  have hmod : (2 * input) % 2 = 0 := by omega
+  simp [reverseBitsSpec, hdiv, hmod]
+
+/-- Splitting the low-bit reversal specification on an odd input
+places a one in the new high output position. -/
+theorem reverseBitsSpec_odd_split (bits input : Nat) :
+    reverseBitsSpec (bits + 1) (2 * input + 1) =
+      2 ^ bits + reverseBitsSpec bits input := by
+  have hdiv : (2 * input + 1) / 2 = input := by omega
+  have hmod : (2 * input + 1) % 2 = 1 := by omega
+  simp [reverseBitsSpec, hdiv, hmod]
+
 /-- The loop accumulator consists of the already-consumed prefix, shifted
 left by the number of remaining iterations, plus the reversed consumed
 low-bit prefix. -/
