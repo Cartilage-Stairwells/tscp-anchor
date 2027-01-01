@@ -268,4 +268,26 @@ theorem reverseBitsSwapFold_single_selected_coordinate
               (step state k) j := hresult
           _ = state j := (hpres k (by simp) hks state).2
 
+
+/-- A fixed point of finite bit reversal is unchanged by the complete
+ascending-index swap fold. The iteration at the coordinate itself has a
+false strict guard; every other iteration preserves that coordinate. -/
+theorem reverseBitsSwapLoop_fixed_coordinate
+    {α : Type} (bits : Nat)
+    (state : Fin (2 ^ bits) → α)
+    (i : Fin (2 ^ bits))
+    (hfixed : reverseBitsFin bits i = i) :
+    reverseBitsSwapLoop bits state i = state i := by
+  unfold reverseBitsSwapLoop
+  apply reverseBitsSwapFold_preserves_coordinate_of_steps
+  intro k hk current
+  by_cases hki : k = i
+  · subst k
+    simp [reverseBitsSwapStep, hfixed]
+  · have hkrevi : k ≠ reverseBitsFin bits i := by
+      simpa [hfixed] using hki
+    exact reverseBitsSwapStep_preserves_coordinate
+      bits current i k hki hkrevi
+
+
 end TSCP.Formal.DEEPALI.Radix2DIT
