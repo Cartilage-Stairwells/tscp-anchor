@@ -35,13 +35,17 @@ theorem reverseBitsSwapStep_involutive
     reverseBitsSwapStep bits
       (reverseBitsSwapStep bits state i) i = state := by
   by_cases h : i.val < (reverseBitsFin bits i).val
-  · have hne : i ≠ reverseBitsFin bits i := by
+  · have hspec : i.val < reverseBitsSpec bits i.val := by
+      simpa only [reverseBitsFin_val] using h
+    have hne : i ≠ reverseBitsFin bits i := by
       intro heq
       have hval := congrArg Fin.val heq
       simp at hval
       omega
-    simp [reverseBitsSwapStep, h, swapAt_involutive, hne]
-  · simp [reverseBitsSwapStep, h]
+    simp [reverseBitsSwapStep, hspec, swapAt_involutive, hne]
+  · have hspec : ¬ i.val < reverseBitsSpec bits i.val := by
+      simpa only [reverseBitsFin_val] using h
+    simp [reverseBitsSwapStep, hspec]
 
 /-- At the selected lower index, a guarded reversal step reads the
 previous value at its reversed partner. -/
