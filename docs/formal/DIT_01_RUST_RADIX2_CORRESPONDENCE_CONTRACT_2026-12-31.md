@@ -363,3 +363,27 @@ The generic theorem is specifically about `List.foldl step state`. Its induction
 - Formal Verification Attestation run `53078380134`: still in progress. Disk preparation, pinned elan/toolchain verification, environment identity, pinned dependency fetch, and Mathlib cache fetch completed; **Build all fifteen declared roots** is running. No compilation result or receipt is yet available for this candidate.
 
 **Disposition:** source-level generic lemma contract reviewed; instantiation obligations remain open; no claim that the new lemma has compiled. DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**; overall status remains **HOLD — SOUNDNESS OPEN**. No merge, release, tag, or soundness promotion occurred.
+
+
+
+---
+
+## 15. Formal compile failure and correction record — 2026-12-31
+
+The formal workflow for source candidate `3c59ec269bd5b664a50d5f999842a4da96c51ccc` completed with **FAIL**:
+- Workflow: TSCP Verification Attestation, run `53078380134`.
+- The fifteen-root build reached `TSCP.Formal.DEEPALI.Radix2DITSwap` and failed at line 268.
+- Lean reported an application type mismatch: the induction hypothesis expected the tail preservation hypothesis before the selected-step contract, but the call supplied `hselected` first.
+- Therefore no kernel audit, expected-gaps gate, attestation, or formal receipt was produced for that candidate.
+
+The source call was corrected in commit `474e49717c958ea1791ce09dd622592c75309d0b` by changing the induction-hypothesis argument order to `hpresrest hselected`. This is a narrow proof-script correction; it does not change the theorem statement or crypto behavior.
+
+Fresh workflows for `474e49717c958ea1791ce09dd622592c75309d0b` have started:
+- TSCP Verification Attestation: run `53078904039`.
+- Verify Receipts: run `53078904019`.
+- Rust Prover Server: run `53078904013`.
+- DEEP-ALI Staging Verification: run `53078903973`.
+
+At the time of this record all four were still in progress; the formal job had not yet reached the Lean root build. No compiled result is claimed for the corrected candidate.
+
+**Disposition:** the prior candidate's formal failure is retained, not overwritten. The corrected candidate is pending fresh CI. DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**; overall status remains **HOLD — SOUNDNESS OPEN**.
