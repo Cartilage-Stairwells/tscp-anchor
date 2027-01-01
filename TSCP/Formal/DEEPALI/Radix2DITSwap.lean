@@ -160,7 +160,7 @@ theorem reverseBitsSwapStep_preserves_coordinate
       _ = reverseBitsFin bits i := congrArg (reverseBitsFin bits) h
   by_cases hguard : k.val < (reverseBitsFin bits k).val
   · exact reverseBitsSwapStep_other bits state k i hguard
-      hki.symm hrev
+      hki.symm hrev.symm
   · simp [reverseBitsSwapStep, hguard]
 
 /-- A finite list of guarded steps whose indices all avoid the reversal
