@@ -76,7 +76,7 @@ run_cmd do
 -- Diagnostic coverage check for the two source declarations currently missed
 -- by the TSCP-prefixed environment census. Keep these explicit until their
 -- full names and axiom dependencies have been observed in CI.
-#check reverseBitsSwapFold_preserves_coordinate_of_steps
-#check reverseBitsSwapFold_single_selected_coordinate
-#print axioms reverseBitsSwapFold_preserves_coordinate_of_steps
-#print axioms reverseBitsSwapFold_single_selected_coordinate
+#check TSCP.Formal.DEEPALI.Radix2DIT.reverseBitsSwapFold_preserves_coordinate_of_steps
+#check TSCP.Formal.DEEPALI.Radix2DIT.reverseBitsSwapFold_single_selected_coordinate
+#print axioms TSCP.Formal.DEEPALI.Radix2DIT.reverseBitsSwapFold_preserves_coordinate_of_steps
+#print axioms TSCP.Formal.DEEPALI.Radix2DIT.reverseBitsSwapFold_single_selected_coordinate
