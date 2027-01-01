@@ -143,3 +143,41 @@ DIT-01 is complete only when all of the following are true:
 - The receipt and attestation are retained with exact commit and artifact digests.
 
 Until those gates pass, disposition remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**.
+
+
+---
+
+## 9. Append-only verification checkpoint — 2026-12-31 / commit `cdc7183`
+
+This section records the CI result without changing the acceptance criteria above.
+
+**Verified source state**
+- Repository: `Cartilage-Stairwells/tscp-anchor`
+- Branch: `staging/proving-system-completion-2026-12-31`
+- Commit: `cdc71837fb281389c069a3eb670225bdbb212270`
+- Added declarations in `TSCP/Formal/DEEPALI/Radix2DITSwap.lean`: `reverseBitsSwapStep_injective` and `reverseBitsSwapLoop_injective`.
+- The loop theorem establishes injectivity/reversibility of the finite ascending-index fold. It does **not** establish the fold's pointwise equality with `reverseBitsFin`.
+
+**CI result — all four workflows passed**
+- `TSCP Verification Attestation`: run `53074684061`, PASS.
+- `Rust Prover Server`: run `53074684048`, PASS (formatting, Clippy, debug workspace tests, release workspace tests).
+- `DEEP-ALI Staging Verification`: run `53074684000`, PASS.
+- `Verify Receipts`: run `53074684012`, PASS.
+
+The formal attestation built all fifteen declared roots, including `TSCP.Formal.DEEPALI.Radix2DITSwap`. It then audited **1,066 TSCP-prefixed constants** from the elaborated Lean environment. The source-declaration census reconciled with the audited environment and the expected-gaps gate passed. The checked-in manifest at this commit has `sorryAx_allowed: []` and `project_axioms: {}`; consequently the passing G1/G2 gates establish no `sorryAx`-dependent or TSCP project-axiom-dependent theorem/definition/axiom declarations in this audited scope. This statement is limited to the declared roots and audit implementation at this commit.
+
+**Retained evidence**
+- Verification artifact ID: `18376190082`
+- Artifact: `tscp-verification-receipt-cdc71837fb281389c069a3eb670225bdbb212270`
+- Uploaded artifact SHA-256: `456e56bcdc975d1e8ef4f09d3e72ea97ce1c329ede2ed94e20288c3fe4672403`
+- Build-provenance attestation: [GitHub attestation 89632983](https://github.com/Cartilage-Stairwells/tscp-anchor/attestations/89632983)
+- Sigstore transparency entry: [Rekor log index 4682998270](https://search.sigstore.dev?logIndex=4682998270)
+- Formal source SHA-256 values were emitted into the retained artifact; the `Radix2DITSwap.lean` digest recorded by the workflow was `b50a113db6c5b9ad55827a37caa53164ba2d51a25bdfaa45f64ab8537331a4b7`.
+
+**Clarified remaining obligations**
+1. Prove `reverseBitsSwapLoop` pointwise equals the `reverseBitsFin` permutation. Injectivity alone is insufficient.
+2. Bridge the fixed-width Lean loop to Rust's actual `usize` width, `n.trailing_zeros()`, and the power-of-two slice-length bound. The current `reverseBitsLoopBitVec_eq_bitVecReverse` theorem models a word whose width equals the number of reversal steps; it is not yet the full `usize` correspondence.
+3. Prove the butterfly-stage invariant and exact loop-control/bounds correspondence.
+4. Connect the completed unnormalized transform to `InverseFFT.lean`, then discharge the BabyBear root-construction and normalization implementation obligations.
+
+**Disposition:** the formal corpus/audit gates are green at `cdc7183`; DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**. Overall TSCP disposition remains **HOLD — SOUNDNESS OPEN**. No merge, release, tag, or soundness promotion occurred.
