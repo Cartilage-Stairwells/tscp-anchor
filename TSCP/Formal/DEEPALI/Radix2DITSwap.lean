@@ -11,6 +11,38 @@ a separate obligation; defining the fold does not discharge its invariant.
 
 namespace TSCP.Formal.DEEPALI.Radix2DIT
 
+/-- Exchanging two distinct positions twice restores the original state. -/
+theorem swapAt_involutive
+    {α : Type} {n : Nat}
+    (state : Fin n → α) (i j : Fin n) (hij : i ≠ j) :
+    swapAt (swapAt state i j) i j = state := by
+  funext k
+  by_cases hki : k = i
+  · subst k
+    simp [swapAt]
+  · by_cases hkj : k = j
+    · subst k
+      simp [swapAt, hij, hij.symm]
+    · simp [swapAt, hki, hkj]
+
+/-- A guarded bit-reversal iteration is an involution when replayed
+at the same index: it either performs the same transposition twice or
+leaves the state unchanged both times. -/
+theorem reverseBitsSwapStep_involutive
+    {α : Type} (bits : Nat)
+    (state : Fin (2 ^ bits) → α)
+    (i : Fin (2 ^ bits)) :
+    reverseBitsSwapStep bits
+      (reverseBitsSwapStep bits state i) i = state := by
+  by_cases h : i.val < (reverseBitsFin bits i).val
+  · have hne : i ≠ reverseBitsFin bits i := by
+      intro heq
+      have hval := congrArg Fin.val heq
+      simp at hval
+      omega
+    simp [reverseBitsSwapStep, h, swapAt_involutive, hne]
+  · simp [reverseBitsSwapStep, h]
+
 /-- At the selected lower index, a guarded reversal step reads the
 previous value at its reversed partner. -/
 theorem reverseBitsSwapStep_left
