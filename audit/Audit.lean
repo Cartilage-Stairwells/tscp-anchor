@@ -27,12 +27,13 @@ import TSCP.Formal.Evidence.ManifestBinding
 import TSCP.Formal.Examples.NormalizationBridge
 import TSCP.Formal.Examples.PropositionalKernel
 import TSCP.Formal.Montgomery
+import TSCP.Formal.NTTFull
 import TSCP.Formal.NTTStage
 import TSCP.Formal.ReviewerSemantics
-import TSCP.Formal.NTTFull
 import TSCP.Formal.DEEPALI.PolynomialReduction
 import TSCP.Formal.DEEPALI.InverseFFT
 import TSCP.Formal.DEEPALI.Radix2DIT
+import TSCP.Formal.DEEPALI.Radix2DITSwap
 import Lean.Elab.Command
 
 open Lean Elab Command in
