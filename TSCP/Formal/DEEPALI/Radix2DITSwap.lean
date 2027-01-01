@@ -321,9 +321,7 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
         have hguard : ¬ j.val < (reverseBitsFin bits j).val := by
           rw [hji]
           omega
-        have hspec : ¬ j.val < reverseBitsSpec bits j.val := by
-          simpa only [reverseBitsFin_val] using hguard
-        constructor <;> simp only [reverseBitsSwapStep, reverseBitsFin_val, if_neg hspec]
+        constructor <;> simp only [reverseBitsSwapStep, if_neg hguard]
       · have hki : k ≠ i := by
           intro heq
           exact hksel heq
@@ -355,9 +353,7 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
       · subst k
         have hguard : ¬ i.val < (reverseBitsFin bits i).val := by
           simpa [j] using hlt
-        have hspec : ¬ i.val < reverseBitsSpec bits i.val := by
-          simpa only [reverseBitsFin_val] using hguard
-        constructor <;> simp only [reverseBitsSwapStep, reverseBitsFin_val, if_neg hspec]
+        constructor <;> simp only [reverseBitsSwapStep, if_neg hguard]
       · have hkj : k ≠ j := by
           intro heq
           exact hksel heq
