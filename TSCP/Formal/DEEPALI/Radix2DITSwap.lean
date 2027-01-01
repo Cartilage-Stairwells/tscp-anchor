@@ -19,7 +19,7 @@ theorem swapAt_involutive
   funext k
   by_cases hki : k = i
   · subst k
-    simp [swapAt]
+    simp [swapAt, hij, hij.symm]
   · by_cases hkj : k = j
     · subst k
       simp [swapAt, hij, hij.symm]
