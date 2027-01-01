@@ -276,3 +276,43 @@ A source inspection distinguished the bounded DEEP-ALI→FRI route from the lega
 No crypto-behavior change was made. Any change to admission/rejection behavior remains subject to the existing explicit-authorization rule.
 
 **Disposition:** the bounded caller has an inspectable (2^{27}) field-shape gate. The unbounded caller has an open caller-boundary obligation. DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**; overall status remains **HOLD — SOUNDNESS OPEN**.
+
+
+---
+
+## 13. Source-level DIT loop-control decomposition — 2027-01-01
+
+Inspected `crates/oracle-layer/src/fft.rs` at the staging head (source blob `4d20508c3ff2d3dcdd979193aace1d0cb338214d`). This records the exact imperative loop obligations for the future Lean model.
+
+**Entry and bit-reversal loop**
+- `fft` asserts `n.is_power_of_two()`; `fft_in_place` returns immediately for `n <= 1`.
+- For `n >= 2`, `log_n = n.trailing_zeros()`, then `i` traverses `0..n`.
+- `reverse_bits(i, log_n)` consumes exactly `log_n` low bits. The swap occurs only when `j > i`.
+- The Rust unit tests compare this helper with `usize::reverse_bits()` at every width from zero through `usize::BITS`, and exhaustively check the permutation/involution property for widths through 12. These are executable regression tests, not a proof of the production loop's global state effect.
+
+**Butterfly loop**
+- Initial `len = 2`; loop condition is `len <= n`.
+- Each stage sets `exp = n / len`, `omega_len = omega.exp_u64(exp)`, and `half = len / 2`.
+- `start` traverses blocks in increments of `len`; `k` traverses `0..half`.
+- Each iteration reads `u = a[start+k]` and `v = a[start+k+half] * w` before either destination is written, then writes `u+v` and `u-v`; `w) advances by multiplication with `omega_len`.
+- After the stage, `len <<= 1`.
+
+**Arithmetic consequences under the bounded BabyBear caller contract**
+For (n=2^m), (2le nle2^{27}):
+1. `trailing_zeros(n) = m), with (mle27).
+2. The stage lengths are exactly (2^1,2^2,ldots,2^m). After the last stage, the next length is (2^{m+1}>n), so the loop terminates without machine-word overflow.
+3. At a stage of length (L=2^s), (Lmid n); starts are (0,L,ldots,n-L), so every block is wholly within ([0,n)), and the next start is exactly (n).
+4. For each block, (0le k<L/2) implies both (start+k<n) and (start+k+L/2<n).
+5. The (m)-bit reversal accumulator remains below (2^m=n), so it also remains far below the `usize` width limit on supported Rust targets.
+
+These are arithmetic facts to encode and prove, not substitutes for the stage-value induction.
+
+**Scope warning**
+The arithmetic consequences above depend on the bounded BabyBear caller precondition (nle2^{27}). The generic `Radix2Interpolator::fft` itself only checks power-of-two shape; it does not enforce this field-specific ceiling. Section 12's unbounded-caller finding therefore remains open.
+
+**Next proof split**
+- First prove the bit-reversal state permutation and the stage-independent index/bounds facts.
+- Then prove one-stage preservation of the stated DFT decomposition invariant, including the even/odd split and twiddle identity.
+- Finally compose all (m) stages and the separate IFFT normalization/root obligations.
+
+No source code or cryptographic behavior changed. DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**; overall status remains **HOLD — SOUNDNESS OPEN**.
