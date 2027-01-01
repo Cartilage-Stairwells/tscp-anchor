@@ -296,11 +296,11 @@ mod tests {
             let actual = Radix2Interpolator::fft(&coeffs, omega);
             assert_eq!(actual.len(), n);
 
-            for k in 0..n {
+            for (k, actual_value) in actual.iter().enumerate() {
                 let point = omega.exp_u64(k as u64);
                 let expected = Radix2Interpolator::evaluate_coeffs(&coeffs, point);
                 assert_eq!(
-                    actual[k], expected,
+                    *actual_value, expected,
                     "natural-order FFT evaluation mismatch: n={n}, k={k}"
                 );
             }
@@ -313,12 +313,7 @@ mod tests {
             let omega = omega_for_size(n);
             let coeffs = deterministic_coefficients(n, 97 + n as u64);
             let evaluations: Vec<F> = (0..n)
-                .map(|k| {
-                    Radix2Interpolator::evaluate_coeffs(
-                        &coeffs,
-                        omega.exp_u64(k as u64),
-                    )
-                })
+                .map(|k| Radix2Interpolator::evaluate_coeffs(&coeffs, omega.exp_u64(k as u64)))
                 .collect();
 
             let recovered = Radix2Interpolator::ifft(&evaluations, omega);
@@ -361,5 +356,4 @@ mod tests {
     fn public_ifft_rejects_empty_input() {
         let _ = Radix2Interpolator::ifft::<F>(&[], F::ONE);
     }
-
 }
