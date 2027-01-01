@@ -181,3 +181,28 @@ The formal attestation built all fifteen declared roots, including `TSCP.Formal.
 4. Connect the completed unnormalized transform to `InverseFFT.lean`, then discharge the BabyBear root-construction and normalization implementation obligations.
 
 **Disposition:** the formal corpus/audit gates are green at `cdc7183`; DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**. Overall TSCP disposition remains **HOLD — SOUNDNESS OPEN**. No merge, release, tag, or soundness promotion occurred.
+
+
+---
+
+## 10. Swap-pair selection lemma inventory
+
+A source review at the staging head confirms that the finite reversal model already proves more than injectivity of the individual step:
+
+- `reverseBitsFin_involutive`: the finite reversal map is an involution.
+- `reverseBitsFin_pair_selection_exactly_once`: for a non-fixed index, exactly one of the two members of its reversal pair satisfies the strict ascending-index guard.
+- `reverseBitsSwapStep_left`, `reverseBitsSwapStep_right`, and `reverseBitsSwapStep_other`: a selected step exchanges the two pair values and leaves every other coordinate unchanged.
+- `reverseBitsSwapStep_involutive` and `reverseBitsSwapLoop_injective`: each guarded step and the complete finite fold are reversible/injective.
+
+These are compiled in the passing fifteen-root CI build recorded in section 9. They close the *local pair-selection* obligation at the finite mathematical-model level. They do not yet prove the global fold action.
+
+**Remaining proof gap, stated precisely:** show that the composition
+`(List.finRange (2 ^ bits)).foldl (reverseBitsSwapStep bits) state`
+maps every output coordinate `i` to the original coordinate `reverseBitsFin bits i`. The proof must account for all intervening fold iterations, not just the two candidate indices. A viable next decomposition is:
+1. establish that a guarded step at index `k` leaves coordinate `i` unchanged whenever `k ≠ i` and `k ≠ reverseBitsFin bits i`, using reversal involution;
+2. use pair-selection uniqueness to identify the single effective transposition affecting coordinate `i`;
+3. lift that coordinate-local fold invariant over `List.finRange`.
+
+Do not mark the permutation theorem complete until the coordinate-local fold lemma itself compiles and the full theorem is derived from it.
+
+**No new proof claim is introduced by this inventory.** This is a source-level proof-obligation refinement only; the prior CI result remains attached to commit `cdc7183`, not to this documentation-only commit.
