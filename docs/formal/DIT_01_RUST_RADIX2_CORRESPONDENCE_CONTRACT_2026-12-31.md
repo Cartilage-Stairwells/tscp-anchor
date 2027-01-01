@@ -248,3 +248,31 @@ This checkpoint records the corrected coordinate-preservation proof and its exac
 3. Complete the Rust `usize`/slice-length/loop-control correspondence, butterfly-stage invariant, and inverse normalization/root-construction bridges listed in sections 3–7.
 
 **Disposition:** formal corpus and audit gates are green at this exact commit. DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**; overall status remains **HOLD — SOUNDNESS OPEN**. No merge, release, tag, or soundness promotion occurred.
+
+
+---
+
+## 12. Append-only caller-boundary finding — 2027-01-01
+
+A source inspection distinguished the bounded DEEP-ALI→FRI route from the legacy/unbounded route. This is a newly recorded implementation precondition gap, not a code change.
+
+**Bounded route evidence**
+- `domain_shape_ok(n)` requires `n >= 2`, `n.is_power_of_two()`, and `n.trailing_zeros() <= MAX_TWO_ADICITY`.
+- `MAX_TWO_ADICITY = 27`.
+- `codeword_domain_for` returns a size only when `domain_shape_ok` accepts the derived codeword domain.
+- The bounded prover derives its domain through `codeword_domain_for`; the verifier repeats the field-shape admission before canonical-domain allocation.
+
+**Unbounded route finding**
+- `deep_ali_fri_prove` derives `n = quotient_coeffs.len().next_power_of_two().max(2)`, pads to that length, then calls `primitive_root(n)`, `Radix2Interpolator::fft`, and `two_adic_domain(n)`.
+- This route does not call `domain_shape_ok` or otherwise enforce `n <= 2^{27}` before deriving the root and allocating the domain.
+- `primitive_root` documents the (2^{27}) ceiling but enforces only `debug_assert!(n.is_power_of_two() && n >= 2)`; that assertion does not enforce the field ceiling and is absent in release builds.
+- Consequently, the (2^{27}) field-domain bound is established for the bounded route, not for every caller of the shared FFT implementation. The unbounded route's supported-input precondition is not established by this source path.
+
+**Required resolution before claiming end-to-end correspondence**
+1. Establish and enforce a trusted input/domain bound for `deep_ali_fri_prove`, or prove that all reachable callers supply a quotient length whose padded domain is at most (2^{27}).
+2. Include the bound in the Rust-to-Lean theorem assumptions; do not infer it from a comment or debug assertion.
+3. Preserve the distinction between a proof of the generic FFT routine under a stated precondition and proof that each production caller satisfies that precondition.
+
+No crypto-behavior change was made. Any change to admission/rejection behavior remains subject to the existing explicit-authorization rule.
+
+**Disposition:** the bounded caller has an inspectable (2^{27}) field-shape gate. The unbounded caller has an open caller-boundary obligation. DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**; overall status remains **HOLD — SOUNDNESS OPEN**.
