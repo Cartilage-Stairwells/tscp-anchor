@@ -194,7 +194,7 @@ theorem reverseBitsFin_even_split (bits : Nat)
   calc
     reverseBitsSpec (bits + 1) input.val =
         reverseBitsSpec (bits + 1) (2 * (input.val / 2)) := by
-          rw [hdecomp]
+          conv_lhs => rw [hdecomp]
     _ = reverseBitsSpec bits (input.val / 2) :=
       reverseBitsSpec_even_split bits (input.val / 2)
 
@@ -219,7 +219,7 @@ theorem reverseBitsFin_odd_split (bits : Nat)
   calc
     reverseBitsSpec (bits + 1) input.val =
         reverseBitsSpec (bits + 1) (2 * (input.val / 2) + 1) := by
-          rw [hdecomp]
+          conv_lhs => rw [hdecomp]
     _ = 2 ^ bits + reverseBitsSpec bits (input.val / 2) :=
       reverseBitsSpec_odd_split bits (input.val / 2)
 
