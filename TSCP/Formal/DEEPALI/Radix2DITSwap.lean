@@ -380,4 +380,20 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
         · exact reverseBitsSwapStep_preserves_coordinate
             bits current j k hkj hkrevj
 
+
+/-- The complete ascending-index swap fold implements finite low-bit
+reversal at every coordinate. This packages the fixed-point and
+non-fixed-coordinate cases into the exact permutation semantics needed
+by the next DIT correspondence layer. -/
+theorem reverseBitsSwapLoop_correct
+    {α : Type} (bits : Nat)
+    (state : Fin (2 ^ bits) → α)
+    (i : Fin (2 ^ bits)) :
+    reverseBitsSwapLoop bits state i =
+      state (reverseBitsFin bits i) := by
+  by_cases hfixed : reverseBitsFin bits i = i
+  · rw [hfixed]
+    exact reverseBitsSwapLoop_fixed_coordinate bits state i hfixed
+  · exact reverseBitsSwapLoop_nonfixed_coordinate bits state i hfixed
+
 end TSCP.Formal.DEEPALI.Radix2DIT
