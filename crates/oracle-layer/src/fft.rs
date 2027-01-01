@@ -270,4 +270,96 @@ mod tests {
             );
         }
     }
+
+    // Independent O(n^2) oracle coverage for the complete radix-2 DIT path.
+    // This is deliberately separate from the bit-reversal permutation tests
+    // above: it checks natural-order evaluations, all twiddle stages, and the
+    // inverse normalization together against direct polynomial evaluation.
+    fn omega_for_size(n: usize) -> F {
+        assert!(n.is_power_of_two() && n <= (1usize << 27));
+        let g = F::from_u64(31);
+        let exp = (F::ORDER_U64 - 1) / n as u64;
+        g.exp_u64(exp)
+    }
+
+    fn deterministic_coefficients(n: usize, seed: u64) -> Vec<F> {
+        (0..n)
+            .map(|i| F::from_u64((seed + 17 * i as u64 + 3) % 1009))
+            .collect()
+    }
+
+    #[test]
+    fn radix2_fft_matches_direct_horner_for_every_small_stage_count() {
+        for n in [1usize, 2, 4, 8, 16, 32, 64] {
+            let omega = omega_for_size(n);
+            let coeffs = deterministic_coefficients(n, 41 + n as u64);
+            let actual = Radix2Interpolator::fft(&coeffs, omega);
+            assert_eq!(actual.len(), n);
+
+            for k in 0..n {
+                let point = omega.exp_u64(k as u64);
+                let expected = Radix2Interpolator::evaluate_coeffs(&coeffs, point);
+                assert_eq!(
+                    actual[k], expected,
+                    "natural-order FFT evaluation mismatch: n={n}, k={k}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn radix2_ifft_recovers_coefficients_across_small_domain_sizes() {
+        for n in [1usize, 2, 4, 8, 16, 32, 64] {
+            let omega = omega_for_size(n);
+            let coeffs = deterministic_coefficients(n, 97 + n as u64);
+            let evaluations: Vec<F> = (0..n)
+                .map(|k| {
+                    Radix2Interpolator::evaluate_coeffs(
+                        &coeffs,
+                        omega.exp_u64(k as u64),
+                    )
+                })
+                .collect();
+
+            let recovered = Radix2Interpolator::ifft(&evaluations, omega);
+            assert_eq!(
+                recovered, coeffs,
+                "inverse FFT must recover coefficients at n={n}"
+            );
+        }
+    }
+
+    #[test]
+    fn radix2_roots_have_exact_order_for_supported_test_sizes() {
+        for n in [1usize, 2, 4, 8, 16, 32, 64] {
+            let omega = omega_for_size(n);
+            assert_eq!(
+                omega.exp_u64(n as u64),
+                F::ONE,
+                "omega^n must equal one for n={n}"
+            );
+            if n > 1 {
+                assert_ne!(
+                    omega.exp_u64((n / 2) as u64),
+                    F::ONE,
+                    "omega must have exact order n={n}"
+                );
+            } else {
+                assert_eq!(omega, F::ONE, "the unique first root is one");
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "fft size must be a power of two")]
+    fn public_fft_rejects_empty_input() {
+        let _ = Radix2Interpolator::fft::<F>(&[], F::ONE);
+    }
+
+    #[test]
+    #[should_panic(expected = "ifft size must be a power of two")]
+    fn public_ifft_rejects_empty_input() {
+        let _ = Radix2Interpolator::ifft::<F>(&[], F::ONE);
+    }
+
 }
