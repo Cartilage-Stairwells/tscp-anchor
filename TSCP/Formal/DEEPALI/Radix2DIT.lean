@@ -315,6 +315,23 @@ theorem reverseBitsLoopBitVec_toNat
       rw [bitVec_reverseStep_toNat width accumulator input hbound]
 
 
+/-- With word width and iteration count kept independent, a zero
+accumulator computes reversal of exactly the requested low-order bits.
+The input need not itself be restricted to the low-bit domain: the loop
+consumes only its lowest `steps` bits. -/
+theorem reverseBitsLoopBitVec_zero_eq_spec
+    (width steps : Nat) (input : BitVec width)
+    (hsteps : steps ≤ width) :
+    (reverseBitsLoopBitVec width steps input
+      (0 : BitVec width)).toNat =
+      reverseBitsSpec steps input.toNat := by
+  have hacc :
+      (0 : BitVec width).toNat < 2 ^ (width - steps) := by
+    simp
+  rw [reverseBitsLoopBitVec_toNat width steps input 0 hsteps hacc]
+  simpa [reverseBitsNat] using
+    (reverseBitsNat_eq_spec steps input.toNat)
+
 /-- Starting the fixed-width loop with a zero accumulator computes the
 bounded Nat reversal specification for every input in the width-sized range. -/
 theorem reverseBitsLoopBitVec_eq_reverseBitsFin
