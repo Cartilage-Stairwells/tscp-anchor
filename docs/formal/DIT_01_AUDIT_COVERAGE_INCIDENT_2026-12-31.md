@@ -234,3 +234,54 @@ The three-attempt history is now explicitly distinguished:
 For `c2bb7b7`, the Rust Prover Server run `53097043789` completed successfully, and the staging/receipt-check workflows `53097043865` and `53097043804` completed successfully. The GitHub workflow-run lookup for the `pull_request` event and the combined commit status returned no formal-attestation run/check for this SHA. Thus no formal Lean build, kernel audit, or receipt has yet been observed for `c2bb7b7`; do not infer one from the other passing workflows. The exact hspec shapes above are source inspection, not compiler evidence.
 
 PR #136 remains draft and unmerged. Its comparison against `master` spans 194 commits and 38 files; any future merge-readiness review must be separate from the formal soundness gate. No merge, release, tag, or soundness promotion has occurred.
+
+
+## Non-fixed coordinate theorem: consolidated identity-branch attempt history
+
+The public statement of `reverseBitsSwapLoop_nonfixed_coordinate` has remained unchanged across the successive identity-branch proof-script attempts. In particular, every candidate retained the same conclusion:
+
+```lean
+reverseBitsSwapLoop bits state i =
+  state (reverseBitsFin bits i)
+```
+
+The failures below are therefore recorded as proof/elaboration failures in the two identity branches, not as changes to the theorem statement or evidence of a mathematical counterexample.
+
+Chronology (source commits abbreviated):
+
+1. `eae2518` — initial ordinary-simp attempt; formal run `53092329381` failed in the two identity branches.
+2. `b1368d7` — supplied the guard in `reverseBitsSpec` form using `reverseBitsFin_val`; formal run `53094627456` failed with `simp made no progress` at both identity branches.
+3. `c2bb7b7` — used `simp only [reverseBitsSwapStep, reverseBitsFin_val, if_neg hspec]`; formal run `53097096853` failed while attempting the guard conversion.
+4. `44d7998` — used direct `if_neg hguard` in `simp only [reverseBitsSwapStep, if_neg hguard]`; formal run `53098325055` failed with `simp made no progress` at both identity branches.
+5. `92ebff4` — returned to ordinary `simp [reverseBitsSwapStep, hguard]`; formal run `53099997034` failed with `simp made no progress` at both identity branches. Its compiler output exposed the exact mismatch: the local hypothesis was `hguard : ¬ ↑j < ↑(reverseBitsFin bits j)`, while the unfolded conditional guard was expressed as `↑j < reverseBitsSpec bits ↑j` (and analogously for `i`).
+6. `c930bbb` — explicitly derives `hguardSpec` using `change` and `exact hguard`, aligning the proposition with the unfolded `reverseBitsSpec` guard before simplification. This is the current candidate; it has not yet reached the Lean build stage at the time of this record update.
+
+The sequence above includes the intermediate `44d7998` candidate as well as the five principal attempts previously summarized in discussion. All six attempts target the same two identity-branch locations; the theorem statement and intended mathematical decomposition are unchanged.
+
+### Current candidate: exact mechanism and pending CI
+
+At `c930bbb04d6b0268c71634470936d137edef621a`, each identity branch contains the explicit conversion:
+
+```lean
+have hguardSpec : ¬ j.val < reverseBitsSpec bits j.val := by
+  change ¬ j.val < (reverseBitsFin bits j).val
+  exact hguard
+constructor <;> simp [reverseBitsSwapStep, hguardSpec]
+```
+
+The other orientation uses `i` in the corresponding positions. The conversion relies on the definitional equality represented by `reverseBitsFin_val`; unlike the earlier attempts, it does not ask `simp` to discover the representation alignment.
+
+Two formal-attestation runs have now been observed for this exact commit:
+
+- Pull-request run `53101183952`, run number 120.
+- Push run `53101177263`, run number 119.
+
+At the latest observation both runs were still in progress, fetching the pinned dependencies. Neither had reached the fifteen-root Lean build. No compiler success or failure is yet established for `c930bbb`; no kernel audit, expected-gaps result, SHA evidence, attestation, or receipt is yet established for it. Other completed supporting workflows are not substitutes for this formal result.
+
+If the current candidate again fails with `simp made no progress`, the next targeted candidate should use a direct conditional rewrite with the aligned proposition, e.g. `rw [reverseBitsSwapStep, if_neg hguardSpec]` (or unfold the step first and then apply `if_neg`). This is a reserved next step, not a change already made to `c930bbb`. If the failure is different, diagnose from the new compiler goal rather than assuming the old guard mismatch persists.
+
+### Unused simp-argument observation
+
+The compiler warning at `Radix2DITSwap.lean:61:36` reports that the simp argument `swapAt` is unused. This warning is separate from the non-fixed theorem's two identity-branch failures. It should be reviewed after the current candidate's build result: inspect the relevant goal/proof state or remove the argument and confirm the lemma still compiles. The warning alone does not establish a soundness defect, but it is evidence that the simplifier may be closing that lemma through a route other than the one its author expected.
+
+No receipt is claimed for `eae2518`, `b1368d7`, `c2bb7b7`, `44d7998`, `92ebff4`, or the still-pending `c930bbb` candidate. Earlier receipts remain bound only to their exact source commits. `HOLD — SOUNDNESS OPEN` remains in force.
