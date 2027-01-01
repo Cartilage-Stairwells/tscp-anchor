@@ -488,7 +488,7 @@ def reverseBitsSwapStepArrayWord {α : Type}
     (state : DITArrayState α (2 ^ bits))
     (i : Fin (2 ^ bits)) : DITArrayState α (2 ^ bits) :=
   let j := reverseBitsFinWord width bits hbits i
-  if i.val < j.val then ditArrayStateSwap state i j else state
+  if i < j then ditArrayStateSwap state i j else state
 
 /-- Mapping the array-backed word step to finite-index functions yields
 the already verified function-state word step. -/
@@ -500,8 +500,10 @@ theorem ditArrayStateToFin_reverseBitsSwapStepArrayWord
       (reverseBitsSwapStepArrayWord width bits hbits state i) =
       reverseBitsSwapStepWord width bits hbits
         (ditArrayStateToFin state) i := by
-  simp [reverseBitsSwapStepArrayWord, reverseBitsSwapStepWord,
-    ditArrayStateToFin_swap]
+  dsimp [reverseBitsSwapStepArrayWord, reverseBitsSwapStepWord]
+  split_ifs with h
+  · exact ditArrayStateToFin_swap state i _
+  · rfl
 
 /-- The array-backed fold that follows the same ascending finite-index
 order as the Rust `for i in 0..n` loop. -/
