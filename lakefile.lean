@@ -11,4 +11,4 @@ lean_lib «TSCP» where
     `TSCP.Formal.Evidence.ManifestBinding, `TSCP.Formal.Core, `TSCP.Formal.Montgomery,
     `TSCP.Formal.ReviewerSemantics, `TSCP.Formal.Butterfly, `TSCP.Formal.NTTStage, `TSCP.Formal.NTTFull,
     `TSCP.Formal.DEEPALI.PolynomialReduction, `TSCP.Formal.DEEPALI.InverseFFT,
-    `TSCP.Formal.DEEPALI.Radix2DIT]
+    `TSCP.Formal.DEEPALI.Radix2DIT, `TSCP.Formal.DEEPALI.Radix2DITSwap]
