@@ -331,7 +331,6 @@ theorem reverseBitsLoopBitVec_eq_reverseBitsFin
         (0 : BitVec bits)).toNat = reverseBitsNat bits input.val := by
     simpa [reverseBitsNat] using hloop
   rw [hloopNat, reverseBitsNat_eq_spec]
-  rfl
 
 /-- The imperative fixed-width loop, initialized at zero, agrees with
 Lean's canonical BitVec reversal on every input in the finite domain. -/
