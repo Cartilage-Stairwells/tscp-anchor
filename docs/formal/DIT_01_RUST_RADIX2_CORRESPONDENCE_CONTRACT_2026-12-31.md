@@ -206,3 +206,45 @@ maps every output coordinate `i` to the original coordinate `reverseBitsFin bits
 Do not mark the permutation theorem complete until the coordinate-local fold lemma itself compiles and the full theorem is derived from it.
 
 **No new proof claim is introduced by this inventory.** This is a source-level proof-obligation refinement only; the prior CI result remains attached to commit `cdc7183`, not to this documentation-only commit.
+
+
+---
+
+## 11. Append-only verification checkpoint — 2027-01-01 / commit `4fcc72a124608759cb681be7e0f45a165403c11e`
+
+This checkpoint records the corrected coordinate-preservation proof and its exact CI evidence. It does not change the DIT-01 acceptance criteria or close the global permutation obligation.
+
+**Verified source state**
+- Repository: `Cartilage-Stairwells/tscp-anchor`
+- Branch: `staging/proving-system-completion-2026-12-31`
+- Commit: `4fcc72a124608759cb681be7e0f45a165403c11e`
+- Corrected the no-swap branch normalization in `reverseBitsSwapStep_preserves_coordinate`; added/retained `reverseBitsSwapFold_preserves_coordinate`.
+- Lean toolchain: `4.33.0-rc2`; Mathlib pinned at `51e6992efd06126df61a496bebf8f49482a4e129`.
+
+**CI result — all four workflows passed**
+- Formal verification attestation: run `53076973041`, PASS; all fifteen declared roots built, kernel-level dependency audit completed, expected-gaps gate passed, evidence attested and receipt uploaded.
+- Rust Prover Server: run `53076972978`, PASS; formatting, Clippy, debug workspace tests, and release workspace tests passed.
+- DEEP-ALI Staging Verification: run `53076972986`, PASS.
+- Verify Receipts: run `53076972989`, PASS.
+
+**Formal audit result**
+- 1,068 TSCP-prefixed environment constants audited.
+- Source theorem census: 152 declarations — 50 clean, 54 foundational-only, 48 classical, 0 project-axiom-dependent, 0 sorry-dependent.
+- Environment contained 0 project axioms.
+- Source census reconciled with the elaborated environment; the expected-gaps gate passed.
+- These results are scoped to the fifteen declared roots, pinned toolchain/dependencies, audit implementation, and exact commit above. The 48 classical declarations remain explicitly classified as classical; this is not a claim that all theorems are constructive.
+- Build completed successfully (8,698 jobs). The swap module compiled.
+
+**Retained evidence**
+- Workflow artifact ID: `18375524430`
+- Artifact name: `tscp-verification-receipt-4fcc72a124608759cb681be7e0f45a165403c11e`
+- Artifact archive SHA-256: `d56d18dbdff35c01304f658521e1c16c86a114217f30734724ad344307ae491a`
+- Formal receipt's `Radix2DITSwap.lean` source SHA-256: `d0c1924f53b0279afb29f3b97729dbe1759119fbb33d185f811f2d1dad550e4a`
+- Receipt reports generated working-tree entries `.lake/config/0/lakefile.olean.trace` (modified), `audit-output.txt` (untracked), and `receipt.md` (untracked); these generated artifacts are not represented as clean-tree evidence.
+
+**Remaining proof obligations**
+1. The new fold-preservation lemma is compiled, but it applies only when all listed indices avoid both the coordinate and its reversal partner. It is not the full `List.finRange` pointwise permutation theorem.
+2. Prove `reverseBitsSwapLoop` maps every coordinate `i` to the original coordinate `reverseBitsFin bits i`.
+3. Complete the Rust `usize`/slice-length/loop-control correspondence, butterfly-stage invariant, and inverse normalization/root-construction bridges listed in sections 3–7.
+
+**Disposition:** formal corpus and audit gates are green at this exact commit. DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**; overall status remains **HOLD — SOUNDNESS OPEN**. No merge, release, tag, or soundness promotion occurred.
