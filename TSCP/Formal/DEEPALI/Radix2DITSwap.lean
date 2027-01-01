@@ -394,4 +394,52 @@ theorem reverseBitsSwapLoop_correct
     exact reverseBitsSwapLoop_fixed_coordinate bits state i hfixed
   · exact reverseBitsSwapLoop_nonfixed_coordinate bits state i hfixed
 
+/-- One guarded swap step whose partner index is computed by the
+fixed-width word loop rather than assumed to be `reverseBitsFin`. -/
+def reverseBitsSwapStepWord {α : Type}
+    (width bits : Nat) (hbits : bits ≤ width)
+    (state : Fin (2 ^ bits) → α)
+    (i : Fin (2 ^ bits)) : Fin (2 ^ bits) → α :=
+  let j := reverseBitsFinWord width bits hbits i
+  if i.val < j.val then swapAt state i j else state
+
+/-- The word-width-backed step is extensionally the canonical finite step. -/
+theorem reverseBitsSwapStepWord_eq_reverseBitsSwapStep
+    {α : Type} (width bits : Nat) (hbits : bits ≤ width)
+    (state : Fin (2 ^ bits) → α)
+    (i : Fin (2 ^ bits)) :
+    reverseBitsSwapStepWord width bits hbits state i =
+      reverseBitsSwapStep bits state i := by
+  simp [reverseBitsSwapStepWord, reverseBitsFinWord_eq_reverseBitsFin]
+
+/-- Ascending-index swap fold driven by the word-width reversal helper. -/
+def reverseBitsSwapLoopWord {α : Type}
+    (width bits : Nat) (hbits : bits ≤ width)
+    (state : Fin (2 ^ bits) → α) : Fin (2 ^ bits) → α :=
+  (List.finRange (2 ^ bits)).foldl
+    (reverseBitsSwapStepWord width bits hbits) state
+
+/-- Replacing the canonical partner index with the word-loop-backed
+index leaves every guarded swap iteration, and therefore the fold,
+unchanged. -/
+theorem reverseBitsSwapLoopWord_eq_reverseBitsSwapLoop
+    {α : Type} (width bits : Nat) (hbits : bits ≤ width)
+    (state : Fin (2 ^ bits) → α) :
+    reverseBitsSwapLoopWord width bits hbits state =
+      reverseBitsSwapLoop bits state := by
+  simp [reverseBitsSwapLoopWord, reverseBitsSwapLoop,
+    reverseBitsSwapStepWord, reverseBitsFinWord_eq_reverseBitsFin]
+
+/-- The complete word-width-backed swap loop implements finite low-bit
+reversal at every coordinate. The remaining source refinement is from
+this function-state model to Rust's mutable-slice `swap`. -/
+theorem reverseBitsSwapLoopWord_correct
+    {α : Type} (width bits : Nat) (hbits : bits ≤ width)
+    (state : Fin (2 ^ bits) → α)
+    (i : Fin (2 ^ bits)) :
+    reverseBitsSwapLoopWord width bits hbits state i =
+      state (reverseBitsFin bits i) := by
+  rw [reverseBitsSwapLoopWord_eq_reverseBitsSwapLoop]
+  exact reverseBitsSwapLoop_correct bits state i
+
 end TSCP.Formal.DEEPALI.Radix2DIT
