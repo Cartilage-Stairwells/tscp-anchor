@@ -140,4 +140,53 @@ theorem reverseBitsSwapLoop_injective
         exact reverseBitsSwapStep_injective bits i hmid
   exact hfold (List.finRange (2 ^ bits))
 
+
+/-- A guarded step at an index outside the reversal pair of i leaves
+coordinate i unchanged. The second exclusion is transported through
+the involution of reverseBitsFin. -/
+theorem reverseBitsSwapStep_preserves_coordinate
+    {α : Type} (bits : Nat)
+    (state : Fin (2 ^ bits) → α)
+    (i k : Fin (2 ^ bits))
+    (hki : k ≠ i)
+    (hkrevi : k ≠ reverseBitsFin bits i) :
+    (reverseBitsSwapStep bits state k) i = state i := by
+  have hrev : reverseBitsFin bits k ≠ i := by
+    intro h
+    apply hkrevi
+    calc
+      k = reverseBitsFin bits (reverseBitsFin bits k) :=
+        (reverseBitsFin_involutive bits k).symm
+      _ = reverseBitsFin bits i := congrArg (reverseBitsFin bits) h
+  by_cases hguard : k.val < (reverseBitsFin bits k).val
+  · exact reverseBitsSwapStep_other bits state k i hguard
+      hki.symm hrev
+  · simp [reverseBitsSwapStep, hguard]
+
+/-- A finite list of guarded steps whose indices all avoid the reversal
+pair of coordinate i leaves that coordinate unchanged. This is the
+coordinate-local fold invariant needed to isolate the unique effective
+transposition in finRange. -/
+theorem reverseBitsSwapFold_preserves_coordinate
+    {α : Type} (bits : Nat)
+    (indices : List (Fin (2 ^ bits)))
+    (state : Fin (2 ^ bits) → α)
+    (i : Fin (2 ^ bits))
+    (havoid : ∀ k ∈ indices,
+      k ≠ i ∧ k ≠ reverseBitsFin bits i) :
+    (indices.foldl (reverseBitsSwapStep bits) state) i = state i := by
+  induction indices generalizing state with
+  | nil =>
+      rfl
+  | cons k rest ih =>
+      simp only [List.foldl_cons]
+      have hk := havoid k (by simp)
+      have hrest : ∀ q ∈ rest,
+          q ≠ i ∧ q ≠ reverseBitsFin bits i := by
+        intro q hq
+        exact havoid q (by simp [hq])
+      rw [ih (reverseBitsSwapStep bits state k) hrest]
+      exact reverseBitsSwapStep_preserves_coordinate
+        bits state i k hk.1 hk.2
+
 end TSCP.Formal.DEEPALI.Radix2DIT
