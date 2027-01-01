@@ -387,3 +387,55 @@ Fresh workflows for `474e49717c958ea1791ce09dd622592c75309d0b` have started:
 At the time of this record all four were still in progress; the formal job had not yet reached the Lean root build. No compiled result is claimed for the corrected candidate.
 
 **Disposition:** the prior candidate's formal failure is retained, not overwritten. The corrected candidate is pending fresh CI. DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**; overall status remains **HOLD — SOUNDNESS OPEN**.
+
+
+---
+
+## 16. Word-width-backed swap-fold refinement — 2027-01-01 UTC
+
+This section supersedes the earlier statements that the fixed-width word loop had not yet been connected to the finite reversal map. It does **not** close the remaining Rust source, slice-state, or butterfly obligations.
+
+### Verified formal chain
+
+The following source commits each have a separate successful 15-root formal receipt:
+
+1. **Word-loop to finite reversal:** commit `bb99c217e114b725d563874ec9c62d1d7b85a7e7` proves `reverseBitsLoopBitVec_word_eq_reverseBitsFin_val`. Receipt ZIP SHA-256: `87ac31dcdb0dfafb8b1c62e4473c2ae735c3b53c2d415a7a99483f9e6c00526a`. Census: 158 source theorem declarations; 1,076 environment constants; zero project axioms and zero `sorry` dependencies.
+
+2. **Bounded finite index:** commit `b9746d8d28ac1c8f60766512578908a96fa7aa0c` adds `reverseBitsFinWord` and `reverseBitsFinWord_eq_reverseBitsFin`. The constructor admits the word-loop output as `Fin (2 ^ bits)` only after the preceding theorem establishes the range bound. Receipt ZIP SHA-256: `441b1557c243af86465ed5a6e8e5fc935852211d15d61e866d36cd8bae221b81`. Census: 159 source theorem declarations; 1,079 environment constants; zero project axioms and zero `sorry` dependencies.
+
+3. **Word-backed guarded swap fold:** commit `cf5f5fbaf0795226100f7121b2f8c539e23a5816` adds `reverseBitsSwapStepWord`, `reverseBitsSwapLoopWord`, step equality, fold equality, and `reverseBitsSwapLoopWord_correct`. Receipt ZIP SHA-256: `07fb57cf2a27f07fc2aed2defd0516ff7170e7a12db9ab32b117385c11ff2844`. Census: 162 source theorem declarations; 1,086 environment constants; 50 clean, 56 foundational-only, 56 classical; zero project axioms and zero `sorry` dependencies.
+
+The authoritative source-commit receipt for item 3 is Formal Verification Attestation run `53107256772`, with the signature uploaded to the Rekor transparency log:
+https://github.com/Cartilage-Stairwells/tscp-anchor/attestations/89702458
+
+Receipt artifact ID: `18389215798`. The pinned toolchain is Lean `4.33.0-rc2`; Mathlib is pinned at `51e6992efd06126df61a496bebf8f49482a4e129`. The expected-gaps manifest hash is `bb5511f70b73e4ef4e87d74d6ee675a14c2f22ea35b3f6009c853d78a1cf8549`.
+
+### Rust source comparison
+
+At the reviewed PR source:
+- `crates/oracle-layer/src/fft.rs` blob: `4d20508c3ff2d3dcdd979193aace1d0cb338214d`.
+- `master` blob: `c34b70e43ca775d09bc8e7bd92c6af4420b3ee28`.
+- The `reverse_bits`, `fft_in_place`, and `ifft_in_place` function bodies are byte-identical between the PR candidate and `master`; the PR file adds tests, not production implementation changes.
+
+The source loop is:
+```rust
+let log_n = n.trailing_zeros();
+for i in 0..n {
+    let j = Self::reverse_bits(i, log_n);
+    if j > i {
+        a.swap(i, j);
+    }
+}
+```
+
+The formal word-backed fold now models the bounded reversal index, ascending finite-index iteration, and guarded transposition. The added Rust boundary test compares the helper with `usize::reverse_bits`; the Rust implementation itself has not been changed by this proof work.
+
+### Remaining obligations
+
+- Prove the power-of-two/word relationship connecting `n.trailing_zeros()` to the formal `bits` parameter, including the `n ≤ 1` early-return boundary.
+- Refine the function-state `swapAt` model to a fixed-size array/slice state using an explicit `Array.swap` correspondence.
+- Only after those bridges, prove the butterfly-stage implementation correspondence and then the complete FFT/inverse-FFT relation.
+
+The current branch head `e7ed78719e13ae3963de8811bed5839a59cdceea` is a documentation-only successor to the verified source commit `cf5f5fbaf0795226100f7121b2f8c539e23a5816`; direct readback confirms `Radix2DITSwap.lean` remains blob `0963bf21e8d920804bc0449e0a1e56fd41aa8903`. The receipt proves the source commit's formal content, not the later documentation bytes.
+
+**Disposition:** DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**. Overall status remains **HOLD — SOUNDNESS OPEN**. PR #136 remains OPEN / DRAFT / UNMERGED. No release, merge, or soundness promotion is established by these receipts.
