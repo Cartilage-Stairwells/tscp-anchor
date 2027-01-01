@@ -187,3 +187,31 @@ Rerun:
 
 The earlier fixed-point and fold receipts remain valid only for their own exact source commits. This failed candidate does not alter or invalidate those prior receipt scopes. The corrected candidate's expected theorem classification, constant count, source census, no-`sorryAx`/no-project-axiom result, and receipt SHA binding remain **unverified** until run `53094627456` completes.
 
+
+
+## Non-fixed coordinate theorem: second build failure and explicit conditional reduction
+
+The corrected candidate at `b1368d7b8baf0982ac8ab32cd89332c1dc42f46a` was tested by Formal Verification Attestation run `53094627456` and **failed**. The complete Lean dependency build succeeded (8,698 jobs were replayed/built in the affected dependency stage), but the target `TSCP.Formal.DEEPALI.Radix2DITSwap` did not compile. The only reported errors in that file were:
+
+- line 315:22 — `simp made no progress`;
+- line 348:22 — `simp made no progress`.
+
+The log shows that the attempted simplifier invocation did not make progress in either higher-member identity branch. Therefore the previous source-level expectation that `simp [reverseBitsSwapStep, hspec]` would close the conjunction was not confirmed. No kernel dependency audit, expected-gaps gate, SHA evidence, attestation, or formal receipt was generated for `b1368d7`.
+
+The source was then revised in commit `c2bb7b7c91a43bdd8aee4a1b1f3db284ce36ca0e`. Both branches now use the more explicit reduction:
+
+```lean
+constructor <;> simp only [reverseBitsSwapStep, reverseBitsFin_val, if_neg hspec]
+```
+
+This explicitly unfolds the step, rewrites the reversal-coordinate value into the `reverseBitsSpec` representation, and applies the exact negated guard to the conditional. This is a **candidate proof-script correction only** until Lean confirms it; it is not yet evidence that either goal closes.
+
+For commit `c2bb7b7`:
+- DEEP-ALI Staging Verification `53097043865`: PASS.
+- Verify Receipts `53097043804`: PASS.
+- Rust Prover Server `53097043789`: in progress at the last observation.
+- Formal Verification Attestation: no run associated with this push was returned by the workflow-run lookup. The formal build, kernel audit, expected-gaps gate, and receipt are therefore still **not observed** for `c2bb7b7`.
+
+A draft work-record PR was opened as #136. It is not merged. Its base comparison reports 194 commits and 38 changed files, so the PR is not to be treated as a narrowly scoped review diff or merge candidate; no merge/release/tag action is authorized or implied.
+
+The failed `eae2518` and `b1368d7` runs remain separate failed evidence entries with no receipts. Earlier successful receipts remain bound only to their exact source commits. `HOLD — SOUNDNESS OPEN` remains in force.
