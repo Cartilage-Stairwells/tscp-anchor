@@ -316,3 +316,50 @@ The arithmetic consequences above depend on the bounded BabyBear caller precondi
 - Finally compose all (m) stages and the separate IFFT normalization/root obligations.
 
 No source code or cryptographic behavior changed. DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**; overall status remains **HOLD — SOUNDNESS OPEN**.
+
+
+
+---
+
+## 14. Selected-fold lemma review and instantiation obligations — 2026-12-31
+
+This section records a source-level review of the generic fold lemma added at source candidate `3c59ec269bd5b664a50d5f999842a4da96c51ccc`. It is a proof plan and review, not a compilation receipt.
+
+**Actual generic theorem contract**
+
+`reverseBitsSwapFold_single_selected_coordinate` assumes:
+- `hnodup : indices.Nodup`;
+- `hmem : selected ∈ indices`;
+- `hselected : ∀ current, step current selected i = current j`;
+- `hpres : ∀ k ∈ indices, k ≠ selected → ∀ current, step current k i = current i ∧ step current k j = current j`.
+
+The universal quantification over `current` is material. It requires every non-selected step to preserve both tracked coordinates for every incoming state, including states after the selected step. This is stronger than preservation observed only in one execution. Under this contract, no separate commutativity assumption is needed: before the selected step, preservation of coordinate `j` keeps its value equal to the original `state j`; after the selected step, preservation of coordinate `i` keeps the selected value at the target coordinate. The proof's induction over the list is in `foldl` order and uses the no-duplicate condition to exclude a second selected occurrence.
+
+**Instantiation for a non-fixed reversal pair**
+
+Let `r = reverseBitsFin bits i`, with `i ≠ r`, and define `selected = min(i.val, r.val)` as a finite index. The instantiation must explicitly prove:
+1. `i ∈ List.finRange (2 ^ bits)`, `r ∈ List.finRange (2 ^ bits)`, and therefore `selected ∈ List.finRange (2 ^ bits)`.
+2. `(List.finRange (2 ^ bits)).Nodup`; do not transfer this fact to any transformed list unless a separate nodup-preservation theorem is supplied.
+3. Exactly one of `i` and `r` satisfies the strict lower-index guard, using `reverseBitsFin_involutive` and `reverseBitsFin_pair_selection_exactly_once`. Identify that index with `selected`.
+4. At `selected`, instantiate `reverseBitsSwapStep_left` when `i.val < r.val`, and `reverseBitsSwapStep_right` when `r.val < i.val`, using reversal involution to identify the partner.
+5. For every `k ∈ finRange` with `k ≠ selected`, prove preservation of both tracked coordinates for every incoming state. Split explicitly:
+   - `k` is the other member of the pair: its guard is false, so the step is the identity;
+   - `k` is neither member: apply `reverseBitsSwapStep_preserves_coordinate` separately to `i` and `r`.
+6. Apply the generic selected-fold theorem to conclude the final coordinate equals the original value at its reversal partner.
+
+**Fixed-point case**
+
+When `i = reverseBitsFin bits i`, the target coordinate is itself. The selected-transposition theorem is not the right branch. Prove that the step at `i` has a false strict guard and is the identity; all other indices preserve coordinate `i` by the existing coordinate-preservation lemma. Then lift this all-steps preservation over the literal `List.finRange` fold.
+
+**Composition / direction check**
+
+The generic theorem is specifically about `List.foldl step state`. Its induction handles the head step first, then the tail. The two-coordinate universal preservation hypothesis protects the source coordinate before selection and the destination coordinate after selection. The final instantiation must retain this exact direction; a `foldr` rewrite or a reversed composition must not be substituted without a separate proof.
+
+**Current CI state at time of writing**
+
+- Rust Prover Server run `53078380115`: PASS — formatting, Clippy, debug workspace tests, release workspace tests.
+- DEEP-ALI Staging Verification run `53078380114`: PASS — formatting, lint, workspace tests.
+- Verify Receipts run `53078380077`: PASS — custody verifier, mutation/regression suite, immutable receipt fixture manifest, and classified receipt verification.
+- Formal Verification Attestation run `53078380134`: still in progress. Disk preparation, pinned elan/toolchain verification, environment identity, pinned dependency fetch, and Mathlib cache fetch completed; **Build all fifteen declared roots** is running. No compilation result or receipt is yet available for this candidate.
+
+**Disposition:** source-level generic lemma contract reviewed; instantiation obligations remain open; no claim that the new lemma has compiled. DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**; overall status remains **HOLD — SOUNDNESS OPEN**. No merge, release, tag, or soundness promotion occurred.
