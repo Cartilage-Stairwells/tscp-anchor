@@ -478,7 +478,8 @@ theorem ditArrayStateToFin_swap {α : Type} {n : Nat}
     ditArrayStateToFin (ditArrayStateSwap state i j) =
       swapAt (ditArrayStateToFin state) i j := by
   funext k
-  simp [ditArrayStateToFin, ditArrayStateSwap, swapAt, Array.getElem_swap]
+  simp [ditArrayStateToFin, ditArrayStateSwap, swapAt,
+    Array.getElem_swap, Fin.val_inj]
 
 
 end TSCP.Formal.DEEPALI.Radix2DIT
