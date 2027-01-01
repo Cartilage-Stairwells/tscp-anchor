@@ -285,3 +285,33 @@ If the current candidate again fails with `simp made no progress`, the next targ
 The compiler warning at `Radix2DITSwap.lean:61:36` reports that the simp argument `swapAt` is unused. This warning is separate from the non-fixed theorem's two identity-branch failures. It should be reviewed after the current candidate's build result: inspect the relevant goal/proof state or remove the argument and confirm the lemma still compiles. The warning alone does not establish a soundness defect, but it is evidence that the simplifier may be closing that lemma through a route other than the one its author expected.
 
 No receipt is claimed for `eae2518`, `b1368d7`, `c2bb7b7`, `44d7998`, `92ebff4`, or the still-pending `c930bbb` candidate. Earlier receipts remain bound only to their exact source commits. `HOLD — SOUNDNESS OPEN` remains in force.
+
+
+## Clarification and superseding evidence: one root cause, tactic progression, and c930bbb result
+
+The six source attempts are best read as **one diagnosed root cause with successive tactic-level attempts**, not six competing mathematical hypotheses. From the first failure onward, the target was the mismatch between the guard as represented through `reverseBitsFin` and the conditional as elaborated through the corresponding finite-value expression. The theorem statement and intended single-selected-transposition argument did not change.
+
+A source inspection after the final `c930bbb` run also corrects an earlier narrative detail in this incident record: the committed source at `c930bbb` did **not** contain a local `hguardSpec` plus `simp` invocation. Its two identity branches instead built `hstep` by exposing the conditional with `change` and applying `rw [if_neg hguard]`. The compiler's `simp made no progress` diagnostic occurred at those rewrite sites. The source file, rather than the earlier prose summary, is authoritative for this detail.
+
+Formal Verification Attestation results for `c930bbb04d6b0268c71634470936d137edef621a`:
+
+- Push run `53101177263` (run 119): **FAIL**.
+- Pull-request run `53101183952` (run 120): **FAIL**.
+- Both completed the pinned toolchain/dependency setup and failed at the declared-root build of `TSCP.Formal.DEEPALI.Radix2DITSwap`.
+- Exact diagnostics: line 315:22 and line 349:22, both `simp made no progress`.
+- The other 8,697 dependency jobs completed successfully; the target module did not compile.
+- Kernel audit, expected-gaps gate, SHA evidence, attestation, and receipt generation were skipped. No formal receipt exists for `c930bbb`.
+
+The next candidate is `017b3aeaa02cdbb56c3579a636edfe3a5cbe13c5`. At each of the two identity-step goals, it replaces the `rw [if_neg hguard]` call with:
+
+```lean
+split_ifs with h
+· exact (hguard h).elim
+· rfl
+```
+
+This makes the conditional split explicit. The true branch is discharged propositionally by contradiction with the negated guard; the false branch is reflexive. This candidate is not verified until the formal workflow completes.
+
+The push-triggered formal run associated with `017b3ae` is queued as run `53103197083` (run 126). No pull-request-triggered formal run was returned at the time of this record update. For the previous `c930bbb` runs, the workflow-run lookup was performed using that exact commit SHA and returned both event types. The available run/job summaries do not expose a checked-out SHA or PR merge SHA field, so this record does not claim an independent checkout-SHA comparison for the PR run. The push run is the authoritative event for source-commit receipt correspondence.
+
+The unused `swapAt` simp-argument warning at line 61 remains a separate review item. `HOLD — SOUNDNESS OPEN` remains in force.
