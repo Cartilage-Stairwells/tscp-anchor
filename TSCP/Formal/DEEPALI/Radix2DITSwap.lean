@@ -291,3 +291,81 @@ theorem reverseBitsSwapLoop_fixed_coordinate
 
 
 end TSCP.Formal.DEEPALI.Radix2DIT
+/-- For a non-fixed coordinate, the ascending guarded-swap fold moves
+the value at its reversed partner into that coordinate. The selected
+index is the lower member of the reversal pair; all other indices
+preserve both coordinates of the pair. -/
+theorem reverseBitsSwapLoop_nonfixed_coordinate
+    {α : Type} (bits : Nat)
+    (state : Fin (2 ^ bits) → α)
+    (i : Fin (2 ^ bits))
+    (hnotfixed : reverseBitsFin bits i ≠ i) :
+    reverseBitsSwapLoop bits state i =
+      state (reverseBitsFin bits i) := by
+  let j := reverseBitsFin bits i
+  have hji : reverseBitsFin bits j = i := by
+    simpa [j] using reverseBitsFin_involutive bits i
+  have hij : i ≠ j := by
+    intro heq
+    apply hnotfixed
+    exact heq.symm
+  unfold reverseBitsSwapLoop
+  by_cases hlt : i.val < j.val
+  · apply reverseBitsSwapFold_single_selected_coordinate
+      (reverseBitsSwapStep bits) (List.finRange (2 ^ bits))
+      state i i j (by simp) (by simp)
+    · intro current
+      exact reverseBitsSwapStep_left bits current i (by simpa [j] using hlt)
+    · intro k hk hksel current
+      by_cases hkj : k = j
+      · subst k
+        have hguard : ¬ j.val < (reverseBitsFin bits j).val := by
+          rw [hji]
+          omega
+        constructor <;> simp [reverseBitsSwapStep, hguard]
+      · have hki : k ≠ i := by
+          intro heq
+          exact hksel heq
+        have hkrevi : k ≠ reverseBitsFin bits i := by
+          simpa [j] using hkj
+        have hkrevj : k ≠ reverseBitsFin bits j := by
+          rw [hji]
+          exact hki
+        constructor
+        · exact reverseBitsSwapStep_preserves_coordinate
+            bits current i k hki hkrevi
+        · exact reverseBitsSwapStep_preserves_coordinate
+            bits current j k hkj hkrevj
+  · have hjlt : j.val < i.val := by
+      have hne : i.val ≠ j.val := by
+        intro heq
+        apply hij
+        exact Fin.ext heq
+      omega
+    apply reverseBitsSwapFold_single_selected_coordinate
+      (reverseBitsSwapStep bits) (List.finRange (2 ^ bits))
+      state j i j (by simp) (by simp)
+    · intro current
+      have hstep : (reverseBitsSwapStep bits current j) i =
+          current (reverseBitsFin bits j) :=
+        reverseBitsSwapStep_right bits current j (by simpa [hji] using hjlt)
+      simpa [hji] using hstep
+    · intro k hk hksel current
+      by_cases hki : k = i
+      · subst k
+        have hguard : ¬ i.val < (reverseBitsFin bits i).val := by
+          simpa [j] using hlt
+        constructor <;> simp [reverseBitsSwapStep, hguard]
+      · have hkj : k ≠ j := by
+          intro heq
+          exact hksel heq
+        have hkrevi : k ≠ reverseBitsFin bits i := by
+          simpa [j] using hkj
+        have hkrevj : k ≠ reverseBitsFin bits j := by
+          rw [hji]
+          exact hki
+        constructor
+        · exact reverseBitsSwapStep_preserves_coordinate
+            bits current i k hki hkrevi
+        · exact reverseBitsSwapStep_preserves_coordinate
+            bits current j k hkj hkrevj
