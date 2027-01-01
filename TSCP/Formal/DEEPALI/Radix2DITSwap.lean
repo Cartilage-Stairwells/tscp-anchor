@@ -346,10 +346,9 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
       (reverseBitsSwapStep bits) (List.finRange (2 ^ bits))
       state j i j (by simp) (by simp)
     · intro current
-      have hstep : (reverseBitsSwapStep bits current j) i =
-          current (reverseBitsFin bits j) :=
-        reverseBitsSwapStep_right bits current j (by simpa [hji] using hjlt)
-      simpa [hji] using hstep
+      simpa [hji] using
+        (reverseBitsSwapStep_right bits current j
+          (by simpa [hji] using hjlt))
     · intro k hk hksel current
       by_cases hki : k = i
       · subst k
