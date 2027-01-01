@@ -323,7 +323,7 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
           omega
         have hspec : ¬ j.val < reverseBitsSpec bits j.val := by
           simpa only [reverseBitsFin_val] using hguard
-        constructor <;> simp [reverseBitsSwapStep, hspec]
+        constructor <;> simp only [reverseBitsSwapStep, reverseBitsFin_val, if_neg hspec]
       · have hki : k ≠ i := by
           intro heq
           exact hksel heq
@@ -357,7 +357,7 @@ theorem reverseBitsSwapLoop_nonfixed_coordinate
           simpa [j] using hlt
         have hspec : ¬ i.val < reverseBitsSpec bits i.val := by
           simpa only [reverseBitsFin_val] using hguard
-        constructor <;> simp [reverseBitsSwapStep, hspec]
+        constructor <;> simp only [reverseBitsSwapStep, reverseBitsFin_val, if_neg hspec]
       · have hkj : k ≠ j := by
           intro heq
           exact hksel heq
