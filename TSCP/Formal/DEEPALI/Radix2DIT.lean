@@ -47,6 +47,45 @@ theorem reverseBitsSpec_odd_split (bits input : Nat) :
   have hmod : (2 * input + 1) % 2 = 1 := by omega
   simp [reverseBitsSpec, hdiv, hmod]
 
+/-- Finite-domain lift of the even-input reversal split. The quotient
+is itself in the smaller finite domain by the input bound. -/
+theorem reverseBitsFin_even_split (bits : Nat)
+    (input : Fin (2 ^ (bits + 1)))
+    (heven : input.val % 2 = 0) :
+    (reverseBitsFin (bits + 1) input).val =
+      (reverseBitsFin bits
+        ⟨input.val / 2, by
+          have hpow : 2 ^ (bits + 1) = 2 * 2 ^ bits := by
+            rw [pow_succ]
+            ring
+          have hbound : input.val < 2 * 2 ^ bits := by
+            simpa [hpow] using input.isLt
+          omega⟩).val := by
+  have hdecomp : input.val = 2 * (input.val / 2) := by omega
+  change reverseBitsSpec (bits + 1) input.val =
+    reverseBitsSpec bits (input.val / 2)
+  rw [hdecomp, reverseBitsSpec_even_split]
+
+/-- Finite-domain lift of the odd-input reversal split. The quotient
+is itself in the smaller finite domain by the input bound. -/
+theorem reverseBitsFin_odd_split (bits : Nat)
+    (input : Fin (2 ^ (bits + 1)))
+    (hodd : input.val % 2 = 1) :
+    (reverseBitsFin (bits + 1) input).val =
+      2 ^ bits +
+        (reverseBitsFin bits
+          ⟨input.val / 2, by
+            have hpow : 2 ^ (bits + 1) = 2 * 2 ^ bits := by
+              rw [pow_succ]
+              ring
+            have hbound : input.val < 2 * 2 ^ bits := by
+              simpa [hpow] using input.isLt
+            omega⟩).val := by
+  have hdecomp : input.val = 2 * (input.val / 2) + 1 := by omega
+  change reverseBitsSpec (bits + 1) input.val =
+    2 ^ bits + reverseBitsSpec bits (input.val / 2)
+  rw [hdecomp, reverseBitsSpec_odd_split]
+
 /-- The loop accumulator consists of the already-consumed prefix, shifted
 left by the number of remaining iterations, plus the reversed consumed
 low-bit prefix. -/
