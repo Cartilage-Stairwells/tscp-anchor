@@ -594,4 +594,19 @@ theorem reverseBitsFinWord_usize_pow_two_eq_reverseBitsFin
     width bits (Nat.le_of_lt hbits) input
 
 
+/-- A power-of-two length bounded by the signed pointer-width maximum
+has an exponent strictly below the signed width. The premise is the
+mathematical slice-size bound 2^bits ≤ 2^(width-1)-1; the theorem does
+not itself establish Rust's isize/usize ABI relationship or that a
+particular slice allocation satisfies this bound. -/
+theorem pow_two_le_signed_max_implies_bits_lt_signed_width
+    (width bits : Nat) (hwidth : 1 ≤ width)
+    (hslice : 2 ^ bits ≤ 2 ^ (width - 1) - 1) :
+    bits < width - 1 := by
+  by_contra h
+  have hpow : 2 ^ (width - 1) ≤ 2 ^ bits :=
+    Nat.pow_le_pow_right Nat.zero_lt_two (by omega)
+  omega
+
+
 end TSCP.Formal.DEEPALI.Radix2DIT
