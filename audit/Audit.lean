@@ -71,3 +71,12 @@ run_cmd do
     let cls := classify axs
     let deps := (axs.toList.map (fun x => x.toString)).foldl (init := "") (fun acc d => if acc.isEmpty then d else acc ++ "," ++ d)
     logInfo m!"AUDIT|{kind}|{n}|{cls}|{deps}"
+
+
+-- Diagnostic coverage check for the two source declarations currently missed
+-- by the TSCP-prefixed environment census. Keep these explicit until their
+-- full names and axiom dependencies have been observed in CI.
+#check reverseBitsSwapFold_preserves_coordinate_of_steps
+#check reverseBitsSwapFold_single_selected_coordinate
+#print axioms reverseBitsSwapFold_preserves_coordinate_of_steps
+#print axioms reverseBitsSwapFold_single_selected_coordinate
