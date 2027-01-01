@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - staging/proving-system-completion-2026-12-31
+      - staging/dit-reversal-split-lemmas-2027-01-01
     paths:
       - 'TSCP/Formal/**'
       - 'lakefile.lean'
