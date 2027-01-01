@@ -163,6 +163,22 @@ theorem reverseBitsFin_involutive (bits : Nat)
   simp only [reverseBitsFin_val]
   exact reverseBitsSpec_involutive bits input.val input.isLt
 
+/-- For a non-fixed reversal pair, the index order selects exactly one
+member as the representative: the reverse pair cannot satisfy the same
+strict-less-than test in the opposite direction. -/
+theorem reverseBitsFin_pair_selection_exactly_once
+    (bits : Nat) (input : Fin (2 ^ bits))
+    (hfixed : reverseBitsFin bits input ≠ input) :
+    input.val < (reverseBitsFin bits input).val ↔
+      ¬ ((reverseBitsFin bits input).val <
+        (reverseBitsFin bits (reverseBitsFin bits input)).val) := by
+  rw [reverseBitsFin_involutive]
+  have hneq : input.val ≠ (reverseBitsFin bits input).val := by
+    intro hval
+    apply hfixed
+    exact Fin.ext hval
+  omega
+
 /-- The finite low-bit reversal as a self-inverse equivalence. -/
 def reverseBitsFinEquiv (bits : Nat) :
     Fin (2 ^ bits) ≃ Fin (2 ^ bits) where
