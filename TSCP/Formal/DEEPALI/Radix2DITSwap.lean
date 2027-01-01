@@ -192,3 +192,81 @@ theorem reverseBitsSwapFold_preserves_coordinate
         bits state i k hk.1 hk.2
 
 end TSCP.Formal.DEEPALI.Radix2DIT
+
+
+/-- A list fold preserves one coordinate when every individual step in
+the list preserves that coordinate for every incoming state. -/
+theorem reverseBitsSwapFold_preserves_coordinate_of_steps
+    {α : Type} {N : Nat}
+    (step : (Fin N → α) → Fin N → (Fin N → α))
+    (indices : List (Fin N))
+    (state : Fin N → α)
+    (i : Fin N)
+    (hpres : ∀ k ∈ indices, ∀ current, step current k i = current i) :
+    (indices.foldl step state) i = state i := by
+  induction indices generalizing state with
+  | nil =>
+      rfl
+  | cons k rest ih =>
+      simp only [List.foldl_cons]
+      have hrest : ∀ q ∈ rest, ∀ current,
+          step current q i = current i := by
+        intro q hq current
+        exact hpres q (by simp [hq]) current
+      rw [ih (step state k) hrest]
+      exact hpres k (by simp) state
+
+/-- Isolate a unique selected fold step. All other steps preserve both
+coordinates of a pair, while the selected step sends the first coordinate
+to the incoming value at the second. Nodup ensures that the selected step
+occurs exactly once. This is the reusable fold decomposition needed for
+the finite bit-reversal permutation theorem. -/
+theorem reverseBitsSwapFold_single_selected_coordinate
+    {α : Type} {N : Nat}
+    (step : (Fin N → α) → Fin N → (Fin N → α))
+    (indices : List (Fin N))
+    (state : Fin N → α)
+    (selected i j : Fin N)
+    (hnodup : indices.Nodup)
+    (hmem : selected ∈ indices)
+    (hselected : ∀ current, step current selected i = current j)
+    (hpres : ∀ k ∈ indices, k ≠ selected → ∀ current,
+      step current k i = current i ∧
+      step current k j = current j) :
+    (indices.foldl step state) i = state j := by
+  induction indices generalizing state with
+  | nil =>
+      simp at hmem
+  | cons k rest ih =>
+      simp only [List.foldl_cons]
+      rcases List.nodup_cons.mp hnodup with ⟨hknot, hrestnodup⟩
+      by_cases hks : k = selected
+      · subst k
+        have hrestpres : ∀ q ∈ rest, ∀ current,
+            step current q i = current i := by
+          intro q hq current
+          exact (hpres q (by simp [hq]) (by
+            intro heq
+            exact hknot (heq ▸ hq)) current).1
+        have htail :=
+          reverseBitsSwapFold_preserves_coordinate_of_steps
+            step rest (step state selected) i hrestpres
+        calc
+          (rest.foldl step (step state selected)) i =
+              (step state selected) i := htail
+          _ = state j := hselected state
+      · have hmemrest : selected ∈ rest := by
+          rcases List.mem_cons.mp hmem with hhead | htail
+          · exact False.elim (hks hhead.symm)
+          · exact htail
+        have hpresrest : ∀ q ∈ rest, q ≠ selected → ∀ current,
+            step current q i = current i ∧
+            step current q j = current j := by
+          intro q hq hqselected current
+          exact hpres q (by simp [hq]) hqselected current
+        have hresult := ih (step state k) hrestnodup hmemrest
+          hselected hpresrest
+        calc
+          (rest.foldl step (step state k)) i =
+              (step state k) j := hresult
+          _ = state j := (hpres k (by simp) hks state).2
