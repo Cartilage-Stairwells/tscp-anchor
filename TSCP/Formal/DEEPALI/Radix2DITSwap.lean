@@ -482,4 +482,76 @@ theorem ditArrayStateToFin_swap {α : Type} {n : Nat}
     Array.getElem_swap, Fin.val_inj]
 
 
+/-- One word-backed guarded swap step on a fixed-size array state. -/
+def reverseBitsSwapStepArrayWord {α : Type}
+    (width bits : Nat) (hbits : bits ≤ width)
+    (state : DITArrayState α (2 ^ bits))
+    (i : Fin (2 ^ bits)) : DITArrayState α (2 ^ bits) :=
+  let j := reverseBitsFinWord width bits hbits i
+  if i.val < j.val then ditArrayStateSwap state i j else state
+
+/-- Mapping the array-backed word step to finite-index functions yields
+the already verified function-state word step. -/
+theorem ditArrayStateToFin_reverseBitsSwapStepArrayWord
+    {α : Type} (width bits : Nat) (hbits : bits ≤ width)
+    (state : DITArrayState α (2 ^ bits))
+    (i : Fin (2 ^ bits)) :
+    ditArrayStateToFin
+      (reverseBitsSwapStepArrayWord width bits hbits state i) =
+      reverseBitsSwapStepWord width bits hbits
+        (ditArrayStateToFin state) i := by
+  simp [reverseBitsSwapStepArrayWord, reverseBitsSwapStepWord,
+    ditArrayStateToFin_swap]
+
+/-- The array-backed fold that follows the same ascending finite-index
+order as the Rust `for i in 0..n` loop. -/
+def reverseBitsSwapLoopArrayWord {α : Type}
+    (width bits : Nat) (hbits : bits ≤ width)
+    (state : DITArrayState α (2 ^ bits)) : DITArrayState α (2 ^ bits) :=
+  (List.finRange (2 ^ bits)).foldl
+    (reverseBitsSwapStepArrayWord width bits hbits) state
+
+/-- The finite-index abstraction commutes with every finite fold of
+word-backed array swap steps. -/
+theorem ditArrayStateToFin_foldl_reverseBitsSwapStepArrayWord
+    {α : Type} (width bits : Nat) (hbits : bits ≤ width)
+    (xs : List (Fin (2 ^ bits)))
+    (state : DITArrayState α (2 ^ bits)) :
+    ditArrayStateToFin
+      (xs.foldl (reverseBitsSwapStepArrayWord width bits hbits) state) =
+      xs.foldl (reverseBitsSwapStepWord width bits hbits)
+        (ditArrayStateToFin state) := by
+  induction xs generalizing state with
+  | nil => rfl
+  | cons i xs ih =>
+      simp only [List.foldl_cons]
+      rw [ih (reverseBitsSwapStepArrayWord width bits hbits state i)]
+      rw [ditArrayStateToFin_reverseBitsSwapStepArrayWord]
+
+/-- The complete array-backed word loop refines the already verified
+function-state word loop. -/
+theorem ditArrayStateToFin_reverseBitsSwapLoopArrayWord
+    {α : Type} (width bits : Nat) (hbits : bits ≤ width)
+    (state : DITArrayState α (2 ^ bits)) :
+    ditArrayStateToFin
+      (reverseBitsSwapLoopArrayWord width bits hbits state) =
+      reverseBitsSwapLoopWord width bits hbits (ditArrayStateToFin state) := by
+  exact ditArrayStateToFin_foldl_reverseBitsSwapStepArrayWord
+    width bits hbits (List.finRange (2 ^ bits)) state
+
+/-- The array-backed word loop places each original coordinate at its
+low-bit-reversed destination. This proves the finite array-state model;
+the remaining source refinement is the `usize`/slice contract. -/
+theorem ditArrayStateToFin_reverseBitsSwapLoopArrayWord_correct
+    {α : Type} (width bits : Nat) (hbits : bits ≤ width)
+    (state : DITArrayState α (2 ^ bits))
+    (i : Fin (2 ^ bits)) :
+    ditArrayStateToFin
+      (reverseBitsSwapLoopArrayWord width bits hbits state) i =
+      ditArrayStateToFin state (reverseBitsFin bits i) := by
+  rw [ditArrayStateToFin_reverseBitsSwapLoopArrayWord]
+  exact reverseBitsSwapLoopWord_correct width bits hbits
+    (ditArrayStateToFin state) i
+
+
 end TSCP.Formal.DEEPALI.Radix2DIT
