@@ -130,3 +130,25 @@ This receipt is distinct from run `53086063913`, which verifies commit `8acd98e1
 ## Status update
 
 **Fixed-point theorem compiled and kernel-audited at its exact source commit; mathematical argument recorded separately; audit classification remains classical.** The non-fixed branch and global pointwise theorem remain open.
+
+
+## Fixed-point classical-dependency investigation
+
+Receipt: run `53090239095`, verified source commit `e8328bbe5e87eb9ea41d9a24db42788ece139618`, artifact `18382236354`.
+
+The receipt's actual `audit-output.txt` was inspected. The fixed-point theorem is classified `classical` with `propext, Classical.choice, Quot.sound`. The helper `reverseBitsSwapStep_preserves_coordinate` is independently classified with the same three dependencies. Therefore the fixed-point theorem's classical classification is already present in a load-bearing transitive dependency; it is not evidence that the local `by_cases hki : k = i` introduced `Classical.choice`.
+
+The same audit classifies:
+- `reverseBitsSwapStep` (definition): `classical`;
+- `reverseBitsFin` (definition): `classical`;
+- `reverseBitsFin_involutive`: `classical`;
+- `reverseBitsSpec_involutive`: `classical`;
+- `reverseBitsSpec` (definition): `foundational`;
+- `swapAt` (definition): `clean`;
+- `swapAt_left`, `swapAt_right`, and `swapAt_other`: `foundational`.
+
+This locates the observed classification upstream in the finite bit-reversal construction/involution dependency chain, rather than in the local equality case split or the generic swap operation. The receipt establishes transitive axiom dependencies, not a minimal direct-dependency proof for every declaration; no claim is made that one specific upstream theorem is the unique origin of `Classical.choice`.
+
+No DecidableEq-only patch is justified by this evidence: it would not remove a classical dependency already carried by `reverseBitsSwapStep_preserves_coordinate` and the bit-reversal declarations. Retain the honest `classical` classification unless a separately scoped upstream refactor demonstrates a real dependency reduction and is independently audited.
+
+The census delta is exact: 1,070 to 1,071 audited environment constants; 154 to 155 source theorems; 48 to 49 classical source theorems. The new source declaration is `reverseBitsSwapLoop_fixed_coordinate`; project-axiom and sorry-dependent counts remain zero. The two receipts remain separately bound to their exact commits: run `53086063913` → `8acd98e1aae8214168cad04b1245e34f4e8a7744`; run `53090239095` → `e8328bbe5e87eb9ea41d9a24db42788ece139618`.
