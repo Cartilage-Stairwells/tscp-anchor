@@ -488,7 +488,7 @@ def reverseBitsSwapStepArrayWord {α : Type}
     (state : DITArrayState α (2 ^ bits))
     (i : Fin (2 ^ bits)) : DITArrayState α (2 ^ bits) :=
   let j := reverseBitsFinWord width bits hbits i
-  if i < j then ditArrayStateSwap state i j else state
+  if i.val < j.val then ditArrayStateSwap state i j else state
 
 /-- Mapping the array-backed word step to finite-index functions yields
 the already verified function-state word step. -/
