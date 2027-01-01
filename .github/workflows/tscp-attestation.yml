@@ -143,6 +143,9 @@ jobs:
             exit 1
           fi
           echo "Audited $AUDIT_LINES constants from the built environment"
+          echo "---- Direct Lean diagnostic output (selected-fold declarations) ----"
+          grep -E "reverseBitsSwapFold_(preserves_coordinate_of_steps|single_selected_coordinate)" audit-output.txt || true
+          echo "---- End direct Lean diagnostic output ----"
 
       - name: Check audit against expected gaps (gate)
         run: |
