@@ -152,3 +152,38 @@ This locates the observed classification upstream in the finite bit-reversal con
 No DecidableEq-only patch is justified by this evidence: it would not remove a classical dependency already carried by `reverseBitsSwapStep_preserves_coordinate` and the bit-reversal declarations. Retain the honest `classical` classification unless a separately scoped upstream refactor demonstrates a real dependency reduction and is independently audited.
 
 The census delta is exact: 1,070 to 1,071 audited environment constants; 154 to 155 source theorems; 48 to 49 classical source theorems. The new source declaration is `reverseBitsSwapLoop_fixed_coordinate`; project-axiom and sorry-dependent counts remain zero. The two receipts remain separately bound to their exact commits: run `53086063913` → `8acd98e1aae8214168cad04b1245e34f4e8a7744`; run `53090239095` → `e8328bbe5e87eb9ea41d9a24db42788ece139618`.
+
+
+## Non-fixed coordinate theorem: first build failure and guard-representation correction
+
+Failed candidate source commit: `eae2518164f0ab263968f78ddb3a2f427e12b923`.
+
+Formal Verification Attestation run: `53092329381`.
+
+- The pinned Lean toolchain and pinned Mathlib environment loaded.
+- The build reached the declared-root compilation stage. The other declared roots built; `TSCP.Formal.DEEPALI.Radix2DITSwap` failed in the new non-fixed coordinate theorem's preservation cases.
+- The failed goals were the identity-step branches at the higher member of the reversal pair, in each orientation.
+- Kernel dependency audit, expected-gaps gate, SHA evidence, attestation, and receipt generation did not run. This candidate therefore has no formal receipt.
+- The failure is recorded as a **guard-representation/elaboration gap**, not a mathematical counterexample: the local proof had a negated guard expressed through `reverseBitsFin`, while the unfolded conditional in `reverseBitsSwapStep` is expressed through `reverseBitsSpec`.
+
+The public theorem statement and its mathematical decomposition were unchanged. The correction explicitly transports the false guard through the actual source lemma:
+
+```lean
+@[simp] theorem reverseBitsFin_val (bits : Nat)
+    (input : Fin (2 ^ bits)) :
+    (reverseBitsFin bits input).val =
+      reverseBitsSpec bits input.val := rfl
+```
+
+At both higher-member identity cases, the proof now derives the corresponding `¬ j.val < reverseBitsSpec bits j.val` (or the analogous fact at `i`) with `simpa only [reverseBitsFin_val]`, then simplifies the unfolded guarded step using that exact proposition. The rewrite orientation was checked in the source: `.val` of `reverseBitsFin` rewrites to `reverseBitsSpec`.
+
+Corrected source commit: `b1368d7b8baf0982ac8ab32cd89332c1dc42f46a`.
+
+Rerun:
+- Formal Verification Attestation: `53094627456` — pending at last observation, still installing the pinned Lean toolchain; build/audit not yet observed.
+- DEEP-ALI Staging Verification: `53094627439` — PASS.
+- Verify Receipts: `53094627442` — PASS.
+- Rust Prover Server: `53094627451` — formatting, Clippy, and debug workspace tests passed; release-mode workspace tests were still running at last observation.
+
+The earlier fixed-point and fold receipts remain valid only for their own exact source commits. This failed candidate does not alter or invalidate those prior receipt scopes. The corrected candidate's expected theorem classification, constant count, source census, no-`sorryAx`/no-project-axiom result, and receipt SHA binding remain **unverified** until run `53094627456` completes.
+
