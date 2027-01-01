@@ -381,3 +381,50 @@ The `017b3ae` `split_ifs with h` attempt is conclusively failed by its compiler 
 The next formal obligation is not yet the butterfly proof: first connect the existing arbitrary-width `reverseBitsLoopBitVec_zero_eq_spec` result to the actual Rust `usize` word width, then refine the mutable-slice swap loop to the finite fold. Only after those bridges should butterfly-stage correspondence be treated as implementation-bound.
 
 `HOLD — SOUNDNESS OPEN` remains in force. This receipt proves the listed Lean roots and audited dependencies; it does not establish the full Rust implementation correspondence, FFT/DEEP-ALI soundness, or production readiness.
+
+
+---
+
+## 4. Word-width-backed swap-fold proof correction and receipt — 2027-01-01 UTC
+
+This entry preserves the failed proof attempts and the final accepted correction. No theorem statement was weakened, no expected gap was added, and no axiom or `sorry` was introduced.
+
+### Failed candidate: `12092d082116c2380e4abab697e61635d942c284`
+
+The first word-backed swap-fold proof used `simp` to try to identify the word-backed step with the canonical step and then simplify the two folds directly.
+
+The compiler diagnostics showed:
+- The step theorem's right-hand side remained folded behind `reverseBitsSwapStep`; after simplification the goal was visibly an expression equal to itself, but the proof script did not close it.
+- The fold theorem attempted to rely on a pointwise step theorem while the step functions were arguments to `List.foldl`. The simplifier did not lift that pointwise equality to function equality.
+
+The failed run is retained as a failed source candidate. It is not a verified proof.
+
+### Intermediate candidate: `1bcc89f78425fa6706e79e62c6d5f2256c85aac6`
+
+The next proof made the fold congruence explicit, but its first version still left the identical step goal open and failed to infer the implicit element type `α` for the step-function equality. The diagnostics were at `Radix2DITSwap.lean` lines 412 and 430.
+
+### Accepted correction: `cf5f5fbaf0795226100f7121b2f8c539e23a5816`
+
+The accepted proof makes both obligations explicit:
+- The step equality unfolds `reverseBitsSwapStepWord` and `reverseBitsSwapStep`, rewrites `reverseBitsFinWord_eq_reverseBitsFin` and `reverseBitsFin_val`, then closes any residual definitional equality with `rfl`.
+- The fold proof states the step-function equality with explicit `(α := α)`, proves it by `funext current i`, changes the target to the two corresponding `List.foldl` expressions, and rewrites the left fold's step function by the established equality.
+
+This is a proof-structure correction, not a change to the theorem statement or the implementation model.
+
+### Final formal result
+
+Formal Verification Attestation run `53107256772` completed successfully for exact source commit `cf5f5fbaf0795226100f7121b2f8c539e23a5816`:
+- All 15 declared roots passed.
+- 162 source theorem declarations classified.
+- 1,086 environment constants audited.
+- 50 clean, 56 foundational-only, 56 classical.
+- Zero project axioms and zero `sorry` dependencies.
+- Kernel-level census reconciled with `audit/expected-gaps.json`.
+- Rekor attestation: https://github.com/Cartilage-Stairwells/tscp-anchor/attestations/89702458
+- Receipt artifact ID: `18389215798`; receipt ZIP SHA-256: `07fb57cf2a27f07fc2aed2defd0516ff7170e7a12db9ab32b117385c11ff2844`.
+
+The new declarations are `reverseBitsSwapStepWord`, `reverseBitsSwapLoopWord`, `reverseBitsSwapStepWord_eq_reverseBitsSwapStep`, `reverseBitsSwapLoopWord_eq_reverseBitsSwapLoop`, and `reverseBitsSwapLoopWord_correct`. They compose the previously verified word-width loop and bounded finite-index theorem with the existing finite swap-fold correctness result.
+
+The current branch head is a documentation-only successor; direct readback confirms the verified `Radix2DITSwap.lean` blob remains unchanged. The receipt remains bound to source commit `cf5f5fbaf0795226100f7121b2f8c539e23a5816`.
+
+**Disposition:** the word-width-backed finite swap-fold model is formally verified. The Rust `usize`/trailing-zero bridge, mutable-slice/array-state refinement, and butterfly-stage correspondence remain open. DIT-01 remains **OPEN — RUST DIT CORRESPONDENCE UNPROVEN**; overall status remains **HOLD — SOUNDNESS OPEN**.
