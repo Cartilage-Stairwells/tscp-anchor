@@ -176,7 +176,7 @@ theorem reverseBitsFin_pair_selection_exactly_once
   have hneq : input.val ≠ (reverseBitsFin bits input).val := by
     intro hval
     apply hfixed
-    exact Fin.ext hval
+    exact Fin.ext hval.symm
   omega
 
 /-- The finite low-bit reversal as a self-inverse equivalence. -/
