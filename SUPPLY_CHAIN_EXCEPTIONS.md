@@ -270,3 +270,25 @@ the smoke test remains the only consumer and will be migrated with it.
 
 **EX-0001 (serde_cbor, RUSTSEC-2021-0127): RESOLVED** — dependency removed;
 record retained for governance history per the immutability rule.
+
+
+## Append-only status correction — 2027-01-01 UTC (2026-12-31 Pacific)
+
+This correction supersedes earlier **current-status** statements in this file; it does not delete or rewrite the historical exception records.
+
+The machine-readable registry at `schemas/exceptions.json` records:
+- `EX-0002`: `RESOLVED` — `crossbeam-epoch 0.9.18 → 0.9.21`; the previously listed advisories were cleared.
+- `EX-0003`: `RESOLVED` — `wasmtime 29.0.1 → 36.0.24`; the advisories listed in that historical exception were cleared by the version change.
+
+The current `audit.toml` has an empty `[advisories].ignore` list. Accordingly, the earlier table labels showing EX-0002/EX-0003 as `ACTIVE`, and the earlier sentence stating that active EX-0002/EX-0003 entries are present in `audit.toml`, are stale snapshots and are superseded for current status. The original entries remain as historical records.
+
+**Important distinction:** Wasmtime 36.0.24 subsequently acquired new advisories RUSTSEC-2026-0691 and RUSTSEC-2026-0693. Those advisories are not covered by EX-0003 (which concerned Wasmtime 29.0.1 and its then-listed advisories), are not present as accepted exceptions in `schemas/exceptions.json`, and are not ignored in `audit.toml`. RustSec lists 36.0.25 as the patched release for both. These findings remain open until the dependency is upgraded or separately reviewed; no exception is implied.
+
+The completed Cargo-audit run #333 on the unchanged lockfile reported seven vulnerabilities and eight warnings. The findings and dependency-reachability classification are tracked in [issue #138](https://github.com/Cartilage-Stairwells/tscp-anchor/issues/138). A successful CI job does not mean the dependency set is clean: the audit is intentionally report-only, and no new ignore entries are authorized by this correction.
+
+
+## Append-only correction to Cargo-audit run number — 2027-01-01 UTC
+
+The preceding status correction referred to Cargo-audit run `#333`. That run number was an off-by-one transcription error. The correct baseline is **TSCP Verification Predicate CI run #332**, GitHub Actions run ID `53106019123`, source head `12092d082116c2380e4abab697e61635d942c284`, completed with conclusion `success`.
+
+The attached `cargo-audit-report.zip` from that run reports seven vulnerabilities and eight warnings. The lockfile blob is `e34aa85f0696e94da3345597b7950a1a5532ad52`, unchanged through the later formal-only source commit and documentation-only successor. This correction supersedes the run number only; the audit result, exception status, and unsuppressed-advisory disposition are unchanged.

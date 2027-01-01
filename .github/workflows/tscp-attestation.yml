@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - staging/proving-system-completion-2026-12-31
     paths:
       - 'TSCP/Formal/**'
       - 'lakefile.lean'
@@ -87,7 +88,7 @@ jobs:
           lake exe cache get 2>&1 | tail -5
           df -h /
 
-      - name: Build all eleven declared roots
+      - name: Build all fifteen declared roots
         run: |
           source ~/.elan/env
           set -o pipefail
@@ -110,11 +111,18 @@ jobs:
             TSCP.Formal.Montgomery \
             TSCP.Formal.NTTFull \
             TSCP.Formal.NTTStage \
-            TSCP.Formal.ReviewerSemantics; do
+            TSCP.Formal.ReviewerSemantics \
+            TSCP.Formal.DEEPALI.PolynomialReduction \
+            TSCP.Formal.DEEPALI.InverseFFT \
+            TSCP.Formal.DEEPALI.Radix2DIT \
+            TSCP.Formal.DEEPALI.Radix2DITSwap; do
             if lake build "$mod" 2>&1 | tee -a build.log | grep -q "Build completed successfully"; then
               echo "| $mod | PASS |" >> receipt.md
             else
               echo "| $mod | FAIL |" >> receipt.md
+              echo "FAILED MODULE: $mod"
+              echo "---- build.log tail (diagnostic) ----"
+              tail -n 250 build.log || true
               BUILD_FAILED=1
             fi
           done
@@ -123,7 +131,7 @@ jobs:
             exit 1
           fi
 
-      - name: Run kernel-level dependency audit (all eleven roots in scope)
+      - name: Run kernel-level dependency audit (all fifteen roots in scope)
         run: |
           source ~/.elan/env
           set -o pipefail
@@ -135,6 +143,9 @@ jobs:
             exit 1
           fi
           echo "Audited $AUDIT_LINES constants from the built environment"
+          echo "---- Direct Lean diagnostic output (selected-fold declarations) ----"
+          grep -E "reverseBitsSwapFold_(preserves_coordinate_of_steps|single_selected_coordinate)" audit-output.txt || true
+          echo "---- End direct Lean diagnostic output ----"
 
       - name: Check audit against expected gaps (gate)
         run: |

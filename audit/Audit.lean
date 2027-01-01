@@ -27,9 +27,13 @@ import TSCP.Formal.Evidence.ManifestBinding
 import TSCP.Formal.Examples.NormalizationBridge
 import TSCP.Formal.Examples.PropositionalKernel
 import TSCP.Formal.Montgomery
+import TSCP.Formal.NTTFull
 import TSCP.Formal.NTTStage
 import TSCP.Formal.ReviewerSemantics
-import TSCP.Formal.NTTFull
+import TSCP.Formal.DEEPALI.PolynomialReduction
+import TSCP.Formal.DEEPALI.InverseFFT
+import TSCP.Formal.DEEPALI.Radix2DIT
+import TSCP.Formal.DEEPALI.Radix2DITSwap
 import Lean.Elab.Command
 
 open Lean Elab Command in
@@ -67,3 +71,12 @@ run_cmd do
     let cls := classify axs
     let deps := (axs.toList.map (fun x => x.toString)).foldl (init := "") (fun acc d => if acc.isEmpty then d else acc ++ "," ++ d)
     logInfo m!"AUDIT|{kind}|{n}|{cls}|{deps}"
+
+
+-- Diagnostic coverage check for the two source declarations currently missed
+-- by the TSCP-prefixed environment census. Keep these explicit until their
+-- full names and axiom dependencies have been observed in CI.
+#check TSCP.Formal.DEEPALI.Radix2DIT.reverseBitsSwapFold_preserves_coordinate_of_steps
+#check TSCP.Formal.DEEPALI.Radix2DIT.reverseBitsSwapFold_single_selected_coordinate
+#print axioms TSCP.Formal.DEEPALI.Radix2DIT.reverseBitsSwapFold_preserves_coordinate_of_steps
+#print axioms TSCP.Formal.DEEPALI.Radix2DIT.reverseBitsSwapFold_single_selected_coordinate
